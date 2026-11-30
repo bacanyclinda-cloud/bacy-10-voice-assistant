@@ -454,13 +454,12 @@ jobs:
         run: uv lock --python 3.12
       - name: Check private cloud credentials
         env:
-          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_URL: wss://vgf-bg4iwvpa.livekit.cloud
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           BACY10_AGENT_KEY: ${{ secrets.BACY10_AGENT_KEY }}
         run: |
-          test -n "$LIVEKIT_URL"
           test -n "$LIVEKIT_API_KEY"
           test -n "$LIVEKIT_API_SECRET"
           test -n "$GOOGLE_API_KEY"
@@ -470,7 +469,7 @@ jobs:
       - name: Resolve BACY-10 agent in the selected LiveKit project
         id: resolve-agent
         env:
-          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_URL: wss://vgf-bg4iwvpa.livekit.cloud
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
         run: |
@@ -525,7 +524,7 @@ jobs:
       - name: Deploy tested BACY-10 agent to existing LiveKit service
         working-directory: source/agent
         env:
-          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_URL: wss://vgf-bg4iwvpa.livekit.cloud
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
@@ -554,7 +553,7 @@ jobs:
       - name: Smoke-test real Gemini voice input and spoken response
         working-directory: source/agent
         env:
-          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_URL: wss://vgf-bg4iwvpa.livekit.cloud
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
