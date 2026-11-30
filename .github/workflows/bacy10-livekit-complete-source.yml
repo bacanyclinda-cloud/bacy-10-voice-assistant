@@ -366,13 +366,27 @@ jobs:
           cache: true
       - name: Fetch Flutter dependencies
         working-directory: source/mobile
-        run: flutter pub get
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            echo "Flutter dependency resolution attempt $attempt/5"
+            if flutter pub get; then exit 0; fi
+            [ "$attempt" -eq 5 ] && exit 1
+            sleep $((attempt * 15))
+          done
       - name: Analyze Flutter Dart
         working-directory: source/mobile
         run: flutter analyze --no-fatal-infos
       - name: Compile Android release-style APK (private testing signature)
         working-directory: source/mobile
-        run: flutter build apk --release
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            echo "Android release build attempt $attempt/5 (Gradle cache retained)"
+            if flutter build apk --release; then exit 0; fi
+            [ "$attempt" -eq 5 ] && exit 1
+            sleep $((attempt * 20))
+          done
       - name: Package Android test outputs on every branch
         run: |
           set -euo pipefail
@@ -469,15 +483,42 @@ jobs:
               data=json.load(f)
           agents=data.get("agents", []) if isinstance(data, dict) else []
           matches=[a for a in agents if str(a.get("agentName", "")).strip().lower()=="bacy-10"]
-          if len(matches) != 1:
-              names=[{"name":a.get("agentName"),"id":a.get("agentId")} for a in agents]
-              raise SystemExit(f"Expected exactly one BACY-10 agent in this LiveKit project; found {len(matches)}. Registered agents: {names}")
-          agent_id=matches[0].get("agentId")
-          if not agent_id:
-              raise SystemExit("BACY-10 agent record has no agentId")
-          print(agent_id)
+          if len(matches) > 1:
+              names=[{"name":a.get("agentName"),"id":a.get("agentId")} for a in matches]
+              raise SystemExit(f"Multiple BACY-10 agents found; refusing to choose ambiguously: {names}")
+          if len(matches) == 1:
+              agent_id=matches[0].get("agentId")
+              if not agent_id:
+                  raise SystemExit("BACY-10 agent record has no agentId")
+              print(agent_id)
+          else:
+              print("No BACY-10 agent registered yet; create it in the configured LiveKit project region.")
+              print("")
           PY
           )"
+          if [ -z "$AGENT_ID" ]; then
+            # The companion first-time deployment workflow already defines the
+            # supported LiveKit Cloud region for this project as eu-central.
+            # Keep creation in the same project selected by LIVEKIT_URL/API keys.
+            SECRET_FILE="$RUNNER_TEMP/bacy10-create-secrets.env"
+            umask 077
+            trap 'rm -f "$SECRET_FILE"' EXIT
+            printf 'GOOGLE_API_KEY=%s\nBACY10_AGENT_KEY=%s\nBACY10_APP_URL=%s\n' \
+              "$GOOGLE_API_KEY" "$BACY10_AGENT_KEY" "https://bacy-orbit-voice-companion.lovable.app" > "$SECRET_FILE"
+            (cd source/agent && lk agent create --region eu-central --secrets-file "$SECRET_FILE")
+            lk agent list --json > "$RUNNER_TEMP/bacy10-agents-after-create.json"
+            AGENT_ID="$(python - "$RUNNER_TEMP/bacy10-agents-after-create.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              data=json.load(f)
+          agents=data.get("agents", []) if isinstance(data, dict) else []
+          matches=[a for a in agents if str(a.get("agentName", "")).strip().lower()=="bacy-10"]
+          if len(matches) != 1 or not matches[0].get("agentId"):
+              raise SystemExit(f"Agent creation did not result in exactly one registered BACY-10 agent: {matches}")
+          print(matches[0]["agentId"])
+          PY
+          )"
+          fi
           echo "Resolved BACY-10 agent ID: $AGENT_ID"
           echo "agent_id=$AGENT_ID" >> "$GITHUB_OUTPUT"
 
