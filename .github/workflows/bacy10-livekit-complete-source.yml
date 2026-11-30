@@ -423,7 +423,7 @@ jobs:
   livekit-cloud-update:
     name: Deploy updated voice-agent tools after all checks pass
     if: github.ref == 'refs/heads/main'
-    needs: [python-agent, flutter-android, web-app]
+    needs: [python-agent, web-app]
     runs-on: ubuntu-latest
     environment: livekit-production
     timeout-minutes: 45
