@@ -76,6 +76,18 @@ def copy_tree(src: Path, dst: Path) -> None:
 
 
 def configure_agent(root: Path) -> None:
+    # The pinned upstream Google Gemini realtime plugin imports httpx at
+    # runtime, but does not declare it as a direct dependency. Keep it explicit
+    # so clean CI/LiveKit containers can initialize the actual voice plugin.
+    pyproject = root / "agent" / "pyproject.toml"
+    pyproject_text = pyproject.read_text(encoding="utf-8")
+    if '"httpx>=0.27,<1"' not in pyproject_text:
+        pyproject_text = pyproject_text.replace(
+            'dependencies = [\n',
+            'dependencies = [\n    "httpx>=0.27,<1",\n',
+            1,
+        )
+        pyproject.write_text(pyproject_text, encoding="utf-8")
     entry = root / "agent" / "src" / "agent.py"
     text = entry.read_text(encoding="utf-8")
     # Preserve the genuine LiveKit realtime Gemini and browser tool implementations.
