@@ -2,6 +2,10 @@ name: BACY-10 LiveKit Agent Diagnostics
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/bacy10-livekit-diagnostics.yml
 
 permissions:
   contents: read
@@ -23,8 +27,19 @@ jobs:
         run: |
           set -euo pipefail
           lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10
+          echo '--- TARGET PROJECT ---'
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+          host=urlparse(os.environ['LIVEKIT_URL']).hostname or ''
+          subdomain=host.split('.')[0]
+          print('LiveKit project subdomain:', subdomain)
+          expected='bacy-22h6ytqv'
+          if subdomain != expected:
+              raise SystemExit(f'Wrong LiveKit project: expected {expected}, got {subdomain or "<empty>"}')
+          PY
           echo '--- AGENT LIST ---'
-          lk agent list --json || true
+          lk agent list --json
           echo '--- AGENT STATUS ---'
           lk agent status --id CA_4rt8fujSg5pZ --json || true
           echo '--- DEPLOYMENT SECRET NAMES (not values) ---'
