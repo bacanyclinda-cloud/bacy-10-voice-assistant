@@ -11,6 +11,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sync:
+    if: github.ref == 'refs/heads/recovery/bacy10-livekit-safe-fix-20261205'
+    environment: livekit-production
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
@@ -37,7 +39,7 @@ jobs:
           umask 077
           python - <<'PY'
           import os, re
-          assert re.fullmatch(r"wss://[a-z0-9-]+\.livekit\.cloud", os.environ["LIVEKIT_URL"]), "Unexpected LiveKit endpoint"
+          assert os.environ["LIVEKIT_URL"] == "wss://vgf-bg4iwvpa.livekit.cloud", "Unexpected LiveKit project; no bridge changes"
           PY
           if ! lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10-replacement >"$RUNNER_TEMP/lk-project.out" 2>&1; then
             echo "LiveKit CLI project setup failed."
