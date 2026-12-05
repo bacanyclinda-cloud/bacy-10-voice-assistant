@@ -56,6 +56,18 @@ jobs:
           else
             echo "::warning::Configured URL does not match existing owner token bridge."
           fi
+          for service in bacy10-livekit-bridge bacy10-memory; do
+            if curl --max-time 15 -fsS "https://$service.loopsecure-bacanyclinda.workers.dev/health" >"$RUNNER_TEMP/$service-health.json"; then
+              SERVICE="$service" python - <<'PY'
+          import os,json,pathlib
+          service=os.environ["SERVICE"]
+          data=json.loads(pathlib.Path(os.environ["RUNNER_TEMP"],service+"-health.json").read_text())
+          print(service,"health response online:",data.get("online") is True,"configured:",data.get("configured") is True if service.endswith("bridge") else "not applicable")
+          PY
+            else
+              echo "$service: health check unavailable"
+            fi
+          done
           for target in original later; do
             case "$target" in
               original) url="wss://bacy-22h6ytqv.livekit.cloud" ;;
@@ -64,6 +76,15 @@ jobs:
             if ! lk project add --url "$url" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default "bacy-$target" >"$RUNNER_TEMP/lk-project.out" 2>&1; then
               echo "$target: project configuration failed"
               continue
+            fi
+            if lk --project "bacy-$target" room list --json >"$RUNNER_TEMP/lk-rooms.json" 2>"$RUNNER_TEMP/lk-rooms.err"; then
+              echo "$target: RTC room API authentication succeeded"
+            else
+              if grep -Eqi '401|unauthorized|403|forbidden|invalid token|permission denied' "$RUNNER_TEMP/lk-rooms.err" "$RUNNER_TEMP/lk-rooms.json"; then
+                echo "$target: RTC room API rejected credentials"
+              else
+                echo "$target: RTC room API unavailable"
+              fi
             fi
             if lk --project "bacy-$target" agent list --json >"$RUNNER_TEMP/lk-agents.json" 2>"$RUNNER_TEMP/lk-list.err"; then
               TARGET="$target" python - <<'PY'
