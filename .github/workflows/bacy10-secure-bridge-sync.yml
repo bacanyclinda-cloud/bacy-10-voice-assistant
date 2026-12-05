@@ -13,6 +13,8 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    env:
+      CI: 'true'
     steps:
       - name: Verify credentials are configured without disclosing values
         env:
@@ -37,9 +39,21 @@ jobs:
           import os, re
           assert re.fullmatch(r"wss://[a-z0-9-]+\.livekit\.cloud", os.environ["LIVEKIT_URL"]), "Unexpected LiveKit endpoint"
           PY
-          lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10-recovery >"$RUNNER_TEMP/lk-project.out" 2>&1
-          lk --project bacy10-recovery room list --json >"$RUNNER_TEMP/lk-rooms.json" 2>"$RUNNER_TEMP/lk-rooms.err"
-          lk --project bacy10-recovery agent list --json >"$RUNNER_TEMP/lk-agents.json" 2>"$RUNNER_TEMP/lk-agents.err"
+          if ! lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10-replacement >"$RUNNER_TEMP/lk-project.out" 2>&1; then
+            echo "LiveKit CLI project setup failed."
+            exit 1
+          fi
+          echo "LiveKit CLI project configured."
+          if ! lk --project bacy10-replacement room list --json >"$RUNNER_TEMP/lk-rooms.json" 2>"$RUNNER_TEMP/lk-rooms.err"; then
+            echo "LiveKit room API authentication failed."
+            exit 1
+          fi
+          echo "Room API authenticated."
+          if ! lk --project bacy10-replacement agent list --json >"$RUNNER_TEMP/lk-agents.json" 2>"$RUNNER_TEMP/lk-agents.err"; then
+            echo "LiveKit managed agent inventory request failed."
+            exit 1
+          fi
+          echo "Managed inventory retrieved."
           python - <<'PY'
           import json, os, pathlib
           data = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "lk-agents.json").read_text())
