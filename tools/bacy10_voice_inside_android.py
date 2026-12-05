@@ -1,8 +1,8 @@
 """Install three REAL voice choices inside the BACY-10 Android/LiveKit package.
 
 Original Gemini voice remains unchanged. Voice 2 selects a different Gemini
-voice. Voice 3 uses text-only Gemini Live with ElevenLabs speech synthesis.
-No secrets are embedded; ElevenLabs key is stored in Android secure storage.
+voice. Retired Voice 3 settings safely fall back to the original Gemini voice.
+No non-Gemini speech provider is invoked by this generated agent.
 """
 from pathlib import Path
 
@@ -21,21 +21,18 @@ class VoiceTools:
     @function_tool()
     async def switch_bacy_voice(self, context: RunContext, voice: str) -> str:
         """Switch BACY-10's actual Android voice via a verified phone RPC.
-        Supports original voice1, alternate voice2, and ElevenLabs female voice3.
+        Supports original voice1 and alternate Gemini voice2.
 
         Args:
-            voice: One of voice1, voice2, voice3, original, second, third,
-                female or elevenlabs, as requested by the owner.
+            voice: One of voice1, voice2, original or second.
         """
         options = {
             'voice1':'voice1','one':'voice1','original':'voice1',
             'voice2':'voice2','two':'voice2','second':'voice2',
-            'voice3':'voice3','three':'voice3','third':'voice3',
-            'female':'voice3','girl':'voice3','elevenlabs':'voice3',
         }
         chosen=options.get(str(voice).lower().strip())
         if not chosen:
-            raise ToolError('Choose voice one, two or three.')
+            raise ToolError('Choose Gemini voice one or two.')
         others=list(self.room.remote_participants.values())
         if not others:
             raise ToolError('Connect BACY-10 on your Android phone to switch voices.')
@@ -80,7 +77,7 @@ def apply(root: Path) -> None:
               '                *self.phone_tools.tools,\n                *self.voice_tools.tools,')
     # In the original profile, preserve the unchanged model, voice and instructions.
     replace(f,'                voice="Enceladus",',
-              '                voice="Enceladus" if voice_profile != "voice2" else "Puck",\n                **({"modalities":[genai_types.Modality.TEXT]} if voice_profile == "voice3" else {}),')
+              '                voice="Enceladus" if voice_profile != "voice2" else "Puck",')
     # Do not modify the V4.0 system instructions or assistant behaviour.
     # Insert before session setup without assuming whitespace in the owner's config assignment.
     source = f.read_text(encoding='utf-8')
@@ -88,23 +85,11 @@ def apply(root: Path) -> None:
     if source.count(marker) != 1:
         raise RuntimeError('Phone provider configuration is not available before session setup.')
     setup = """    voice_profile=owner_providers.get('voice_profile','voice1')
-    if voice_profile not in ('voice1','voice2','voice3'):
+    if voice_profile not in ('voice1','voice2'):
         voice_profile='voice1'
-    voice3_tts=None
-    if voice_profile == 'voice3':
-        key=owner_providers.get('elevenlabs_api_key','')
-        if not isinstance(key,str) or not key.strip():
-            raise RuntimeError('Voice 3 requires an ElevenLabs key in Android AI Providers.')
-        from livekit.plugins import elevenlabs
-        voice3_tts=elevenlabs.TTS(
-            api_key=key,
-            voice_id=str(owner_providers.get('elevenlabs_voice_id') or '22N9cF8z0o7y23njdyaY'),
-            model='eleven_flash_v2_5',
-        )
 """
     source = source.replace(marker, setup + marker, 1)
     f.write_text(source, encoding='utf-8')
-    replace(f,'    session = AgentSession(\n','    session = AgentSession(\n        tts=voice3_tts,\n')
     source = f.read_text(encoding='utf-8')
     candidates = [line for line in source.splitlines()
                   if line.lstrip().startswith('assistant = Assistant(')]
@@ -113,16 +98,10 @@ def apply(root: Path) -> None:
     original = candidates[0]
     changed = original.rstrip()[:-1] + ', voice_profile=voice_profile, room=ctx.room)'
     f.write_text(source.replace(original, changed, 1), encoding='utf-8')
-    replace(root/'agent/pyproject.toml',
-        '    "livekit-plugins-ai-coustics~=0.2",',
-        '    "livekit-plugins-ai-coustics~=0.2",\n    "livekit-plugins-elevenlabs>=1.8.0,<2",')
-
     provider=root/'mobile/lib/support/bacy10_provider_settings.dart'
     replace(provider,"      'mcp_bearer': mcpEnabled && validHttps(mcpUrl) ? await read('mcp_bearer') : '',",
         """      'mcp_bearer': mcpEnabled && validHttps(mcpUrl) ? await read('mcp_bearer') : '',
-      'voice_profile': (await read('voice_profile')).isEmpty ? 'voice1' : await read('voice_profile'),
-      'elevenlabs_api_key': (await read('voice_profile')) == 'voice3' ? await read('elevenlabs_api_key') : '',
-      'elevenlabs_voice_id': await read('elevenlabs_voice_id'),""")
+      'voice_profile': (await read('voice_profile')) == 'voice2' ? 'voice2' : 'voice1',""")
 
     ctrl=root/'mobile/lib/controllers/app_ctrl.dart'
     replace(ctrl,'  bool isSessionStarting = false;',"""  bool isSessionStarting = false;
@@ -130,13 +109,7 @@ def apply(root: Path) -> None:
   bool _changingVoice = false;
 
   Future<void> switchVoice(String chosen) async {
-    if (!['voice1','voice2','voice3'].contains(chosen) || _changingVoice) return;
-    if (chosen=='voice3' &&
-        (await BacyProviderSettings.read('elevenlabs_api_key')).trim().isEmpty) {
-      connectionError = 'To use the female Voice 3, first save ElevenLabs key in AI Providers.';
-      notifyListeners();
-      return;
-    }
+    if (!['voice1','voice2'].contains(chosen) || _changingVoice) return;
     _changingVoice = true;
     try {
       await BacyProviderSettings.save('voice_profile',chosen);
@@ -155,7 +128,7 @@ def apply(root: Path) -> None:
     replace(ctrl,'  AppCtrl() {',"""  AppCtrl() {
     BacyProviderSettings.read('voice_profile').then((v) {
       if (_hasCleanedUp) return;
-      selectedVoice=['voice1','voice2','voice3'].contains(v) ? v : 'voice1';
+      selectedVoice=['voice1','voice2'].contains(v) ? v : 'voice1';
       notifyListeners();
     });""")
     replace(ctrl,"    room.registerRpcMethod('bacy10.providers', (request) async {","""    room.registerRpcMethod('bacy10.voice', (request) async {
@@ -166,12 +139,8 @@ def apply(root: Path) -> None:
         final data=jsonDecode(request.payload) as Map<String,dynamic>;
         final chosen=data['voice']?.toString() ?? '';
         if(data['action']!='switch' ||
-            !['voice1','voice2','voice3'].contains(chosen)) {
+            !['voice1','voice2'].contains(chosen)) {
           return jsonEncode({'ok':false,'message':'Unsupported voice option.'});
-        }
-        if(chosen=='voice3' &&
-            (await BacyProviderSettings.read('elevenlabs_api_key')).trim().isEmpty) {
-          return jsonEncode({'ok':false,'message':'Save ElevenLabs key in phone AI Providers first.'});
         }
         Future<void>.delayed(const Duration(milliseconds: 900), () => switchVoice(chosen));
         return jsonEncode({'ok':true,'message':'Switch accepted.'});
@@ -193,7 +162,7 @@ def apply(root: Path) -> None:
                     itemBuilder: (_) => const [
                       PopupMenuItem(value:'voice1', child: Text('Voice 1 · Original (unchanged)')),
                       PopupMenuItem(value:'voice2', child: Text('Voice 2 · Alternate Gemini')),
-                      PopupMenuItem(value:'voice3', child: Text('Voice 3 · Florence · Female ElevenLabs')),
+                      PopupMenuItem(value:'voice3', enabled:false, child: Text('Voice 3 · Disabled (Gemini only)')),
                     ],
                   )),
               )),
@@ -201,7 +170,10 @@ def apply(root: Path) -> None:
     replace(screen,anchor,selector+anchor)
     ui=root/'mobile/lib/screens/bacy10_provider_settings_screen.dart'
     content=ui.read_text(encoding='utf-8')
-    content=content.replace(
-        'Separate audio integration is required to replace Gemini Live speech.',
-        'Voice 3 speaks with female ElevenLabs Florence; save and test this key, then switch voice and reconnect. Original voice is unchanged.')
+    # Hide the legacy provider panel and prevent automatic external requests.
+    # Preserve existing encrypted settings; do not delete owner credentials.
+    panel_start=content.index("      _panel('ElevenLabs',[")
+    panel_end=content.index("      _panel('LiveKit connection',[", panel_start)
+    content=content[:panel_start]+content[panel_end:]
+    content=content.replace("      if (values[1].isNotEmpty) await _loadElevenLabsVoices();", "")
     ui.write_text(content,encoding='utf-8')
