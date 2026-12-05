@@ -665,7 +665,17 @@ def main() -> None:
     pubspec_text = pubspec.read_text(encoding="utf-8")
     if "version: 3.8.0+43" not in pubspec_text:
         raise RuntimeError("Expected V3.8 package version was not found; refusing an unsafe V4 version rewrite.")
-    pubspec.write_text(pubspec_text.replace("version: 3.8.0+43", "version: 4.0.0+44", 1), encoding="utf-8")
+    pubspec.write_text(pubspec_text.replace("version: 3.8.0+43", "version: 4.3.0+45", 1), encoding="utf-8")
+    # Explicit voice capture profile on Android. Keep SDK echo cancellation,
+    # noise suppression and gain control; filter low-frequency microphone rumble.
+    ctrl = output / "mobile/lib/controllers/app_ctrl.dart"
+    ctrl_text = ctrl.read_text(encoding="utf-8")
+    capture_anchor = "const sdk.RoomOptions(enableVisualizer: true)"
+    if ctrl_text.count(capture_anchor) != 1:
+        raise RuntimeError("Unexpected Android RoomOptions; inspect audio capture before release")
+    ctrl_text = ctrl_text.replace(capture_anchor,
+        "const sdk.RoomOptions(enableVisualizer: true, defaultAudioCaptureOptions: sdk.AudioCaptureOptions(echoCancellation: true, noiseSuppression: true, autoGainControl: true, highPassFilter: true))", 1)
+    ctrl.write_text(ctrl_text, encoding="utf-8")
     configure_web(output)
     write_guide(output)
     agent_dir = output / "agent" / "src"
