@@ -41,99 +41,74 @@ jobs:
           PY
       - name: Install official LiveKit CLI
         run: curl -fsSL https://get.livekit.io/cli | bash
-      - name: Check original project and historical agent without deploying
+      - name: Verify configured project, bridge and memory without deploying
         env:
           LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          BACY10_AGENT_KEY: ${{ secrets.BACY10_AGENT_KEY }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          test -n "$LIVEKIT_API_KEY" && test -n "$LIVEKIT_API_SECRET" || { echo "::error::LiveKit credentials unavailable to this environment"; exit 1; }
-          if [ "$LIVEKIT_URL" = "wss://bacy-22h6ytqv.livekit.cloud" ]; then
-            echo "Configured URL matches existing owner token bridge."
-          else
-            echo "::warning::Configured URL does not match existing owner token bridge."
-          fi
+          python tools/bacy10_self_host.py --self-test
           for service in bacy10-livekit-bridge bacy10-memory; do
-            if curl --max-time 15 -fsS "https://$service.loopsecure-bacanyclinda.workers.dev/health" >"$RUNNER_TEMP/$service-health.json"; then
-              SERVICE="$service" python - <<'PY'
-          import os,json,pathlib
-          service=os.environ["SERVICE"]
-          data=json.loads(pathlib.Path(os.environ["RUNNER_TEMP"],service+"-health.json").read_text())
-          print(service,"health response online:",data.get("online") is True,"configured:",data.get("configured") is True if service.endswith("bridge") else "not applicable")
-          PY
-            else
-              echo "$service: health check unavailable"
-            fi
+            curl --max-time 15 -fsS "https://$service.loopsecure-bacanyclinda.workers.dev/health" >"$RUNNER_TEMP/$service-health.json" || echo "::warning::$service health unavailable"
           done
-          for target in original later; do
-            case "$target" in
-              original) url="wss://bacy-22h6ytqv.livekit.cloud" ;;
-              later) url="wss://vgf-bg4iwvpa.livekit.cloud" ;;
-            esac
-            if ! lk project add --url "$url" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default "bacy-$target" >"$RUNNER_TEMP/lk-project.out" 2>&1; then
-              echo "$target: project configuration failed"
-              continue
-            fi
-            if lk --project "bacy-$target" room list --json >"$RUNNER_TEMP/lk-rooms.json" 2>"$RUNNER_TEMP/lk-rooms.err"; then
-              echo "$target: RTC room API authentication succeeded"
-            else
-              if grep -Eqi '401|unauthorized|403|forbidden|invalid token|permission denied' "$RUNNER_TEMP/lk-rooms.err" "$RUNNER_TEMP/lk-rooms.json"; then
-                echo "$target: RTC room API rejected credentials"
-              else
-                echo "$target: RTC room API unavailable"
-              fi
-            fi
-            if lk --project "bacy-$target" agent list --json >"$RUNNER_TEMP/lk-agents.json" 2>"$RUNNER_TEMP/lk-list.err"; then
-              TARGET="$target" python - <<'PY'
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          from urllib.parse import urlsplit
+          required = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "GOOGLE_API_KEY", "BACY10_AGENT_KEY")
+          missing = [n for n in required if not os.environ.get(n, "").strip()]
+          if missing:
+              raise SystemExit("Missing secret names: " + ", ".join(missing))
+          if len(os.environ["BACY10_AGENT_KEY"]) < 32:
+              raise SystemExit("Agent service key is too short")
+          p = urlsplit(os.environ["LIVEKIT_URL"])
+          if p.scheme != "wss" or not p.hostname or p.username or p.password or p.query or p.fragment or p.path not in ("", "/"):
+              raise SystemExit("Invalid LiveKit project URL")
+          origin = "wss://" + p.netloc.lower()
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          def health(service):
+              try:
+                  return json.loads((root / (service + "-health.json")).read_text())
+              except (OSError, ValueError):
+                  return {}
+          bridge = health("bacy10-livekit-bridge")
+          memory = health("bacy10-memory")
+          fingerprint = bridge.get("project_fingerprint")
+          match = fingerprint == hashlib.sha256(origin.encode()).hexdigest() if fingerprint else origin == "wss://bacy-22h6ytqv.livekit.cloud"
+          print("Memory service online:", memory.get("online") is True)
+          print("Bridge configured:", bridge.get("configured") is True)
+          print("Bridge project identity:", "matching fingerprint" if match and fingerprint else "legacy original only" if match else "mismatch or unverified")
+          ready = bridge.get("online") is True and bridge.get("configured") is True and match and memory.get("online") is True
+          (root / "bacy10-bridge-ready").write_text("yes" if ready else "no")
+          PY
+          if ! lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10 >"$RUNNER_TEMP/lk-project.out" 2>&1; then
+            echo "::error::LiveKit CLI configuration failed"; exit 1
+          fi
+          if ! lk room list --json >"$RUNNER_TEMP/lk-rooms.json" 2>"$RUNNER_TEMP/lk-rooms.err"; then
+            echo "::error::Configured project RTC authentication or network check failed"; exit 1
+          fi
+          echo "Configured project RTC authentication passed."
+          if ! lk agent list --json >"$RUNNER_TEMP/bacy10-agents.json" 2>"$RUNNER_TEMP/lk-list.err"; then
+            echo "::error::Agent management query failed; no deployment attempted."; exit 1
+          fi
+          python - <<'PY'
           import json, os, pathlib
-          data=json.loads(pathlib.Path(os.environ["RUNNER_TEMP"], "lk-agents.json").read_text())
-          print(os.environ["TARGET"], "list root type:",type(data).__name__)
-          if isinstance(data,dict):
-              print("Top-level fields:",",".join(sorted(data.keys())))
-              agents=data.get("agents",[])
-          else:
-              agents=data
-          if not isinstance(agents,list):
-              print("Unexpected list field type:",type(agents).__name__)
-              agents=[]
-          print("Agent record count:",len(agents))
-          if agents and isinstance(agents[0],dict):
-              print("Agent record fields:",",".join(sorted(agents[0].keys())))
-          for a in agents:
-              if isinstance(a,dict):
-                  print("BACY-10 dispatch match:",str(a.get("agentName") or a.get("agent_name") or a.get("name") or a.get("dispatchName") or "").lower()=="bacy-10", "Historical ID match:", (a.get("agentId") or a.get("id") or a.get("agent_id"))=="CA_4rt8fujSg5pZ")
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          data = json.loads((root / "bacy10-agents.json").read_text())
+          agents = data.get("agents", []) if isinstance(data, dict) else []
+          if not isinstance(agents, list):
+              raise SystemExit("Unexpected agent list structure")
+          matches = [a for a in agents if isinstance(a, dict) and str(a.get("agentName", "")).strip().lower() == "bacy-10"]
+          print("Matching managed agents:", len(matches))
+          if len(matches) != 1 or not matches[0].get("agentId"):
+              raise SystemExit("Existing managed agent not uniquely identified; no creation or deployment attempted.")
+          (root / "bacy10-verified-agent-id").write_text(str(matches[0]["agentId"]))
           PY
-            else
-              if grep -Eqi '401|unauthorized|403|forbidden' "$RUNNER_TEMP/lk-list.err"; then
-                echo "$target: agent list unauthorized"
-              else
-                echo "$target: agent list failed"
-              fi
-            fi
-            if lk --project "bacy-$target" agent status --id CA_4rt8fujSg5pZ --json >"$RUNNER_TEMP/lk-status.json" 2>"$RUNNER_TEMP/lk-status.err"; then
-              echo "$target: historical agent status query succeeded"
-              TARGET="$target" python - <<'PY'
-          import json, pathlib, os
-          data=json.loads(pathlib.Path(os.environ["RUNNER_TEMP"],"lk-status.json").read_text())
-          def walk(x):
-              if isinstance(x,dict):
-                  for k,v in x.items():
-                      if k.lower() in ("status","state") and isinstance(v,str) and len(v)<60 and v.replace("_","").replace(" ","").isalnum(): print("Agent state:",v)
-                      elif isinstance(v,(dict,list)): walk(v)
-              elif isinstance(x,list):
-                  for v in x: walk(v)
-          walk(data)
-          PY
-              touch "$RUNNER_TEMP/bacy-$target-found"
-            else
-              if grep -Eqi '401|unauthorized|403|forbidden' "$RUNNER_TEMP/lk-status.err"; then
-                echo "$target: historical agent status unauthorized"
-              else
-                echo "$target: historical agent status unavailable"
-              fi
-            fi
-          done
-          test -f "$RUNNER_TEMP/bacy-original-found" || { echo "::error::Historical agent status not verified in original project; no deployment attempted."; exit 1; }
+          lk agent status --id "$(cat "$RUNNER_TEMP/bacy10-verified-agent-id")" --json >"$RUNNER_TEMP/lk-status.json" 2>"$RUNNER_TEMP/lk-status.err" || { echo "::error::Agent status unavailable"; exit 1; }
+          echo "Managed agent status query passed (not proof of running audio or available quota)."
+          test "$(cat "$RUNNER_TEMP/bacy10-bridge-ready")" = yes || { echo "::error::Bridge or memory not ready. No deployment attempted."; exit 1; }
+          echo "Read-only preflight passed. Gemini quota, session capacity and real voice are not verified."
