@@ -1,0 +1,76 @@
+name: BACY-10 identity and conversation validation (no deployment)
+on:
+  push:
+    branches: [recovery/bacy10-identity-conversation-v42]
+    paths: ['.github/workflows/bacy10-identity-validation.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - name: Reconstruct original app and candidate agent
+        run: |
+          python tools/bacy10_self_host.py --self-test
+          python tools/bacy10_build_livekit_package.py --output source
+          python - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "tools")
+          from bacy10_owner_instruction_recovery import PERSONALITY
+          for name in ("agent.py", "prompts.py"):
+              text = Path("source/agent/src", name).read_text()
+              assert PERSONALITY.strip() in "\n".join(line.strip() for line in text.splitlines())
+          agent = Path("source/agent/src/agent.py").read_text()
+          for anchor in (
+              'model="gemini-3.8-live"', 'voice="Enceladus"', '"Puck"',
+              'language="en-GB"', 'api_version="v1beta"',
+              'agent_name="bacy-10"', 'restore_cloud_memory',
+              'preemptive_generation={"enabled": False}',
+              'endpointing={"min_delay": 0.55, "max_delay": 3.0}',
+              'min_duration": 0.65', 'conversation_item_added',
+              '"language_codes": ["en-GB", "en-ZA"]',
+          ):
+              assert anchor in agent, anchor
+          assert 'elevenlabs.TTS' not in agent
+          print("Both identity prompts, original Gemini voice and memory path preserved.")
+          PY
+      - name: Validate installed SDK constructors without real credentials or network inference
+        working-directory: source/agent
+        run: |
+          uv lock --python 3.12
+          uv sync --python 3.12 --locked
+          uv run --locked python -m compileall -q src
+          uv run --locked python - <<'PY'
+          from google.genai import types
+          from livekit.agents import AgentSession, TurnHandlingOptions, inference
+          from livekit.plugins import google
+          hints = {"language_codes": ["en-GB", "en-ZA"]} if "language_codes" in getattr(types.AudioTranscriptionConfig, "model_fields", {}) else {}
+          for voice in ("Enceladus", "Puck"):
+              model = google.beta.realtime.RealtimeModel(
+                  model="gemini-3.8-live", api_version="v1beta",
+                  api_key="placeholder-for-constructor-only", voice=voice,
+                  language="en-GB", temperature=0.9,
+                  realtime_input_config=types.RealtimeInputConfig(
+                      automatic_activity_detection=types.AutomaticActivityDetection(disabled=True)),
+                  input_audio_transcription=types.AudioTranscriptionConfig(**hints),
+                  output_audio_transcription=types.AudioTranscriptionConfig(),
+              )
+              assert model is not None
+          options = TurnHandlingOptions(
+              turn_detection=inference.TurnDetector(),
+              endpointing={"min_delay": 0.55, "max_delay": 3.0},
+              interruption={"mode": "adaptive", "min_duration": 0.65, "resume_false_interruption": True},
+              preemptive_generation={"enabled": False},
+          )
+          session = AgentSession(turn_handling=options)
+          assert session is not None
+          print("Candidate SDK constructors passed. Transcription hint supported:", bool(hints))
+          print("No provider inference, production deployment or memory mutation performed.")
+          PY
