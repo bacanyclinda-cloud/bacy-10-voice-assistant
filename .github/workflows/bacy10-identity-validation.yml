@@ -2,7 +2,7 @@ name: BACY-10 identity and conversation validation (no deployment)
 on:
   push:
     branches: [recovery/bacy10-identity-conversation-v42]
-    paths: ['.github/workflows/bacy10-identity-validation.yml']
+    paths: ['.github/workflows/bacy10-identity-validation.yml', 'tools/bacy10_owner_instruction_recovery.py', 'tools/bacy10_v39_live_websocket_fix.py']
 permissions:
   contents: read
 jobs:
