@@ -1,0 +1,100 @@
+"""Repair the actual initial Gemini instructions and memory startup race.
+
+This is a server-only candidate. Retain tools, model, voices and Android data.
+"""
+import ast
+import re
+from pathlib import Path
+
+def once(source, before, after):
+    if source.count(before) != 1:
+        raise RuntimeError(f"V4.3 expected one anchor: {before[:90]!r}, found {source.count(before)}")
+    return source.replace(before, after, 1)
+
+def apply(root: Path):
+    path = root / "agent/src/agent.py"
+    source = path.read_text(encoding="utf-8")
+    # The existing complete prompt includes the original tool and consent rules.
+    # Use precisely that same text in BOTH Agent and provider constructor.
+    tree = ast.parse(source)
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Assistant")
+    init = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__")
+    calls = [n for n in ast.walk(init) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute) and n.func.attr == "__init__"
+             and isinstance(n.func.value, ast.Call)
+             and isinstance(n.func.value.func, ast.Name) and n.func.value.func.id == "super"]
+    if len(calls) != 1:
+        raise RuntimeError("Cannot identify Assistant super constructor")
+    call = calls[0]
+    prompt = next(k.value for k in call.keywords if k.arg == "instructions")
+    expr = ast.get_source_segment(source, prompt)
+    if not expr or "Stable BACY-10 identity" not in expr:
+        raise RuntimeError("Canonical identity not present in actual Agent constructor")
+    # Extend the signature without altering existing owner API key/voice/tool settings.
+    signatures = [l for l in source.splitlines() if l.lstrip().startswith("def __init__(self, browser: BrowserManager")]
+    if len(signatures) != 1 or not signatures[0].endswith(") -> None:"):
+        raise RuntimeError("Unexpected Assistant signature")
+    source = once(source, signatures[0], signatures[0][:-len(") -> None:")] + ', memory_context: str = "") -> None:')
+    source = once(source, expr, "session_instructions")
+    source = once(source, "        super().__init__(\n",
+                  "        session_instructions = " + expr + " + memory_context\n        super().__init__(\n")
+    source = once(source, 'llm=google.beta.realtime.RealtimeModel(\n',
+                  'llm=google.beta.realtime.RealtimeModel(\n                instructions=session_instructions,\n')
+    # Do not replace system instructions during an active speech turn.
+    # Collect owner context before the first provider connection instead.
+    constructions = [l for l in source.splitlines() if l.startswith("    assistant = Assistant(")]
+    if len(constructions) != 1 or not constructions[0].endswith(")"):
+        raise RuntimeError("Unexpected session Assistant construction")
+    construction = constructions[0]
+    source = once(source, construction + "\n", "")
+    source = once(source,
+        '                        for k,v in (preferred+others)[:35]:\n',
+        '                        for k,v in (preferred+others)[:35]:\n'
+        '                            # Legacy free-form behavior orders remain stored, but cannot override identity.\n'
+        '                            if str(k) == "owner_behavior_preferences":\n'
+        '                                continue\n')
+    source = once(source,
+        '                        try:\n'
+        '                            await assistant.update_instructions(\n'
+        '                                assistant.instructions + note)\n'
+        '                        except Exception:\n'
+        '                            pass\n'
+        '                    return\n'
+        '            await asyncio.sleep(.55)',
+        '                        return note\n'
+        '                    return ""\n'
+        '            await asyncio.sleep(.55)\n'
+        '        return ""')
+    source = once(source,
+        '    # Start the session, which initializes the voice pipeline and warms up the models',
+        '    # Bounded startup read; never stall voice on a failed memory service.\n'
+        '    import logging\n'
+        '    runtime_log = logging.getLogger("bacy10.runtime")\n'
+        '    try:\n'
+        '        memory_context = await asyncio.wait_for(restore_cloud_memory(), timeout=2.5)\n'
+        '    except Exception as exc:\n'
+        '        runtime_log.info("BACY10 memory preload unavailable: %s", type(exc).__name__)\n'
+        '        memory_context = ""\n'
+        + construction[:-1] + ', memory_context=memory_context)\n'
+        '    runtime_log.info("BACY10 runtime v4.3: initial provider identity configured; memory_context_loaded=%s", bool(memory_context))\n'
+        '    # Start the session, which initializes the voice pipeline and warms up the models')
+    source = once(source, '    asyncio.create_task(restore_cloud_memory())\n', '')
+    # A slightly more forgiving pause and barge-in threshold is a candidate,
+    # not a measured fix. Keep the existing audio detector and provider.
+    source = once(source, 'endpointing={"min_delay": 0.55, "max_delay": 3.0}',
+                  'endpointing={"min_delay": 0.8, "max_delay": 3.0}')
+    source = once(source, '"min_duration": 0.65, "resume_false_interruption": True',
+                  '"min_duration": 0.85, "resume_false_interruption": True')
+    ast.parse(source)
+    path.write_text(source, encoding="utf-8")
+    # The old generated test specifically expected the now-removed late update.
+    test=root/"agent/tests/test_cloud_memory.py"
+    if test.is_file():
+        old=test.read_text(encoding="utf-8")
+        test.write_text(once(old, "assert 'update_instructions' in src",
+                            "assert 'memory_context = await asyncio.wait_for(restore_cloud_memory()' in src"),encoding="utf-8")
+    test=root/"agent/tests/test_owner_instruction_recovery.py"
+    if test.is_file():
+        old=test.read_text(encoding="utf-8")
+        old=old.replace('"min_duration": 0.65','"min_duration": 0.85').replace('"min_delay": 0.55','"min_delay": 0.8')
+        test.write_text(old,encoding="utf-8")
