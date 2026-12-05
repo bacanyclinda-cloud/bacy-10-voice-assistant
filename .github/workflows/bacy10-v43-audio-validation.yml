@@ -1,0 +1,92 @@
+name: BACY-10 V4.3 real audio acceptance (no deployment)
+on:
+  push:
+    branches: [recovery/bacy10-v43-runtime-personality]
+    paths: ['.github/workflows/bacy10-v43-audio-validation.yml', 'tools/bacy10_v43_runtime_personality.py', 'tools/bacy10_v43_live_audio_probe.py', 'tools/bacy10_owner_instruction_recovery.py', 'tools/bacy10_build_livekit_package.py']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: livekit-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - name: Reconstruct original app and candidate agent
+        run: |
+          python tools/bacy10_self_host.py --self-test
+          python tools/bacy10_build_livekit_package.py --output source
+          python - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "tools")
+          from bacy10_owner_instruction_recovery import PERSONALITY
+          for name in ("agent.py", "prompts.py"):
+              text = Path("source/agent/src", name).read_text()
+              assert PERSONALITY.strip() in "\n".join(line.strip() for line in text.splitlines())
+          agent = Path("source/agent/src/agent.py").read_text()
+          for anchor in (
+              'model="gemini-3.8-live"', 'voice="Enceladus"', '"Puck"',
+              'language="en-GB"', 'api_version="v1beta"',
+              'agent_name="bacy-10"', 'restore_cloud_memory',
+              'preemptive_generation={"enabled": False}',
+              'instructions=session_instructions', 'memory_context = await asyncio.wait_for(restore_cloud_memory()',
+              'endpointing={"min_delay": 0.8, "max_delay": 3.0}',
+              'min_duration": 0.85', 'conversation_item_added',
+              '"language_codes": ["en-GB", "en-ZA"]',
+          ):
+              assert anchor in agent, anchor
+          assert 'elevenlabs.TTS' not in agent
+          print("Both identity prompts, original Gemini voice and memory path preserved.")
+          PY
+      - name: Validate installed SDK constructors without real credentials or network inference
+        working-directory: source/agent
+        run: |
+          uv lock --python 3.12
+          uv sync --python 3.12 --locked
+          uv run --locked python -m compileall -q src
+          uv run --locked python - <<'PY'
+          from google.genai import types
+          from livekit.agents import AgentSession, TurnHandlingOptions, inference
+          from livekit.plugins import google
+          hints = {"language_codes": ["en-GB", "en-ZA"]} if "language_codes" in getattr(types.AudioTranscriptionConfig, "model_fields", {}) else {}
+          for voice in ("Enceladus", "Puck"):
+              model = google.beta.realtime.RealtimeModel(
+                  model="gemini-3.8-live", api_version="v1beta",
+                  api_key="placeholder-for-constructor-only", voice=voice,
+                  language="en-GB", temperature=0.9,
+                  realtime_input_config=types.RealtimeInputConfig(
+                      automatic_activity_detection=types.AutomaticActivityDetection(disabled=True)),
+                  input_audio_transcription=types.AudioTranscriptionConfig(**hints),
+                  output_audio_transcription=types.AudioTranscriptionConfig(),
+              )
+              assert model is not None
+          options = TurnHandlingOptions(
+              turn_detection=inference.TurnDetector(),
+              endpointing={"min_delay": 0.8, "max_delay": 3.0},
+              interruption={"mode": "adaptive", "min_duration": 0.85, "resume_false_interruption": True},
+              preemptive_generation={"enabled": False},
+          )
+          session = AgentSession(turn_handling=options)
+          assert session is not None
+          print("Candidate SDK constructors passed. Transcription hint supported:", bool(hints))
+          print("No provider inference, production deployment or memory mutation performed.")
+          PY
+      - name: Test actual Gemini audio and personality with a fixed synthetic English question
+        if: github.run_attempt == 1
+        working-directory: source/agent
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$GOOGLE_API_KEY"
+          if ! command -v espeak-ng >/dev/null; then
+            sudo apt-get -qq update
+            sudo apt-get -qq install espeak-ng
+          fi
+          espeak-ng -v en-gb -s 145 -w "$RUNNER_TEMP/bacy-test.wav" "Do you believe in God?"
+          uv run --locked python ../../tools/bacy10_v43_live_audio_probe.py "$RUNNER_TEMP/bacy-test.wav"
