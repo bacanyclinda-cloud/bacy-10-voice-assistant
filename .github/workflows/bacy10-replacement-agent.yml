@@ -1,0 +1,117 @@
+name: BACY-10 one-time replacement agent recovery
+on:
+  push:
+    branches: [recovery/bacy10-livekit-safe-fix-20261205]
+    paths: ['.github/workflows/bacy10-replacement-agent.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bacy10-livekit-production
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/recovery/bacy10-livekit-safe-fix-20261205' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: livekit-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - name: Reconstruct and validate existing BACY-10 source
+        run: |
+          set -euo pipefail
+          python tools/bacy10_self_host.py --self-test
+          python tools/bacy10_build_livekit_package.py --output source
+          python - <<'PY'
+          import pathlib
+          agent = pathlib.Path("source/agent/src/agent.py").read_text()
+          assert 'agent_name="bacy-10"' in agent
+          assert 'gemini-3.8-live' in agent
+          assert 'elevenlabs.TTS' not in agent
+          assert 'restore_cloud_memory' in agent
+          assert pathlib.Path("source/agent/Dockerfile").is_file()
+          print("Generated agent identity, Gemini and memory integration checks passed.")
+          PY
+      - name: Resolve and check deployable dependencies
+        working-directory: source/agent
+        run: |
+          uv lock --python 3.12
+          uv sync --python 3.12 --locked
+          uv run --locked python -m compileall -q src
+          uv run --locked python - <<'PY'
+          from livekit.plugins import google
+          model = google.beta.realtime.RealtimeModel(model="gemini-3.8-live", voice="Enceladus", api_key="placeholder-for-constructor-only")
+          assert model is not None
+          print("Gemini plugin constructor passed; no inference request.")
+          PY
+          rm -rf .venv
+          find . -type d -name __pycache__ -prune -exec rm -rf {} +
+      - name: Install official LiveKit CLI
+        run: curl -fsSL https://get.livekit.io/cli | bash
+      - name: Confirm replacement project and empty managed agent inventory
+        env:
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          BACY10_AGENT_KEY: ${{ secrets.BACY10_AGENT_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$LIVEKIT_URL" = "wss://vgf-bg4iwvpa.livekit.cloud" || { echo "::error::Current configured project differs from the previously authenticated replacement project; no agent creation."; exit 1; }
+          test -n "$LIVEKIT_API_KEY" && test -n "$LIVEKIT_API_SECRET" && test -n "$GOOGLE_API_KEY" && test "${#BACY10_AGENT_KEY}" -ge 32
+          lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10-replacement >"$RUNNER_TEMP/lk-project.out" 2>&1
+          lk --project bacy10-replacement room list --json >"$RUNNER_TEMP/lk-rooms.json" 2>"$RUNNER_TEMP/lk-rooms.err"
+          lk --project bacy10-replacement agent list --json >"$RUNNER_TEMP/lk-agents.json" 2>"$RUNNER_TEMP/lk-agents.err"
+          python - <<'PY'
+          import json, os, pathlib
+          data = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "lk-agents.json").read_text())
+          agents = data if isinstance(data, list) else data.get("agents") if isinstance(data, dict) else None
+          if not isinstance(agents, list):
+              raise SystemExit("Agent inventory format unrecognized; no creation.")
+          if agents:
+              raise SystemExit("Project already has managed agents; no duplicate or replacement will be created.")
+          print("Replacement RTC authentication and empty managed inventory verified.")
+          PY
+      - name: Register and deploy the existing BACY-10 agent once
+        working-directory: source/agent
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          BACY10_AGENT_KEY: ${{ secrets.BACY10_AGENT_KEY }}
+          BACY10_APP_URL: https://bacy-orbit-voice-companion.lovable.app
+          CI: 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+          secret_file="$RUNNER_TEMP/bacy10-replacement-secrets.env"
+          trap 'rm -f "$secret_file"' EXIT
+          printf 'GOOGLE_API_KEY=%s\nBACY10_AGENT_KEY=%s\nBACY10_APP_URL=%s\n' "$GOOGLE_API_KEY" "$BACY10_AGENT_KEY" "$BACY10_APP_URL" > "$secret_file"
+          # Remove only copied local CLI configuration, never a remote deployment.
+          rm -f livekit.toml
+          # No plan changes, paid subscriptions, test calls or automatic retries.
+          if ! lk --project bacy10-replacement agent create --region eu-central --secrets-file "$secret_file" >"$RUNNER_TEMP/lk-create.log" 2>&1; then
+            echo "::error::Replacement registration/build failed or was blocked by LiveKit. Inspect inventory before any further attempt."
+            if grep -Eqi 'quota|limit|billing|payment|plan' "$RUNNER_TEMP/lk-create.log"; then echo "Provider reported a possible usage or plan constraint."; fi
+            if grep -Eqi '401|403|unauthorized|forbidden' "$RUNNER_TEMP/lk-create.log"; then echo "Provider reported possible authentication or permission failure."; fi
+            exit 1
+          fi
+          echo "LiveKit agent create command succeeded."
+          lk --project bacy10-replacement agent list --json >"$RUNNER_TEMP/lk-created-agents.json" 2>"$RUNNER_TEMP/lk-list.err"
+          python - <<'PY'
+          import json, os, pathlib
+          data = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "lk-created-agents.json").read_text())
+          agents = data if isinstance(data, list) else data.get("agents") if isinstance(data, dict) else None
+          if not isinstance(agents, list) or len(agents) != 1 or not isinstance(agents[0], dict):
+              raise SystemExit("Replacement agent not uniquely verified.")
+          a = agents[0]
+          aid = a.get("agentId") or a.get("id")
+          if not isinstance(aid, str) or not aid.startswith("CA_"):
+              raise SystemExit("Agent ID unavailable; verify project dashboard.")
+          (pathlib.Path(os.environ["RUNNER_TEMP"]) / "bacy10-created-agent-id").write_text(aid)
+          print("New agent registration verified:", aid)
+          PY
+          lk --project bacy10-replacement agent status --id "$(cat "$RUNNER_TEMP/bacy10-created-agent-id")" --json >"$RUNNER_TEMP/lk-status.json" 2>"$RUNNER_TEMP/lk-status.err"
+          echo "Replacement status query succeeded. Token bridge and actual audio are NOT yet switched or verified."
