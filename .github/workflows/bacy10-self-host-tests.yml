@@ -4,6 +4,7 @@ on:
     branches: [recovery/bacy10-livekit-safe-fix-20261205]
     paths:
       - 'tools/bacy10_self_host.py'
+      - 'tools/bacy10_voice_inside_android.py'
       - '.github/workflows/bacy10-self-host-tests.yml'
   workflow_dispatch:
 permissions:
@@ -22,3 +23,21 @@ jobs:
         run: python -m py_compile tools/bacy10_self_host.py
       - name: Test project and credential validation without secrets
         run: python tools/bacy10_self_host.py --self-test
+      - name: Verify Gemini-only voice source generation
+        run: |
+          python -m py_compile tools/bacy10_voice_inside_android.py
+          python - <<'PY'
+          import pathlib
+          import sys
+          sys.path.insert(0, 'tools')
+          import bacy10_voice_inside_android as voice
+          source = pathlib.Path(voice.__file__).read_text()
+          assert 'elevenlabs.TTS' not in source
+          assert 'livekit-plugins-elevenlabs' not in source
+          assert "'elevenlabs_api_key':" not in source
+          assert 'voice="Enceladus" if voice_profile != "voice2" else "Puck"' in source
+          assert "if voice_profile not in ('voice1','voice2')" in source
+          assert "'voice3':'voice3'" not in voice.VOICE_TOOLS
+          assert "enabled:false" in source
+          print('Gemini-only source checks passed; real speech not tested.')
+          PY
