@@ -132,6 +132,8 @@ def apply(root: Path) -> None:
          'preemptive_generation={"enabled": False},'),
     )
     for before, after in changes:
+        if source.count(before) == 0 and source.count(after) == 1:
+            continue  # Already configured by an earlier generation stage.
         if source.count(before) != 1:
             # Print only the generated static source configuration, never runtime data.
             import ast
