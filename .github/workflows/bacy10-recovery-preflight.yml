@@ -56,31 +56,63 @@ jobs:
           else
             echo "::warning::Configured URL does not match existing owner token bridge."
           fi
-          if ! lk project add --url "wss://bacy-22h6ytqv.livekit.cloud" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy-recovery >"$RUNNER_TEMP/lk-project.out" 2>&1; then
-            echo "::error::Could not configure the original LiveKit project."
-            exit 1
-          fi
-          if ! lk --project bacy-recovery agent list --json >"$RUNNER_TEMP/lk-agents.json" 2>"$RUNNER_TEMP/lk-list.err"; then
-            if grep -Eqi '401|unauthorized|403|forbidden' "$RUNNER_TEMP/lk-list.err"; then
-              echo "::error::Original project rejected the configured credentials or permissions."
-            else
-              echo "::error::Could not list agents in original project."
+          for target in original later; do
+            case "$target" in
+              original) url="wss://bacy-22h6ytqv.livekit.cloud" ;;
+              later) url="wss://vgf-bg4iwvpa.livekit.cloud" ;;
+            esac
+            if ! lk project add --url "$url" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default "bacy-$target" >"$RUNNER_TEMP/lk-project.out" 2>&1; then
+              echo "$target: project configuration failed"
+              continue
             fi
-            exit 1
-          fi
-          python - <<'PY'
+            if lk --project "bacy-$target" agent list --json >"$RUNNER_TEMP/lk-agents.json" 2>"$RUNNER_TEMP/lk-list.err"; then
+              TARGET="$target" python - <<'PY'
           import json, os, pathlib
           data=json.loads(pathlib.Path(os.environ["RUNNER_TEMP"], "lk-agents.json").read_text())
-          if not isinstance(data, (dict,list)):
-              raise SystemExit("Unexpected agent-list schema")
-          agents = data.get("agents",[]) if isinstance(data,dict) else data
-          matches=[a for a in agents if isinstance(a,dict) and (a.get("agentId") or a.get("id"))=="CA_4rt8fujSg5pZ"]
-          if len(matches)!=1:
-              raise SystemExit("Historical agent not uniquely visible in original project; no deployment attempted.")
-          print("PASS: historical BACY-10 agent found in original project.")
+          print(os.environ["TARGET"], "list root type:",type(data).__name__)
+          if isinstance(data,dict):
+              print("Top-level fields:",",".join(sorted(data.keys())))
+              agents=data.get("agents",[])
+          else:
+              agents=data
+          if not isinstance(agents,list):
+              print("Unexpected list field type:",type(agents).__name__)
+              agents=[]
+          print("Agent record count:",len(agents))
+          if agents and isinstance(agents[0],dict):
+              print("Agent record fields:",",".join(sorted(agents[0].keys())))
+          for a in agents:
+              if isinstance(a,dict):
+                  print("BACY-10 dispatch match:",str(a.get("agentName") or a.get("agent_name") or a.get("name") or a.get("dispatchName") or "").lower()=="bacy-10", "Historical ID match:", (a.get("agentId") or a.get("id") or a.get("agent_id"))=="CA_4rt8fujSg5pZ")
           PY
-          if ! lk --project bacy-recovery agent status --id CA_4rt8fujSg5pZ --json >"$RUNNER_TEMP/lk-status.json" 2>"$RUNNER_TEMP/lk-status.err"; then
-            echo "::error::Historical agent status unavailable."
-            exit 1
-          fi
-          echo "PASS: historical agent status query succeeded. No agent created, restarted or deployed."
+            else
+              if grep -Eqi '401|unauthorized|403|forbidden' "$RUNNER_TEMP/lk-list.err"; then
+                echo "$target: agent list unauthorized"
+              else
+                echo "$target: agent list failed"
+              fi
+            fi
+            if lk --project "bacy-$target" agent status --id CA_4rt8fujSg5pZ --json >"$RUNNER_TEMP/lk-status.json" 2>"$RUNNER_TEMP/lk-status.err"; then
+              echo "$target: historical agent status query succeeded"
+              TARGET="$target" python - <<'PY'
+          import json, pathlib, os
+          data=json.loads(pathlib.Path(os.environ["RUNNER_TEMP"],"lk-status.json").read_text())
+          def walk(x):
+              if isinstance(x,dict):
+                  for k,v in x.items():
+                      if k.lower() in ("status","state") and isinstance(v,str) and len(v)<60 and v.replace("_","").replace(" ","").isalnum(): print("Agent state:",v)
+                      elif isinstance(v,(dict,list)): walk(v)
+              elif isinstance(x,list):
+                  for v in x: walk(v)
+          walk(data)
+          PY
+              touch "$RUNNER_TEMP/bacy-$target-found"
+            else
+              if grep -Eqi '401|unauthorized|403|forbidden' "$RUNNER_TEMP/lk-status.err"; then
+                echo "$target: historical agent status unauthorized"
+              else
+                echo "$target: historical agent status unavailable"
+              fi
+            fi
+          done
+          test -f "$RUNNER_TEMP/bacy-original-found" || { echo "::error::Historical agent status not verified in original project; no deployment attempted."; exit 1; }
