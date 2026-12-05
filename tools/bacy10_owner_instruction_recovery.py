@@ -133,7 +133,16 @@ def apply(root: Path) -> None:
     )
     for before, after in changes:
         if source.count(before) != 1:
-            raise RuntimeError("Unexpected turn-handling source; review instead of guessing")
+            # Print only the generated static source configuration, never runtime data.
+            import ast
+            tree=ast.parse(source)
+            for node in ast.walk(tree):
+                if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=="AgentSession":
+                    print("Generated AgentSession option names:", [k.arg for k in node.keywords])
+                    for k in node.keywords:
+                        if k.arg in {"turn_handling","turn_detection","min_endpointing_delay","max_endpointing_delay","min_interruption_duration","preemptive_generation","allow_interruptions"}:
+                            print(k.arg, ast.unparse(k.value))
+            raise RuntimeError(f"Unexpected turn-handling anchor {before!r}, matches={source.count(before)}")
         source = source.replace(before, after, 1)
     live.write_text(source, encoding="utf-8")
 
