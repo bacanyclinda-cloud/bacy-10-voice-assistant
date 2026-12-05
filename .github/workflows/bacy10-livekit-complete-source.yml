@@ -454,12 +454,13 @@ jobs:
         run: uv lock --python 3.12
       - name: Check private cloud credentials
         env:
-          LIVEKIT_URL: wss://vgf-bg4iwvpa.livekit.cloud
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           BACY10_AGENT_KEY: ${{ secrets.BACY10_AGENT_KEY }}
         run: |
+          test -n "$LIVEKIT_URL"
           test -n "$LIVEKIT_API_KEY"
           test -n "$LIVEKIT_API_SECRET"
           test -n "$GOOGLE_API_KEY"
@@ -469,11 +470,17 @@ jobs:
       - name: Resolve BACY-10 agent in the selected LiveKit project
         id: resolve-agent
         env:
-          LIVEKIT_URL: wss://vgf-bg4iwvpa.livekit.cloud
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
         run: |
           set -euo pipefail
+          # The deployed owner token bridge currently points at this original project.
+          # Fail closed rather than deploying to a different project accidentally.
+          if [ "$LIVEKIT_URL" != "wss://bacy-22h6ytqv.livekit.cloud" ]; then
+            echo "::error::Configured LiveKit project does not match the recorded owner token bridge. Reconcile the projects before deployment."
+            exit 1
+          fi
           lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10
           lk agent list --json > "$RUNNER_TEMP/bacy10-agents.json"
           AGENT_ID="$(python - "$RUNNER_TEMP/bacy10-agents.json" <<'PY'
@@ -491,32 +498,13 @@ jobs:
                   raise SystemExit("BACY-10 agent record has no agentId")
               print(agent_id)
           else:
-              print("No BACY-10 agent registered yet; create it in the configured LiveKit project region.")
+              print("No BACY-10 agent registered in the selected LiveKit project.", file=sys.stderr)
               print("")
           PY
           )"
           if [ -z "$AGENT_ID" ]; then
-            # The companion first-time deployment workflow already defines the
-            # supported LiveKit Cloud region for this project as eu-central.
-            # Keep creation in the same project selected by LIVEKIT_URL/API keys.
-            SECRET_FILE="$RUNNER_TEMP/bacy10-create-secrets.env"
-            umask 077
-            trap 'rm -f "$SECRET_FILE"' EXIT
-            printf 'GOOGLE_API_KEY=%s\nBACY10_AGENT_KEY=%s\nBACY10_APP_URL=%s\n' \
-              "$GOOGLE_API_KEY" "$BACY10_AGENT_KEY" "https://bacy-orbit-voice-companion.lovable.app" > "$SECRET_FILE"
-            (cd source/agent && lk agent create --region eu-central --secrets-file "$SECRET_FILE")
-            lk agent list --json > "$RUNNER_TEMP/bacy10-agents-after-create.json"
-            AGENT_ID="$(python - "$RUNNER_TEMP/bacy10-agents-after-create.json" <<'PY'
-          import json, sys
-          with open(sys.argv[1], encoding="utf-8") as f:
-              data=json.load(f)
-          agents=data.get("agents", []) if isinstance(data, dict) else []
-          matches=[a for a in agents if str(a.get("agentName", "")).strip().lower()=="bacy-10"]
-          if len(matches) != 1 or not matches[0].get("agentId"):
-              raise SystemExit(f"Agent creation did not result in exactly one registered BACY-10 agent: {matches}")
-          print(matches[0]["agentId"])
-          PY
-          )"
+            echo "::error::No existing BACY-10 agent in the selected project. Verify the token bridge project and matching credentials before any explicit agent creation."
+            exit 1
           fi
           echo "Resolved BACY-10 agent ID: $AGENT_ID"
           echo "agent_id=$AGENT_ID" >> "$GITHUB_OUTPUT"
@@ -524,7 +512,7 @@ jobs:
       - name: Deploy tested BACY-10 agent to existing LiveKit service
         working-directory: source/agent
         env:
-          LIVEKIT_URL: wss://vgf-bg4iwvpa.livekit.cloud
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
@@ -553,7 +541,7 @@ jobs:
       - name: Smoke-test real Gemini voice input and spoken response
         working-directory: source/agent
         env:
-          LIVEKIT_URL: wss://vgf-bg4iwvpa.livekit.cloud
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
