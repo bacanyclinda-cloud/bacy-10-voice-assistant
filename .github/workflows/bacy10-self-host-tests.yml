@@ -1,0 +1,24 @@
+name: BACY-10 self-host configuration tests
+on:
+  push:
+    branches: [recovery/bacy10-livekit-safe-fix-20261205]
+    paths:
+      - 'tools/bacy10_self_host.py'
+      - '.github/workflows/bacy10-self-host-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/recovery/bacy10-livekit-safe-fix-20261205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile launcher
+        run: python -m py_compile tools/bacy10_self_host.py
+      - name: Test project and credential validation without secrets
+        run: python tools/bacy10_self_host.py --self-test
