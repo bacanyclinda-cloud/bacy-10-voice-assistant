@@ -1,0 +1,101 @@
+name: BACY-10 secure bridge recovery
+on:
+  push:
+    branches: [recovery/bacy10-livekit-safe-fix-20261205]
+    paths: ['.github/workflows/bacy10-secure-bridge-sync.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bacy10-secure-bridge-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify credentials are configured without disclosing values
+        env:
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$LIVEKIT_URL" && test -n "$LIVEKIT_API_KEY" && test -n "$LIVEKIT_API_SECRET"
+          echo "LiveKit credentials present."
+      - name: Install official LiveKit CLI
+        run: curl -fsSL https://get.livekit.io/cli | bash
+      - name: Verify previously registered replacement agent without opening a voice session
+        env:
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python - <<'PY'
+          import os, re
+          assert re.fullmatch(r"wss://[a-z0-9-]+\.livekit\.cloud", os.environ["LIVEKIT_URL"]), "Unexpected LiveKit endpoint"
+          PY
+          lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10-recovery >"$RUNNER_TEMP/lk-project.out" 2>&1
+          lk --project bacy10-recovery room list --json >"$RUNNER_TEMP/lk-rooms.json" 2>"$RUNNER_TEMP/lk-rooms.err"
+          lk --project bacy10-recovery agent list --json >"$RUNNER_TEMP/lk-agents.json" 2>"$RUNNER_TEMP/lk-agents.err"
+          python - <<'PY'
+          import json, os, pathlib
+          data = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "lk-agents.json").read_text())
+          agents = data if isinstance(data, list) else data.get("agents") if isinstance(data, dict) else None
+          assert isinstance(agents, list) and len(agents) == 1, "Unexpected agent inventory; no bridge changes"
+          assert (agents[0].get("agentId") or agents[0].get("id")) == "CA_wS6rCnkzXSK3", "Wrong agent; no bridge changes"
+          print("Replacement agent and project verified.")
+          PY
+      - name: Synchronize only the existing bridge if authorized
+        env:
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, json, urllib.request, urllib.error, uuid
+          token = os.environ.get("CLOUDFLARE_API_TOKEN")
+          if not token:
+              raise SystemExit("BLOCKED: CLOUDFLARE_API_TOKEN is not configured in GitHub. No bridge changes.")
+          endpoint = "https://api.cloudflare.com/client/v4/accounts/0f09be76e1058d00a2c1217a327aa00d/workers/scripts/bacy10-livekit-bridge/settings"
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect())
+          def request(method, body=None, content_type=None):
+              headers = {"Authorization": "Bearer " + token}
+              if content_type: headers["Content-Type"] = content_type
+              try:
+                  with opener.open(urllib.request.Request(endpoint, data=body, method=method, headers=headers), timeout=30) as response:
+                      result = json.load(response)
+              except urllib.error.HTTPError as exc:
+                  raise SystemExit(f"Cloudflare {method} returned HTTP {exc.code}; no secret values logged.")
+              if not result.get("success"):
+                  raise SystemExit("Cloudflare request unsuccessful; no secret values logged.")
+              return result.get("result")
+          old = request("GET")
+          bindings = {b["name"]: b for b in old["bindings"]}
+          expected = {"BACY10_PAIRING_KEY":"secret_text", "LIVEKIT_URL":"plain_text", "LIVEKIT_API_KEY":"secret_text", "LIVEKIT_API_SECRET":"secret_text"}
+          if {k:v["type"] for k,v in bindings.items()} != expected:
+              raise SystemExit("Unexpected Worker binding layout; no changes.")
+          target = os.environ["LIVEKIT_URL"]
+          if bindings["LIVEKIT_URL"].get("text") not in ("wss://bacy-22h6ytqv.livekit.cloud", target):
+              raise SystemExit("Unexpected current bridge project; no changes.")
+          settings = {"bindings":[
+              {"name":"BACY10_PAIRING_KEY","type":"inherit"},
+              {"name":"LIVEKIT_URL","type":"plain_text","text":target},
+              {"name":"LIVEKIT_API_KEY","type":"secret_text","text":os.environ["LIVEKIT_API_KEY"]},
+              {"name":"LIVEKIT_API_SECRET","type":"secret_text","text":os.environ["LIVEKIT_API_SECRET"]}
+          ]}
+          boundary = uuid.uuid4().hex
+          body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"settings\"\r\nContent-Type: application/json\r\n\r\n" + json.dumps(settings) + f"\r\n--{boundary}--\r\n").encode()
+          request("PATCH", body, "multipart/form-data; boundary=" + boundary)
+          new = {b["name"]:b for b in request("GET")["bindings"]}
+          if new.get("LIVEKIT_URL",{}).get("text") != target or {k:v["type"] for k,v in new.items()} != expected:
+              raise SystemExit("Post-update verification failed; inspect Worker settings before testing voice.")
+          print("Bridge configuration updated and verified. Pairing binding preserved; voice test still required.")
+          PY
