@@ -1,0 +1,86 @@
+name: BACY-10 recovery preflight (read only)
+on:
+  push:
+    branches: [recovery/bacy10-livekit-safe-fix-20261205]
+    paths:
+      - '.github/workflows/bacy10-recovery-preflight.yml'
+      - '.github/workflows/bacy10-livekit-complete-source.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/recovery/bacy10-livekit-safe-fix-20261205'
+    runs-on: ubuntu-latest
+    environment: livekit-production
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate exact recovery workflow resolver against synthetic fixtures
+        run: |
+          python - <<'PY'
+          import pathlib, subprocess, sys, json, tempfile
+          workflow = pathlib.Path(".github/workflows/bacy10-livekit-complete-source.yml").read_text()
+          start = workflow.index("          import json, sys", workflow.index("id: resolve-agent"))
+          end = workflow.index("          PY", start)
+          code = "\n".join(line[10:] for line in workflow[start:end].splitlines())
+          cases = [
+              ({"agents":[]}, 0, ""),
+              ({"agents":[{"agentName":"bacy-10","agentId":"CA_example"}]}, 0, "CA_example"),
+              ({"agents":[{"agentName":"other","agentId":"CA_other"}]}, 0, ""),
+              ({"agents":[{"agentName":"bacy-10"}]}, 1, ""),
+              ({"agents":[{"agentName":"bacy-10","agentId":"CA_a"},{"agentName":"bacy-10","agentId":"CA_b"}]}, 1, ""),
+          ]
+          for data, expected_rc, expected_stdout in cases:
+              with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as f:
+                  json.dump(data, f); f.flush()
+                  p = subprocess.run([sys.executable, "-c", code, f.name], capture_output=True, text=True)
+                  assert (p.returncode == 0) == (expected_rc == 0), "Unexpected resolver exit code"
+                  assert p.stdout.strip() == expected_stdout, "Unexpected resolver stdout"
+          print("PASS: five resolver cases, including missing and ambiguous agent.")
+          PY
+      - name: Install official LiveKit CLI
+        run: curl -fsSL https://get.livekit.io/cli | bash
+      - name: Check original project and historical agent without deploying
+        env:
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$LIVEKIT_API_KEY" && test -n "$LIVEKIT_API_SECRET" || { echo "::error::LiveKit credentials unavailable to this environment"; exit 1; }
+          if [ "$LIVEKIT_URL" = "wss://bacy-22h6ytqv.livekit.cloud" ]; then
+            echo "Configured URL matches existing owner token bridge."
+          else
+            echo "::warning::Configured URL does not match existing owner token bridge."
+          fi
+          if ! lk project add --url "wss://bacy-22h6ytqv.livekit.cloud" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy-recovery >"$RUNNER_TEMP/lk-project.out" 2>&1; then
+            echo "::error::Could not configure the original LiveKit project."
+            exit 1
+          fi
+          if ! lk --project bacy-recovery agent list --json >"$RUNNER_TEMP/lk-agents.json" 2>"$RUNNER_TEMP/lk-list.err"; then
+            if grep -Eqi '401|unauthorized|403|forbidden' "$RUNNER_TEMP/lk-list.err"; then
+              echo "::error::Original project rejected the configured credentials or permissions."
+            else
+              echo "::error::Could not list agents in original project."
+            fi
+            exit 1
+          fi
+          python - <<'PY'
+          import json, os, pathlib
+          data=json.loads(pathlib.Path(os.environ["RUNNER_TEMP"], "lk-agents.json").read_text())
+          if not isinstance(data, (dict,list)):
+              raise SystemExit("Unexpected agent-list schema")
+          agents = data.get("agents",[]) if isinstance(data,dict) else data
+          matches=[a for a in agents if isinstance(a,dict) and (a.get("agentId") or a.get("id"))=="CA_4rt8fujSg5pZ"]
+          if len(matches)!=1:
+              raise SystemExit("Historical agent not uniquely visible in original project; no deployment attempted.")
+          print("PASS: historical BACY-10 agent found in original project.")
+          PY
+          if ! lk --project bacy-recovery agent status --id CA_4rt8fujSg5pZ --json >"$RUNNER_TEMP/lk-status.json" 2>"$RUNNER_TEMP/lk-status.err"; then
+            echo "::error::Historical agent status unavailable."
+            exit 1
+          fi
+          echo "PASS: historical agent status query succeeded. No agent created, restarted or deployed."
