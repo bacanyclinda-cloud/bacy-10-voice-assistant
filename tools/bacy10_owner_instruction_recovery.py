@@ -120,6 +120,23 @@ def apply(root: Path) -> None:
             raise RuntimeError(f"Cannot insert owner personality into {relative}")
         path.write_text(source, encoding="utf-8")
 
+    # Keep the established LiveKit turn detector and the verified Gemini
+    # manual activity protocol. Change only local turn handling, not voice.
+    live = root / "agent/src/agent.py"
+    source = live.read_text(encoding="utf-8")
+    changes = (
+        ('interruption={"mode": "adaptive"},',
+         'endpointing={"min_delay": 0.55, "max_delay": 3.0},\n'
+         '            interruption={"mode": "adaptive", "min_duration": 0.65, "resume_false_interruption": True},'),
+        ('preemptive_generation={"enabled": True},',
+         'preemptive_generation={"enabled": False},'),
+    )
+    for before, after in changes:
+        if source.count(before) != 1:
+            raise RuntimeError("Unexpected turn-handling source; review instead of guessing")
+        source = source.replace(before, after, 1)
+    live.write_text(source, encoding="utf-8")
+
     tests = root / "agent/tests/test_owner_instruction_recovery.py"
     tests.write_text("""from pathlib import Path
 
@@ -147,4 +164,7 @@ def test_personality_recovery_preserves_tooling_and_boundaries():
     agent = Path("src/agent.py").read_text(encoding="utf-8")
     assert "# Owner-first boundaries" in agent
     assert "Do not lecture the owner about internal policies" in agent
+    assert 'preemptive_generation={"enabled": False}' in agent
+    assert 'interruption={"mode": "adaptive", "min_duration": 0.65' in agent
+    assert 'endpointing={"min_delay": 0.55, "max_delay": 3.0}' in agent
 """, encoding="utf-8")
