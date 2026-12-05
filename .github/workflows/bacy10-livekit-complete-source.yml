@@ -475,12 +475,28 @@ jobs:
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
         run: |
           set -euo pipefail
-          # The deployed owner token bridge currently points at this original project.
-          # Fail closed rather than deploying to a different project accidentally.
-          if [ "$LIVEKIT_URL" != "wss://bacy-22h6ytqv.livekit.cloud" ]; then
-            echo "::error::Configured LiveKit project does not match the recorded owner token bridge. Reconcile the projects before deployment."
-            exit 1
-          fi
+          # Verify actual deployed owner bridge identity before using a replacement project.
+          # Older bridge versions are accepted only for the recorded original project.
+          curl --max-time 15 -fsS https://bacy10-livekit-bridge.loopsecure-bacanyclinda.workers.dev/health > "$RUNNER_TEMP/bacy10-bridge-health.json"
+          python - "$RUNNER_TEMP/bacy10-bridge-health.json" <<'PY'
+          import hashlib, json, os, sys
+          from urllib.parse import urlsplit
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          url = os.environ["LIVEKIT_URL"]
+          parts = urlsplit(url)
+          if parts.scheme != "wss" or not parts.hostname or parts.username or parts.password or parts.path not in ("", "/") or parts.query or parts.fragment:
+              raise SystemExit("Invalid secure LiveKit project origin.")
+          origin = "wss://" + parts.netloc.lower()
+          if not data.get("online") or not data.get("configured"):
+              raise SystemExit("Owner bridge is not configured and online.")
+          fingerprint = data.get("project_fingerprint")
+          if fingerprint is None:
+              if origin != "wss://bacy-22h6ytqv.livekit.cloud":
+                  raise SystemExit("Legacy bridge cannot verify a replacement project. Upgrade and verify bridge first.")
+          elif fingerprint != hashlib.sha256(origin.encode()).hexdigest():
+              raise SystemExit("Configured LiveKit project differs from deployed owner bridge.")
+          print("LiveKit bridge project identity check passed.")
+          PY
           lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10
           lk agent list --json > "$RUNNER_TEMP/bacy10-agents.json"
           AGENT_ID="$(python - "$RUNNER_TEMP/bacy10-agents.json" <<'PY'
