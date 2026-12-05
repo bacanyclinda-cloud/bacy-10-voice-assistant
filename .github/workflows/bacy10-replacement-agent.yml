@@ -69,8 +69,28 @@ jobs:
           python - <<'PY'
           import json, os, pathlib
           data = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "lk-agents.json").read_text())
-          agents = data if isinstance(data, list) else data.get("agents") if isinstance(data, dict) else None
-          if not isinstance(agents, list):
+          def inventory(value):
+              # Successful protobuf JSON omits an empty repeated field.
+              # Only the exact empty object is treated as empty; unknown shapes fail closed.
+              if value == {}:
+                  return []
+              if isinstance(value, list):
+                  return value
+              if isinstance(value, dict) and isinstance(value.get("agents"), list):
+                  return value["agents"]
+              raise ValueError("Agent inventory format unrecognized")
+          for fixture in ({}, [], {"agents": []}):
+              assert inventory(fixture) == []
+          for fixture in (None, {"error": "unknown"}, {"agents": None}):
+              try:
+                  inventory(fixture)
+              except ValueError:
+                  continue
+              raise AssertionError("Invalid inventory accepted")
+          assert inventory({"agents": [{"agentId": "CA_example"}]})
+          try:
+              agents = inventory(data)
+          except ValueError:
               raise SystemExit("Agent inventory format unrecognized; no creation.")
           if agents:
               raise SystemExit("Project already has managed agents; no duplicate or replacement will be created.")
