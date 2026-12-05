@@ -4,6 +4,8 @@ on:
     branches: [recovery/bacy10-livekit-safe-fix-20261205]
     paths:
       - 'tools/bacy10_self_host.py'
+      - 'infra/livekit-token-bridge.js'
+      - 'infra/livekit-token-bridge.test.mjs'
       - 'tools/bacy10_voice_inside_android.py'
       - '.github/workflows/bacy10-self-host-tests.yml'
   workflow_dispatch:
@@ -41,3 +43,8 @@ jobs:
           assert "enabled:false" in source
           print('Gemini-only source checks passed; real speech not tested.')
           PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test bridge and credential pairing without real secrets
+        run: node --test infra/livekit-token-bridge.test.mjs
