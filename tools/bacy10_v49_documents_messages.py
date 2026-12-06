@@ -512,22 +512,23 @@ class _BacyMemoryConstellation extends StatefulWidget {
 }
 class _BacyMemoryConstellationState extends State<_BacyMemoryConstellation> with SingleTickerProviderStateMixin {
   late final AnimationController flow=AnimationController(vsync:this,duration:const Duration(seconds:12))..repeat();
-  static const labels=['Photos','Videos','Documents','WhatsApp','Audio','Files','Memory'];
-  static const icons=[Icons.photo_outlined,Icons.movie_outlined,Icons.description_outlined,Icons.forum_outlined,Icons.music_note_outlined,Icons.folder_outlined,Icons.memory_outlined];
+  static const labels=['Photos','Videos','Files','Documents','Audio','WhatsApp','Memory'];
+  static const icons=[Icons.photo_outlined,Icons.movie_outlined,Icons.folder_outlined,Icons.description_outlined,Icons.music_note_outlined,Icons.forum_outlined,Icons.memory_outlined];
   @override
   void dispose(){flow.dispose();super.dispose();}
   @override
   Widget build(BuildContext context){
     return LayoutBuilder(builder:(context,c){
       final w=c.maxWidth;
-      final h=graph_math.min(w*1.10,410.0);
-      final center=Offset(w/2,h/2);
-      final rx=w*.365;
-      final ry=h*.37;
-      final points=List<Offset>.generate(labels.length,(i){
-        final a=-graph_math.pi/2+i*graph_math.pi*2/labels.length;
-        return center+Offset(rx*graph_math.cos(a),ry*graph_math.sin(a));
-      });
+      final h=graph_math.min(w*1.36,510.0);
+      final center=Offset(w*.50,h*.45);
+      final inset=graph_math.min(43.0,w*.16);
+      final points=<Offset>[
+        Offset(inset+8,h*.15),Offset(w-inset-8,h*.15),
+        Offset(inset,h*.43),Offset(w-inset,h*.43),
+        Offset(inset+8,h*.71),Offset(w-inset-8,h*.71),
+        Offset(w*.50,h*.89),
+      ];
       return SizedBox(height:h,child:Stack(clipBehavior:Clip.none,children:[
         Positioned.fill(child:RepaintBoundary(child:CustomPaint(painter:_BacyConstellationPainter(flow,points,center)))),
         Positioned(left:center.dx-54,top:center.dy-37,width:108,height:74,
@@ -565,20 +566,20 @@ class _BacyConstellationPainter extends CustomPainter{
     final t=flow.value*graph_math.pi*2;
     final bounds=Offset.zero&size;
     canvas.drawRect(bounds,Paint()..shader=const RadialGradient(
-      colors:[Color(0xFF1E2B38),Color(0xFF080D14),Color(0xFF070B11)]).createShader(bounds));
-    for(var band=0;band<4;band++){
+      colors:[Color(0xFF151D26),Color(0xFF070B11),Color(0xFF040609)]).createShader(bounds));
+    for(var band=0;band<6;band++){
       final path=Path();
       for(var j=0;j<=70;j++){
         final x=size.width*j/70;
-        final y=size.height*(.2+band*.19)+graph_math.sin(j*.10+t+band)*size.height*.07;
+        final y=size.height*(.10+band*.16)+graph_math.sin(j*.075+t+band)*size.height*.10+graph_math.sin(j*.19-t)*size.height*.018;
         if(j==0){path.moveTo(x,y);}else{path.lineTo(x,y);}
       }
-      canvas.drawPath(path,Paint()..color=const Color(0x164C9AC8)..style=PaintingStyle.stroke..strokeWidth=10..maskFilter=const MaskFilter.blur(BlurStyle.normal,7));
+      canvas.drawPath(path,Paint()..shader=const LinearGradient(colors:[Color(0x001F344B),Color(0x666C8198),Color(0x11DCE9F6),Color(0x00505D68)]).createShader(bounds)..style=PaintingStyle.stroke..strokeWidth=13..maskFilter=const MaskFilter.blur(BlurStyle.normal,5));
       canvas.drawPath(path,Paint()..color=const Color(0x335E879C)..style=PaintingStyle.stroke..strokeWidth=.65);
     }
     for(var i=0;i<points.length;i++){
       final p=points[i];
-      final bend=Offset((p.dx+center.dx)/2+graph_math.sin(t+i)*18,(p.dy+center.dy)/2+graph_math.cos(t+i)*13);
+      final bend=Offset((p.dx+center.dx)/2+graph_math.sin(t+i)*26,(p.dy+center.dy)/2+graph_math.cos(t+i)*24);
       final path=Path()..moveTo(p.dx,p.dy)..quadraticBezierTo(bend.dx,bend.dy,center.dx,center.dy);
       canvas.drawPath(path,Paint()..color=const Color(0x4464A8D1)..style=PaintingStyle.stroke..strokeWidth=4..maskFilter=const MaskFilter.blur(BlurStyle.normal,3));
       canvas.drawPath(path,Paint()..color=const Color(0x99C4E2F2)..style=PaintingStyle.stroke..strokeWidth=.8);
@@ -586,6 +587,22 @@ class _BacyConstellationPainter extends CustomPainter{
       final pos=metric.getTangentForOffset(metric.length*((flow.value+i*.17)%1))!.position;
       canvas.drawCircle(pos,4,Paint()..color=const Color(0x99F7D89B)..maskFilter=const MaskFilter.blur(BlurStyle.normal,3));
       canvas.drawCircle(pos,1.6,Paint()..color=const Color(0xFFFFE5B7));
+    }
+    final junctions=<Offset>[
+      Offset(size.width*.36,size.height*.30),Offset(size.width*.64,size.height*.28),
+      Offset(size.width*.32,size.height*.49),Offset(size.width*.68,size.height*.51),
+      Offset(size.width*.43,size.height*.67),Offset(size.width*.58,size.height*.63),
+    ];
+    final edges=<List<int>>[[0,1],[0,2],[0,3],[1,3],[1,4],[2,3],[2,4],[3,5],[4,5],[1,5]];
+    for(final edge in edges){
+      final a=junctions[edge[0]],b=junctions[edge[1]];
+      canvas.drawLine(a,b,Paint()..color=const Color(0x506F9FBF)..strokeWidth=.8);
+    }
+    for(var i=0;i<junctions.length;i++){
+      final p=junctions[i];
+      final pulse=2.0+graph_math.sin(t+i)*.8;
+      canvas.drawCircle(p,7,Paint()..color=const Color(0xAAC6E6FF)..maskFilter=const MaskFilter.blur(BlurStyle.normal,5));
+      canvas.drawCircle(p,pulse,Paint()..color=const Color(0xFFF7FAFF));
     }
     canvas.drawCircle(center,55,Paint()..shader=const RadialGradient(colors:[Color(0xFF243849),Color(0xFF0B121A),Color(0x001A2634)]).createShader(Rect.fromCircle(center:center,radius:55)));
     canvas.drawCircle(center,49,Paint()..color=const Color(0x88C1D8E5)..style=PaintingStyle.stroke..strokeWidth=.8);
@@ -962,17 +979,17 @@ vec3 normalAt(vec3 p) {
     scene(p+e.yxy)-scene(p-e.yxy),scene(p+e.yyx)-scene(p-e.yyx)));
 }
 vec3 studio(vec3 r) {
-  float ceiling=smoothstep(0.12,0.85,r.y);
-  float floorLight=smoothstep(0.25,0.95,-r.y);
-  float sx=(r.x+0.55)*3.2;
-  float rx=(r.x-0.8)*8.0;
-  float sy=(r.y-0.25)*15.0;
-  float softbox=exp(-sx*sx)*smoothstep(-0.55,0.7,r.y);
-  float rim=exp(-rx*rx);
-  float strip=exp(-sy*sy);
-  return vec3(0.035,0.045,0.055)+ceiling*vec3(0.55,0.59,0.63)
-    +floorLight*vec3(0.15,0.18,0.22)+softbox*vec3(0.95,0.97,1.0)
-    +rim*vec3(0.42,0.52,0.62)+strip*vec3(0.28,0.3,0.32);
+  float k1=exp(-38.0*pow(dot(r,normalize(vec3(0.71,-0.51,0.48))),2.0));
+  float k2=exp(-92.0*pow(dot(r,normalize(vec3(-0.62,-0.75,0.23))),2.0));
+  float k3=exp(-190.0*pow(r.y-0.52+0.14*sin(r.x*6.0),2.0));
+  float strip1=k1*smoothstep(-0.65,0.3,r.y)*smoothstep(-0.8,0.55,r.x);
+  float strip2=k2*smoothstep(-0.9,0.1,-r.x);
+  float sky=smoothstep(0.45,0.99,r.y);
+  float wide=0.14*exp(-8.0*pow(r.x+0.2,2.0));
+  vec3 col=vec3(0.004,0.006,0.009)+wide*vec3(0.55,0.68,0.82);
+  col+=strip1*vec3(1.65,1.80,2.0)+strip2*vec3(1.20,1.36,1.55);
+  col+=k3*vec3(0.8,0.92,1.1)+sky*vec3(0.30,0.37,0.44);
+  return col;
 }
 // Continuous liquid relief: there is no separate head mesh, body, or neck.
 float bell(vec2 p,vec2 c,vec2 radius){
@@ -995,23 +1012,26 @@ float liquidHeight(vec2 q){
   float skull=bell(p,vec2(0.0,0.10),vec2(0.64,0.86));
   float forehead=bell(p,vec2(0.0,0.45),vec2(0.42,0.34));
   float lower=bell(p,vec2(0.0,-0.43),vec2(0.34,0.25));
-  float relief=0.17*skull+0.10*forehead+0.095*lower;
+  float relief=0.24*skull+0.12*forehead+0.14*lower;
   float blink=pow(max(0.0,cos(t*2.0)),65.0);
   for(int i=0;i<2;i++){
     float side=float(i)*2.0-1.0;
-    relief+=0.073*bell(p,vec2(side*0.32,-0.12),vec2(0.23,0.20));
-    relief+=0.050*bell(p,vec2(side*0.24,0.25),vec2(0.21,0.07));
-    relief-=0.071*(1.0-0.9*blink)*bell(p,vec2(side*0.245,0.13),vec2(0.15,0.060));
+    relief+=0.13*bell(p,vec2(side*0.33,-0.10),vec2(0.22,0.18));
+    relief+=0.115*bell(vec2(p.x,p.y+0.27*(abs(p.x)-0.24)),vec2(side*0.24,0.255),vec2(0.22,0.082));
+    relief-=0.145*(1.0-0.9*blink)*bell(p,vec2(side*0.245,0.13),vec2(0.16,0.075));
     relief+=0.032*bell(p,vec2(side*0.245,0.045),vec2(0.16,0.035));
     relief-=0.032*bell(p,vec2(side*0.15,-0.15),vec2(0.052,0.032));
-    relief-=0.022*bell(p,vec2(side*0.34,-0.32),vec2(0.09,0.16));
+    relief-=0.052*bell(p,vec2(side*0.34,-0.32),vec2(0.09,0.16));
+    relief-=0.023*bell(vec2(p.x+side*0.32*(p.y+0.27),p.y),vec2(side*0.16,-0.29),vec2(0.026,0.16));
+    relief+=0.025*bell(p,vec2(side*0.20,-0.41),vec2(0.13,0.16));
+    relief-=0.014*bell(p,vec2(side*0.24,0.035),vec2(0.12,0.025));
   }
-  relief+=0.115*bell(p,vec2(0.0,0.085),vec2(0.092,0.28));
-  relief+=0.16*bell(p,vec2(0.0,-0.12),vec2(0.105,0.10));
+  relief+=0.19*bell(p,vec2(0.0,0.085),vec2(0.080,0.28));
+  relief+=0.21*bell(p,vec2(0.0,-0.12),vec2(0.105,0.10));
   relief+=0.036*bell(p,vec2(0.0,-0.25),vec2(0.17,0.050));
   float open=0.012+0.05*speech*(0.5+0.5*abs(sin(t*19.0)));
   float mouthY=-0.31-0.018*speech;
-  relief-=0.082*bell(p,vec2(0.0,mouthY),vec2(0.20,open));
+  relief-=0.115*bell(p,vec2(0.0,mouthY+0.018*cos(p.x*17.0)),vec2(0.20,open));
   relief+=0.040*bell(p,vec2(0.0,mouthY-open-0.045),vec2(0.17,0.05));
   relief+=0.052*bell(p,vec2(0.0,-0.52),vec2(0.22,0.12));
   float flow=sin(q.x*5.0+q.y*2.7+t+0.8*sin(q.y*4.0-t));
@@ -1019,13 +1039,20 @@ float liquidHeight(vec2 q){
   flow+=0.20*sin(q.x*19.0+q.y*14.0+t*3.0);
   // The face is pressed into the same continuous moving sheet.
   float ripple=sin(23.0*length(q-vec2(0.18*sin(t),-0.2))-t*4.0);
-  float face= reveal*relief+0.023*flow*(1.0-0.85*skull)+0.003*flow+0.007*ripple*(1.0-0.9*skull);
-  float dome=0.46*sqrt(max(0.008,1.0-dot(q,q)/0.81))+0.012*flow;
+  vec2 w=q;
+  w.x+=0.17*sin(q.y*4.8+t)+0.08*sin(q.y*10.0-t*2.0);
+  w.y+=0.14*sin(q.x*5.0-t)+0.065*sin(q.x*12.0+t);
+  float ribbons=sin(8.0*w.x+3.0*w.y+1.8*sin(4.0*w.y-t));
+  float folds=sin(11.0*w.y-4.0*w.x+1.2*sin(6.0*w.x+t));
+  float peripheral=1.0-0.89*skull;
+  float face=reveal*relief+peripheral*(0.054*ribbons+0.027*folds+0.013*flow+0.006*ripple);
+  face+=0.009*sin(p.y*37.0+2.0*sin(p.x*17.0))*bell(p,vec2(0.0,-0.44),vec2(0.29,0.18));
+  float dome=0.57*sqrt(max(0.008,1.0-dot(q,q)/0.86))+0.031*ribbons+0.016*folds;
   return mix(dome,face,smoothstep(0.32,0.82,uMode));
 }
 vec3 liquidWall(vec2 uv){
   float t=uPhase*6.2831853;
-  vec2 q=uv*mix(1.76,1.36,smoothstep(0.18,0.79,uMode));
+  vec2 q=uv*mix(1.76,1.20,smoothstep(0.18,0.79,uMode));
   float z=liquidHeight(q);
   float delta=0.003;
   float dx=(liquidHeight(q+vec2(delta,0.0))-liquidHeight(q-vec2(delta,0.0)))/(2.0*delta);
@@ -1038,21 +1065,23 @@ vec3 liquidWall(vec2 uv){
   chrome+=vec3(0.22,0.25,0.28)*smoothstep(0.70,0.99,bands);
   float diffuse=max(0.0,dot(n,normalize(vec3(-0.6,0.8,0.8))));
   float fresnel=pow(1.0-max(0.0,dot(n,view)),3.0);
-  float shade=0.48+0.52*diffuse+0.35*fresnel;
+  float shade=0.24+0.68*diffuse+0.40*fresnel;
   float sideLight=exp(-7.0*abs(reflected.x+0.55))*max(0.0,reflected.z);
   float coolLight=exp(-7.0*abs(reflected.x-0.55))*max(0.0,reflected.z);
-  vec3 col=chrome*shade*0.83+vec3(0.008,0.01,0.015);
+  vec3 col=chrome*shade+vec3(0.004,0.006,0.009);
   col+=smoothstep(0.40,0.94,uMode)*(vec3(0.45,0.015,0.009)*sideLight+vec3(0.012,0.10,0.55)*coolLight);
-  col*=0.88+0.20*smoothstep(-0.03,0.28,z);
+  col*=0.70+0.30*smoothstep(-0.03,0.30,z);
   vec2 p=facePosition(q,t);
   float blink=pow(max(0.0,cos(t*2.0)),65.0);
-  float eyeL=bell(p,vec2(-0.245,0.13),vec2(0.055,0.029));
-  float eyeR=bell(p,vec2(0.245,0.13),vec2(0.055,0.029));
+  float eyeL=bell(vec2(p.x,p.y-0.17*(p.x+0.245)),vec2(-0.245,0.13),vec2(0.067,0.027));
+  float eyeR=bell(vec2(p.x,p.y+0.17*(p.x-0.245)),vec2(0.245,0.13),vec2(0.067,0.027));
   float pupilL=bell(p,vec2(-0.245,0.13),vec2(0.014,0.020));
   float pupilR=bell(p,vec2(0.245,0.13),vec2(0.014,0.020));
   col*=1.0-0.50*smoothstep(0.74,0.98,uMode)*max(eyeL,eyeR)*(1.0-blink);
-  col+=1.25*smoothstep(0.78,0.98,uMode)*(1.0-blink)*(vec3(1.0,0.035,0.018)*max(0.0,eyeL-pupilL*0.8)+vec3(0.018,0.25,1.0)*max(0.0,eyeR-pupilR*0.8));
-  return pow(col/(col+vec3(0.54)),vec3(0.4545));
+  col+=2.1*smoothstep(0.78,0.98,uMode)*(1.0-blink)*(vec3(1.0,0.035,0.018)*max(0.0,eyeL-pupilL*0.8)+vec3(0.018,0.25,1.0)*max(0.0,eyeR-pupilR*0.8));
+  float eyeReveal=smoothstep(0.78,0.98,uMode)*(1.0-blink);
+  col+=eyeReveal*(0.24*bell(p,vec2(-0.245,0.13),vec2(0.20,0.12))*vec3(1.0,0.006,0.002)+0.24*bell(p,vec2(0.245,0.13),vec2(0.20,0.12))*vec3(0.002,0.12,1.0));
+  return pow(max(col,vec3(0.0))/(max(col,vec3(0.0))+vec3(0.48)),vec3(0.4545));
 }
 void main() {
   vec2 uv=(FlutterFragCoord().xy-uSize*0.5)/max(1.0,min(uSize.x,uSize.y));
@@ -1061,7 +1090,10 @@ void main() {
   float t=uPhase*6.2831853;
   float morph=smoothstep(0.18,0.72,uMode);
   float edge=0.475+0.017*morph+0.004*sin(a*5.0+t);
-  float alpha=1.0-smoothstep(edge-0.008,edge,length(uv));
+  float orbMask=1.0-smoothstep(edge-0.010,edge,length(uv));
+  vec2 screen=2.0*(FlutterFragCoord().xy/uSize-0.5);
+  float faceMask=1.0-smoothstep(0.76,1.03,length(screen*vec2(0.76,0.67)));
+  float alpha=mix(orbMask,faceMask,smoothstep(0.25,0.85,uMode));
   if(alpha<0.001){fragColor=vec4(0.0);return;}
   fragColor=vec4(liquidWall(uv)*alpha,alpha);
 }
@@ -1099,7 +1131,44 @@ void main() {
                   fallback: CustomPaint(painter: _BacyLiquidMetalPainter(
                     phase: _motion.value, energy: energy, speaking: agentSpeaking || userSpeaking)),
                 )''')
+    s=once(s,"                painter: _ReferenceHaloPainter(",r'''                painter: _BacyChromeOrbitPainter(''')
     s += r'''
+
+class _BacyChromeOrbitPainter extends CustomPainter {
+  const _BacyChromeOrbitPainter({required this.phase,required this.energy});
+  final double phase,energy;
+  @override
+  void paint(Canvas canvas,Size size){
+    if(size.shortestSide<2)return;
+    final c=Offset(size.width*.5,size.height*.48);
+    final r=size.shortestSide*.46;
+    final t=phase*math.pi*2;
+    final rect=Rect.fromCircle(center:c,radius:r);
+    canvas.drawCircle(c,r,Paint()..shader=const RadialGradient(
+      colors:[Color(0xFF080C11),Color(0xFF141F2B),Color(0xFF020406)],stops:[0,.72,1]).createShader(rect));
+    // Keep the proven reference painter as a dim underlying glow.
+    canvas.saveLayer(Offset.zero&size,Paint()..color=const Color(0x44FFFFFF));
+    _ReferenceHaloPainter(phase:phase,energy:energy).paint(canvas,size);
+    canvas.restore();
+    for(var band=0;band<4;band++){
+      final path=Path();
+      for(var i=0;i<=180;i++){
+        final a=i*math.pi*2/180;
+        final rr=r*(.91+band*.017+(.012+energy*.008)*math.sin(5*a+t+band*.8)+.012*math.sin(9*a-t));
+        final p=c+Offset(math.cos(a)*rr,math.sin(a)*rr);
+        if(i==0){path.moveTo(p.dx,p.dy);}else{path.lineTo(p.dx,p.dy);}
+      }
+      path.close();
+      final gradient=SweepGradient(transform:GradientRotation(t+band*.35),
+        colors:const [Color(0xFF131D26),Color(0xFFBCE0FA),Color(0xFFF9FDFF),Color(0xFF263542),Color(0xFF76231C),Color(0xFFF5B8A4),Color(0xFF131D26)],
+        stops:const [0,.18,.24,.43,.68,.78,1]).createShader(rect);
+      canvas.drawPath(path,Paint()..shader=gradient..style=PaintingStyle.stroke..strokeWidth=r*.026..maskFilter=const MaskFilter.blur(BlurStyle.normal,5));
+      canvas.drawPath(path,Paint()..shader=gradient..style=PaintingStyle.stroke..strokeWidth=r*.006);
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _BacyChromeOrbitPainter old)=>old.phase!=phase||old.energy!=energy;
+}
 
 // Experimental volumetric preview; actual performance and appearance must
 // be tested on real devices. The original mode is untouched.
