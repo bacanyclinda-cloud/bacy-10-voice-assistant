@@ -129,11 +129,11 @@ def apply(root: Path):
     result.write_text(s,encoding="utf-8")
     ctrl=mobile/"controllers/app_ctrl.dart"
     s=ctrl.read_text(encoding="utf-8")
-    s=once(s,"        if (data['kind'] != 'lesson') return jsonEncode({'ok': false});",'''        if (data['kind'] == 'research') {
+    s=once(s,"        if (data['kind'] == 'lesson') {",'''        if (data['kind'] == 'research') {
           BacyResults.research(data);
           return jsonEncode({'ok': true});
         }
-        if (data['kind'] != 'lesson') return jsonEncode({'ok': false});''')
+        if (data['kind'] == 'lesson') {''')
     ctrl.write_text(s,encoding="utf-8")
     tools=root/"agent/src/tools.py"
     s=tools.read_text(encoding="utf-8")

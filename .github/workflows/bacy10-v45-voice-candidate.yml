@@ -2,7 +2,7 @@ name: BACY 10 V4.5 isolated voice reliability candidate
 on:
   push:
     branches: [recovery/bacy10-v45-voice-reliability]
-    paths: ['tools/bacy10_v45_voice_reliability.py','tools/bacy10_v46_action_guard.py','tools/bacy10_v47_interface.py','tools/bacy10_build_livekit_package.py','.github/workflows/bacy10-v45-voice-candidate.yml','src/lib/bacy-web-search.server.ts','src/lib/bacy.functions.ts','src/test/bacy-web-search.test.ts']
+    paths: ['tools/bacy10_v45_voice_reliability.py','tools/bacy10_v46_action_guard.py','tools/bacy10_v47_interface.py','tools/bacy10_v48_phone_workspace.py','tools/bacy10_build_livekit_package.py','.github/workflows/bacy10-v45-voice-candidate.yml','src/lib/bacy-web-search.server.ts','src/lib/bacy.functions.ts','src/test/bacy-web-search.test.ts']
 permissions:
   contents: read
 jobs:
@@ -25,6 +25,7 @@ jobs:
           uv run --locked python -m compileall -q src
           PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p test_phone_action_gate.py
           PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p test_v47_interface.py
+          PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p test_v48_workspace.py
           uv run --locked python - <<'PY'
           from livekit.plugins import elevenlabs, google, silero
           from livekit.agents import AgentSession
