@@ -116,6 +116,22 @@ def apply(root: Path):
     def report_state(event):
         runtime_log.info("BACY10 v4.4 state %s -> %s", event.old_state, event.new_state)
     # Start the session, which initializes the voice pipeline and warms up the models""")
+    # Explicit completion marker, emitted only after the actual start call
+    # returns. Do not infer readiness solely from participant attributes.
+    tree = ast.parse(source)
+    starts = [n for n in ast.walk(tree) if isinstance(n, ast.Expr)
+              and isinstance(n.value, ast.Await)
+              and isinstance(n.value.value, ast.Call)
+              and isinstance(n.value.value.func, ast.Attribute)
+              and isinstance(n.value.value.func.value, ast.Name)
+              and n.value.value.func.value.id == "session"
+              and n.value.value.func.attr == "start"]
+    if len(starts) != 1:
+        raise RuntimeError("Expected one actual AgentSession.start call")
+    lines = source.splitlines(keepends=True)
+    lines.insert(starts[0].end_lineno,
+        '    print("BACY10_V44_SESSION_STARTED state=" + str(session.agent_state), flush=True)\n')
+    source = "".join(lines)
     ast.parse(source)
     path.write_text(source, encoding="utf-8")
     # The old generated test specifically expected the now-removed late update.
