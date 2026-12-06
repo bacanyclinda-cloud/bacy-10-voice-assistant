@@ -89,12 +89,11 @@ def apply(root: Path):
     # provider-side automatic endpointing. Gemini receives manual activity
     # markers through LiveKit's supported client-driven turn integration.
     # Retain provider model, voice, tools and private memory.
-    # Isolate the provider interruption path while retaining the local VAD
-    # interruption handler. The full spoken barge-in test remains mandatory;
-    # this candidate must not deploy if either normal turns or barge-in fails.
+    # Keep genuine voice interruption enabled; guard the provider's false
+    # speech-start event using local VAD state before playback can be cut.
     source = once(source,
         "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)",
-        "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True), activity_handling=genai_types.ActivityHandling.NO_INTERRUPTION")
+        "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True), activity_handling=genai_types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS")
     source = once(source, 'turn_detection=inference.TurnDetector(),', 'turn_detection="vad",')
     source = once(source, 'endpointing={"min_delay": 0.8, "max_delay": 3.0},',
                   'endpointing={"min_delay": 0.6, "max_delay": 3.0},')
@@ -147,11 +146,30 @@ def apply(root: Path):
     lines = source.splitlines(keepends=True)
     # Record the actual provider boundary, not only a second RTC subscription.
     # This observer is installed before start, only in synthetic rooms.
-    lines.insert(starts[0].lineno - 1, '''    if __import__("os").environ.get("BACY10_SYNTHETIC_RTC_DIAGNOSTICS") == "1" and ctx.room.name.startswith("bacy-v44-test-"):
-        diag_model_type = type(assistant.llm)
-        diag_original_session = diag_model_type.session
-        def diag_provider_session(model, *args, **kwargs):
-            live = diag_original_session(model, *args, **kwargs)
+    lines.insert(starts[0].lineno - 1, '''    # Gemini manual-activity bug: the plugin can emit a fake speech-start
+    # when its OWN response generation starts (upstream agents issue #8003).
+    # Local Silero VAD is the authority for real user speech.
+    import functools
+    bacy_model = assistant.llm
+    bacy_original_session = bacy_model.session
+    @functools.wraps(bacy_original_session)
+    def bacy_session_with_speech_guard(*args, **kwargs):
+        live = bacy_original_session(*args, **kwargs)
+        original_speech_started = getattr(live, "_handle_input_speech_started", None)
+        if not callable(original_speech_started):
+            raise RuntimeError("Gemini speech guard requires compatible realtime SDK")
+        def verified_speech_started():
+            if session.user_state == "speaking":
+                return original_speech_started()
+            if __import__("os").environ.get("BACY10_SYNTHETIC_RTC_DIAGNOSTICS") == "1" and ctx.room.name.startswith("bacy-v44-test-"):
+                print("BACY10_V44_INGRESS suppressed_self_interruption", flush=True)
+        live._handle_input_speech_started = verified_speech_started
+        return live
+    bacy_model.session = bacy_session_with_speech_guard
+    if __import__("os").environ.get("BACY10_SYNTHETIC_RTC_DIAGNOSTICS") == "1" and ctx.room.name.startswith("bacy-v44-test-"):
+        diag_original_session = bacy_model.session
+        def diag_provider_session(*args, **kwargs):
+            live = diag_original_session(*args, **kwargs)
             print("BACY10_V44_INGRESS provider_session_created", flush=True)
             # Trace only function names and turn states, never audio or text.
             # Distinguish unexpected SDK activity starts from real user speech.
@@ -180,7 +198,7 @@ def apply(root: Path):
                 return result
             live.push_audio = observed_push
             return live
-        diag_model_type.session = diag_provider_session
+        bacy_model.session = diag_provider_session
         @session.on("error")
         def diag_session_error(event):
             print("BACY10_V44_INGRESS session_error=" + type(event.error).__name__ + " source=" + type(event.source).__name__, flush=True)

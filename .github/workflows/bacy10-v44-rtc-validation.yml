@@ -34,7 +34,9 @@ jobs:
               assert anchor in source,anchor
           assert 'automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)' in source
           assert 'turn_detection=inference.TurnDetector(),' not in source
-          assert 'activity_handling=genai_types.ActivityHandling.NO_INTERRUPTION' in source
+          assert 'activity_handling=genai_types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS' in source
+          assert 'live._handle_input_speech_started = verified_speech_started' in source
+          assert 'session.user_state == "speaking"' in source
           assert 'interruption={"enabled": True, "mode": "vad", "min_duration": 0.9, "resume_false_interruption": True}' in source
           print("Local VAD and manual provider activity configuration validated.")
           PY
@@ -52,7 +54,7 @@ jobs:
           from livekit.agents import AgentSession, TurnHandlingOptions
           from livekit.plugins import google, silero
           for voice in ("Enceladus","Puck"):
-              m=google.beta.realtime.RealtimeModel(model="gemini-3.8-live",api_version="v1beta",api_key="placeholder-constructor-only",voice=voice,language="en-GB",instructions="Constructor test",input_audio_transcription=types.AudioTranscriptionConfig(language_codes=["en-GB","en-ZA"]),realtime_input_config=types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(disabled=True),activity_handling=types.ActivityHandling.NO_INTERRUPTION))
+              m=google.beta.realtime.RealtimeModel(model="gemini-3.8-live",api_version="v1beta",api_key="placeholder-constructor-only",voice=voice,language="en-GB",instructions="Constructor test",input_audio_transcription=types.AudioTranscriptionConfig(language_codes=["en-GB","en-ZA"]),realtime_input_config=types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(disabled=True),activity_handling=types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS))
               assert m is not None
           assert AgentSession(vad=silero.VAD.load(min_speech_duration=0.25,min_silence_duration=0.85,prefix_padding_duration=0.5,activation_threshold=0.4),turn_handling=TurnHandlingOptions(turn_detection="vad",endpointing={"min_delay":0.6,"max_delay":3.0},interruption={"enabled":True,"mode":"vad","min_duration":0.9,"resume_false_interruption":True},preemptive_generation={"enabled":False}))
           print("Local speech detector and manual turn configuration constructor test passed.")
