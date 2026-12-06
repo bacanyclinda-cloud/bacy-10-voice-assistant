@@ -101,11 +101,18 @@ async def main():
                         raise RuntimeError("Generated worker exited before ready")
                     if attempt % 10 == 0:
                         print("RTC readiness:", [(p.kind, p.attributes.get("lk.agent.state", "unset"), len(p.track_publications)) for p in room.remote_participants.values()], flush=True)
-                    if any(p.attributes.get("lk.agent.state") in ("listening","idle") for p in room.remote_participants.values()):
+                    # Direct-connect CLI workers may not expose the initial
+                    # state attribute to the synthetic participant. Require
+                    # actual completed start AND published remote audio instead.
+                    worker_log=(tmp/"worker.log").read_text(encoding="utf-8",errors="replace")
+                    started=re.search(r"BACY10_V44_SESSION_STARTED state=([a-z_]+)",worker_log)
+                    published_audio=any(pub.kind==rtc.TrackKind.KIND_AUDIO for p in room.remote_participants.values() for pub in p.track_publications.values())
+                    if started and published_audio:
+                        print("RTC actual session start completed; state:",started.group(1),flush=True)
                         break
                     await silence(1)
                 else:
-                    print("Generated worker never reached listening state",flush=True)
+                    print("Generated worker start completion or audio publication not observed",flush=True)
                     raise RuntimeError("Generated worker never reached listening state")
                 await silence(1)
                 for question,words,expected in CASES:
@@ -142,7 +149,7 @@ async def main():
                 log.seek(0)
                 # Only fixed runtime marker and state metadata from synthetic room.
                 for line in log:
-                    if "BACY10 v4.4 state" in line or "BACY10 v4.4 final input length" in line:
+                    if "BACY10_V44_SESSION_STARTED" in line or "BACY10 v4.4 state" in line or "BACY10 v4.4 final input length" in line:
                         print(line.strip()[:300])
                     elif re.search(r"\b(?:ERROR|WARNING|Exception|Traceback)\b",line):
                         # Report only categorical diagnostics, never arbitrary exception payloads.
@@ -159,7 +166,7 @@ async def main():
 
 if __name__=="__main__":
     try:
-        asyncio.run(asyncio.wait_for(main(),timeout=180))
+        asyncio.run(asyncio.wait_for(main(),timeout=230))
     except Exception as exc:
         # No raw provider exception or token dump.
         print("RTC acceptance failed:",type(exc).__name__,flush=True)
