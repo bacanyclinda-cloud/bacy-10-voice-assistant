@@ -1168,8 +1168,9 @@ void main() {
     s += r'''
 
 class _BacyChromeOrbitPainter extends CustomPainter {
-  const _BacyChromeOrbitPainter({required this.phase,required this.energy});
+  const _BacyChromeOrbitPainter({required this.phase,required this.energy,required this.userSpeaking,required this.agentSpeaking});
   final double phase,energy;
+  final bool userSpeaking,agentSpeaking;
   @override
   void paint(Canvas canvas,Size size){
     if(size.shortestSide<2)return;
@@ -1181,7 +1182,7 @@ class _BacyChromeOrbitPainter extends CustomPainter {
       colors:[Color(0xFF080C11),Color(0xFF141F2B),Color(0xFF020406)],stops:[0,.72,1]).createShader(rect));
     // Keep the proven reference painter as a dim underlying glow.
     canvas.saveLayer(Offset.zero&size,Paint()..color=const Color(0x44FFFFFF));
-    _ReferenceHaloPainter(phase:phase,energy:energy).paint(canvas,size);
+    _ReferenceHaloPainter(phase:phase,energy:energy,userSpeaking:userSpeaking,agentSpeaking:agentSpeaking).paint(canvas,size);
     canvas.restore();
     for(var band=0;band<4;band++){
       final path=Path();
@@ -1200,7 +1201,7 @@ class _BacyChromeOrbitPainter extends CustomPainter {
     }
   }
   @override
-  bool shouldRepaint(covariant _BacyChromeOrbitPainter old)=>old.phase!=phase||old.energy!=energy;
+  bool shouldRepaint(covariant _BacyChromeOrbitPainter old)=>old.phase!=phase||old.energy!=energy||old.userSpeaking!=userSpeaking||old.agentSpeaking!=agentSpeaking;
 }
 
 // Experimental volumetric preview; actual performance and appearance must
