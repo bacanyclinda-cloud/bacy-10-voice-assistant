@@ -612,7 +612,7 @@ class _BacyLiquidMetalPainter extends CustomPainter {
     ctrl=mobile/"lib/controllers/app_ctrl.dart"
     s=ctrl.read_text(encoding="utf-8")
     s=once(s,"import 'dart:convert';","import 'dart:convert';\nimport 'package:flutter/foundation.dart' as bacy_foundation;")
-    s += "\nfinal bacyLiquidVisualMode = bacy_foundation.ValueNotifier<String>("liquid");\n"
+    s += "\nfinal bacyLiquidVisualMode = bacy_foundation.ValueNotifier<String>('liquid');\n"
     s=once(s,"          case 'device':",r'''          case 'device':
             if (command['operation'] == 'set_orb_visual') {
               final mode = command['mode'];
