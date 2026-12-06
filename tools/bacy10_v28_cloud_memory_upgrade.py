@@ -235,8 +235,11 @@ METHODS = r'''
   }
 
   static Future<List<Map<String,dynamic>>> recentConversation() async {
-    final data=await BacyCloudMemory.fetch();
+    // Refresh the epoch before replaying pending turns, then fetch again
+    // so the restored context includes turns just acknowledged by the cloud.
+    final before=await BacyCloudMemory.fetch();
     await BacyCloudMemory.flush();
+    final data=await BacyCloudMemory.fetch() ?? before;
     final items=data?['turns'];
     if(items is! List)return [];
     return items.whereType<Map>().map(
