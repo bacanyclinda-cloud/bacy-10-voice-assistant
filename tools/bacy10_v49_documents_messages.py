@@ -332,6 +332,16 @@ class DocumentMessageTest(unittest.TestCase):
                                 }
                             }.start()
                         }
+                        "localMemoryApps" -> {
+                            try {
+                                val launch = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                                val apps = packageManager.queryIntentActivities(launch, 0)
+                                    .map { it.loadLabel(packageManager).toString() }
+                                    .distinct().sorted().take(100)
+                                result.success(apps)
+                            } catch (_: Exception) { result.error("LOCAL_APPS", "App list unavailable.", null) }
+                        }
                         "localMemoryPreview" -> {
                             val name = call.argument<String>("name").orEmpty()
                             Thread {
@@ -404,6 +414,8 @@ class DocumentMessageTest(unittest.TestCase):
     s=once(s,"  String filter = '';",r'''  String filter = '';
   static const _phone = MethodChannel('bacy10/phone');
   List<String> localFiles = [];
+  List<String> localApps = [];
+  bool _appsLoading = false;
   String _source = 'Files';
 
   bool _matchesSource(String name) {
@@ -421,6 +433,19 @@ class DocumentMessageTest(unittest.TestCase):
     setState(() => _source = source);
     if (source == 'WhatsApp') { await _localAction('messageInbox'); return; }
     if (source == 'Memory') { await _load(); return; }
+    if (source == 'Apps') {
+      if (_appsLoading) return;
+      setState(() { _appsLoading = true; localApps = []; });
+      try {
+        final apps = await _phone.invokeListMethod<String>('localMemoryApps') ?? [];
+        if (mounted) setState(() => localApps = apps);
+      } catch (_) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Android app list unavailable.')));
+      } finally {
+        if (mounted) setState(() => _appsLoading = false);
+      }
+      return;
+    }
     await _browseFiles();
   }
   bool fileLoading = false;
@@ -491,8 +516,13 @@ class DocumentMessageTest(unittest.TestCase):
           ]),
           if (fileLoading) const LinearProgressIndicator(),
           Text(fileStatus, style: const TextStyle(color: Color(0xFFB8BFC3))),
-          Text(_source == 'Memory' || _source == 'WhatsApp' ? 'Select a file category to explore.' : '$_source · ${localFiles.where(_matchesSource).length} in current scan', style: const TextStyle(color: Colors.white70)),
-          for (final name in (_source == 'Memory' || _source == 'WhatsApp' ? <String>[] : localFiles.where(_matchesSource)))
+          if (_source == 'Apps') ...[
+            if (_appsLoading) const LinearProgressIndicator(),
+            Text('${localApps.length} launcher-visible apps (up to 100).',style:const TextStyle(color:Colors.white70)),
+            for (final app in localApps) ListTile(leading:const Icon(Icons.apps,color:Colors.white70),title:Text(app,style:const TextStyle(color:Colors.white))),
+          ],
+          if (_source != 'Apps') Text(_source == 'Memory' || _source == 'WhatsApp' ? 'Select a file category to explore.' : '$_source · ${localFiles.where(_matchesSource).length} in current scan', style: const TextStyle(color: Colors.white70)),
+          for (final name in (_source == 'Memory' || _source == 'WhatsApp' || _source == 'Apps' ? <String>[] : localFiles.where(_matchesSource)))
             ListTile(leading: const Icon(Icons.description_outlined, color: Colors.white70),
               title: Text(name, style: const TextStyle(color: Colors.white)),
               onTap: () => _previewFile(name)),
@@ -512,8 +542,8 @@ class _BacyMemoryConstellation extends StatefulWidget {
 }
 class _BacyMemoryConstellationState extends State<_BacyMemoryConstellation> with SingleTickerProviderStateMixin {
   late final AnimationController flow=AnimationController(vsync:this,duration:const Duration(seconds:12))..repeat();
-  static const labels=['Photos','Videos','Files','Documents','Audio','WhatsApp','Memory'];
-  static const icons=[Icons.photo_outlined,Icons.movie_outlined,Icons.folder_outlined,Icons.description_outlined,Icons.music_note_outlined,Icons.forum_outlined,Icons.memory_outlined];
+  static const labels=['Photos','Videos','Files','Documents','Audio','Apps','Memory','WhatsApp'];
+  static const icons=[Icons.photo_outlined,Icons.movie_outlined,Icons.folder_outlined,Icons.description_outlined,Icons.music_note_outlined,Icons.apps_outlined,Icons.memory_outlined,Icons.forum_outlined];
   @override
   void dispose(){flow.dispose();super.dispose();}
   @override
@@ -527,7 +557,7 @@ class _BacyMemoryConstellationState extends State<_BacyMemoryConstellation> with
         Offset(inset+8,h*.15),Offset(w-inset-8,h*.15),
         Offset(inset,h*.43),Offset(w-inset,h*.43),
         Offset(inset+8,h*.71),Offset(w-inset-8,h*.71),
-        Offset(w*.50,h*.89),
+        Offset(w*.31,h*.89),Offset(w*.69,h*.89),
       ];
       return SizedBox(height:h,child:Stack(clipBehavior:Clip.none,children:[
         Positioned.fill(child:RepaintBoundary(child:CustomPaint(painter:_BacyConstellationPainter(flow,points,center)))),
@@ -979,13 +1009,16 @@ vec3 normalAt(vec3 p) {
     scene(p+e.yxy)-scene(p-e.yxy),scene(p+e.yyx)-scene(p-e.yyx)));
 }
 vec3 studio(vec3 r) {
-  float k1=exp(-38.0*pow(dot(r,normalize(vec3(0.71,-0.51,0.48))),2.0));
-  float k2=exp(-92.0*pow(dot(r,normalize(vec3(-0.62,-0.75,0.23))),2.0));
-  float k3=exp(-190.0*pow(r.y-0.52+0.14*sin(r.x*6.0),2.0));
+  float d1=dot(r,normalize(vec3(0.71,-0.51,0.48)));
+  float d2=dot(r,normalize(vec3(-0.62,-0.75,0.23)));
+  float d3=r.y-0.52+0.14*sin(r.x*6.0);
+  float k1=exp(-38.0*d1*d1);
+  float k2=exp(-92.0*d2*d2);
+  float k3=exp(-190.0*d3*d3);
   float strip1=k1*smoothstep(-0.65,0.3,r.y)*smoothstep(-0.8,0.55,r.x);
   float strip2=k2*smoothstep(-0.9,0.1,-r.x);
   float sky=smoothstep(0.45,0.99,r.y);
-  float wide=0.14*exp(-8.0*pow(r.x+0.2,2.0));
+  float wide=0.14*exp(-8.0*(r.x+0.2)*(r.x+0.2));
   vec3 col=vec3(0.004,0.006,0.009)+wide*vec3(0.55,0.68,0.82);
   col+=strip1*vec3(1.65,1.80,2.0)+strip2*vec3(1.20,1.36,1.55);
   col+=k3*vec3(0.8,0.92,1.1)+sky*vec3(0.30,0.37,0.44);
