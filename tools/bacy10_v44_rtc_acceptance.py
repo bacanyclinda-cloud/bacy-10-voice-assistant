@@ -19,7 +19,7 @@ from livekit import api, rtc
 RATE=16000
 FRAME=320
 CASES=[
-    ("Hey bro, how are you doing today?", ("how","doing"), None),
+    ("Hey bro, how are you doing today?", ("how","doing","today"), None),
     ("What is the capital of France?", ("capital","france"), "paris"),
     ("No, I meant Japan. What is its capital?", ("japan","capital"), "tokyo"),
 ]
@@ -68,20 +68,37 @@ async def main():
     def subscribed(track,pub,participant):
         if track.kind==rtc.TrackKind.KIND_AUDIO:
             launch(drain(track))
-    async def frame(data):
-        await source.capture_frame(rtc.AudioFrame(data=data,sample_rate=RATE,num_channels=1,samples_per_channel=FRAME))
-        await asyncio.sleep(.02)
+    async def send_pcm(pcm):
+        # Schedule against the audio sample clock, not accumulated SDK latency.
+        loop=asyncio.get_running_loop()
+        start=loop.time()
+        for n,i in enumerate(range(0,len(pcm),FRAME*2)):
+            delay=start+n*FRAME/RATE-loop.time()
+            if delay>0:
+                await asyncio.sleep(delay)
+            data=pcm[i:i+FRAME*2].ljust(FRAME*2,b"\0")
+            await source.capture_frame(rtc.AudioFrame(data=data,sample_rate=RATE,num_channels=1,samples_per_channel=FRAME))
+        await source.wait_for_playout()
     async def silence(seconds):
-        for _ in range(int(seconds/.02)):
-            await frame(bytes(FRAME*2))
-    async def utterance(text, tmp):
-        wav=tmp/"input.wav"
+        await send_pcm(bytes(int(seconds*RATE)*2))
+    def synthesize(text,tmp,n):
+        wav=tmp/f"input-{n}.wav"
         subprocess.run(["espeak-ng","-v","en-gb","-s","145","-w",str(wav),text],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         pcm=subprocess.check_output(["ffmpeg","-v","error","-i",str(wav),"-ar",str(RATE),"-ac","1","-f","s16le","-"])
-        for i in range(0,len(pcm),FRAME*2):
-            await frame(pcm[i:i+FRAME*2].ljust(FRAME*2,b"\0"))
+        if not pcm or len(pcm)%2:
+            raise ValueError("Invalid test speech")
+        print("RTC input clip seconds:",round(len(pcm)/(RATE*2),2),flush=True)
+        return pcm
+    def runtime_events(tmp):
+        return (tmp/"worker.log").read_text(encoding="utf-8",errors="replace")
+    def latest_state(tmp):
+        states=re.findall(r"BACY10_V44_AGENT_STATE=([a-z_]+)",runtime_events(tmp))
+        return states[-1] if states else None
+    def final_inputs(tmp):
+        return len(re.findall(r"BACY10_V44_FINAL_INPUT=[0-9]+",runtime_events(tmp)))
     with tempfile.TemporaryDirectory() as d:
         tmp=Path(d)
+        clips=[synthesize(question,tmp,n) for n,(question,_,_) in enumerate(CASES)]
         with (tmp/"worker.log").open("w+") as log:
             try:
                 await room.connect(os.environ["LIVEKIT_URL"],token)
@@ -115,20 +132,25 @@ async def main():
                     print("Generated worker start completion or audio publication not observed",flush=True)
                     raise RuntimeError("Generated worker never reached listening state")
                 await silence(1)
-                for question,words,expected in CASES:
+                for (question,words,expected),pcm in zip(CASES,clips):
+                    assert latest_state(tmp) in ("listening","idle"),"Agent not ready for next question"
                     previous=set(segments)
                     before=audio_count
-                    await utterance(question,tmp)
-                    deadline=time.monotonic()+30
+                    input_before=final_inputs(tmp)
+                    await send_pcm(bytes(RATE//4*2)+pcm)
+                    deadline=time.monotonic()+40
                     while time.monotonic()<deadline:
                         await silence(.4)
                         incoming=" ".join(v for k,v in segments.items() if k not in previous and k[0]=="user")
                         outgoing=" ".join(v for k,v in segments.items() if k not in previous and k[0]=="assistant")
-                        if incoming and outgoing and audio_count>before and time.monotonic()-last_audio>1.5:
+                        if incoming and outgoing and audio_count>before and latest_state(tmp) in ("listening","idle") and time.monotonic()-last_audio>1.5:
                             break
                     print("RTC SYNTHETIC INPUT:",incoming[:300],flush=True)
                     print("RTC SYNTHETIC REPLY:",outgoing[:600],flush=True)
                     print("RTC AUDIO SAMPLES:",audio_count-before,flush=True)
+                    print("RTC final user turns:",final_inputs(tmp)-input_before,"state:",latest_state(tmp),flush=True)
+                    assert latest_state(tmp) in ("listening","idle"),"Answer did not complete"
+                    assert final_inputs(tmp)-input_before==1,"Question was split into multiple turns or never finalized"
                     assert all(w in incoming.lower() for w in words),"Input was misheard or incomplete"
                     assert len(outgoing.split())>=2 and audio_count>before,"Missing or incomplete spoken response"
                     assert not GENERIC.search(outgoing),"Generic conversation regression"
@@ -149,7 +171,7 @@ async def main():
                 log.seek(0)
                 # Only fixed runtime marker and state metadata from synthetic room.
                 for line in log:
-                    if "BACY10_V44_SESSION_STARTED" in line or "BACY10 v4.4 state" in line or "BACY10 v4.4 final input length" in line:
+                    if "BACY10_V44_SESSION_STARTED" in line or "BACY10_V44_AGENT_STATE=" in line or "BACY10_V44_FINAL_INPUT=" in line:
                         print(line.strip()[:300])
                     elif re.search(r"\b(?:ERROR|WARNING|Exception|Traceback)\b",line):
                         # Report only categorical diagnostics, never arbitrary exception payloads.
@@ -166,7 +188,7 @@ async def main():
 
 if __name__=="__main__":
     try:
-        asyncio.run(asyncio.wait_for(main(),timeout=230))
+        asyncio.run(asyncio.wait_for(main(),timeout=280))
     except Exception as exc:
         # No raw provider exception or token dump.
         print("RTC acceptance failed:",type(exc).__name__,flush=True)

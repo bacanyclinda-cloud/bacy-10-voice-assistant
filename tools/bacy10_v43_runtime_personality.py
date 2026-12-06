@@ -95,7 +95,7 @@ def apply(root: Path):
                         start_of_speech_sensitivity=genai_types.StartSensitivity.START_SENSITIVITY_LOW,
                         end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_LOW,
                         prefix_padding_ms=300,
-                        silence_duration_ms=900,
+                        silence_duration_ms=1400,
                     )""")
     source = once(source, 'turn_detection=inference.TurnDetector(),', 'turn_detection="realtime_llm",')
     source = once(source, 'endpointing={"min_delay": 0.8, "max_delay": 3.0},', '')
@@ -111,10 +111,10 @@ def apply(root: Path):
         """    @session.on("user_input_transcribed")
     def report_final_input(event):
         if event.is_final:
-            runtime_log.info("BACY10 v4.4 final input length=%s", len(event.transcript or ""))
+            print("BACY10_V44_FINAL_INPUT="+str(len(event.transcript or "")), flush=True)
     @session.on("agent_state_changed")
     def report_state(event):
-        runtime_log.info("BACY10 v4.4 state %s -> %s", event.old_state, event.new_state)
+        print("BACY10_V44_AGENT_STATE="+str(event.new_state), flush=True)
     # Start the session, which initializes the voice pipeline and warms up the models""")
     # Explicit completion marker, emitted only after the actual start call
     # returns. Do not infer readiness solely from participant attributes.

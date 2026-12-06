@@ -30,7 +30,7 @@ jobs:
           from pathlib import Path
           source=Path("source/agent/src/agent.py").read_text()
           ast.parse(source)
-          for anchor in ('turn_detection="realtime_llm"', 'silence_duration_ms=900', '"language_codes": ["en-ZA"]', 'instructions=session_instructions', 'noise_cancellation=None', 'conversation_item_added', 'restore_cloud_memory', 'model="gemini-3.8-live"', 'agent_name="bacy-10"'):
+          for anchor in ('turn_detection="realtime_llm"', 'silence_duration_ms=1400', '"language_codes": ["en-ZA"]', 'instructions=session_instructions', 'noise_cancellation=None', 'conversation_item_added', 'restore_cloud_memory', 'model="gemini-3.8-live"', 'agent_name="bacy-10"'):
               assert anchor in source,anchor
           assert 'automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)' not in source
           assert 'turn_detection=inference.TurnDetector(),' not in source
@@ -50,7 +50,7 @@ jobs:
           from livekit.agents import AgentSession, TurnHandlingOptions
           from livekit.plugins import google
           for voice in ("Enceladus","Puck"):
-              m=google.beta.realtime.RealtimeModel(model="gemini-3.8-live",api_version="v1beta",api_key="placeholder-constructor-only",voice=voice,language="en-GB",instructions="Constructor test",input_audio_transcription=types.AudioTranscriptionConfig(language_codes=["en-ZA"]),realtime_input_config=types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(disabled=False,start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,prefix_padding_ms=300,silence_duration_ms=900)))
+              m=google.beta.realtime.RealtimeModel(model="gemini-3.8-live",api_version="v1beta",api_key="placeholder-constructor-only",voice=voice,language="en-GB",instructions="Constructor test",input_audio_transcription=types.AudioTranscriptionConfig(language_codes=["en-ZA"]),realtime_input_config=types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(disabled=False,start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,prefix_padding_ms=300,silence_duration_ms=1400)))
               assert m is not None
           assert AgentSession(turn_handling=TurnHandlingOptions(turn_detection="realtime_llm",interruption={"enabled":True,"mode":"vad"},preemptive_generation={"enabled":False}))
           print("Native turn configuration constructor test passed.")
