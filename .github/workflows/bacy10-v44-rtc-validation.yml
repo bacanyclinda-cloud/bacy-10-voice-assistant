@@ -39,6 +39,7 @@ jobs:
           assert 'live.generate_reply = single_audio_reply' in source
           assert 'session.user_state == "speaking"' in source
           assert 'interruption={"enabled": True, "mode": "vad", "min_duration": 0.9, "resume_false_interruption": True}' in source
+          assert 'english_configuration_verified=' in source
           print("Local VAD and manual provider activity configuration validated.")
           PY
       - name: Install locked SDK and local synthetic audio tools
