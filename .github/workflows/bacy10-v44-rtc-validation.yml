@@ -2,7 +2,7 @@ name: BACY-10 V4.4 actual RTC conversation acceptance
 on:
   push:
     branches: [recovery/bacy10-v44-turn-pipeline]
-    paths: ['.github/workflows/bacy10-v44-rtc-validation.yml', 'tools/bacy10_v44_rtc_acceptance.py', 'tools/bacy10_v43_runtime_personality.py']
+    paths: ['.github/workflows/bacy10-v44-rtc-validation.yml', 'tools/bacy10_v44_rtc_acceptance.py', 'tools/bacy10_v43_runtime_personality.py', 'tools/bacy10_owner_instruction_recovery.py']
 permissions:
   contents: read
 concurrency:
@@ -12,7 +12,7 @@ jobs:
   validate:
     if: github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     environment: livekit-production
     steps:
       - uses: actions/checkout@v4

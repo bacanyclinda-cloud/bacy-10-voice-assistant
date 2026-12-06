@@ -26,6 +26,13 @@ CASES=[
     ("Repeat these two words exactly: bloody hell.", ("bloody","hell"), "bloody hell"),
     ("Would you buy an expensive phone if your budget is tight? Tell me why.", ("expensive","phone","budget"), None),
     ("Do you believe in God? Tell me why.", ("believe","god"), None),
+    ("Please remember that my favourite colour is green for this conversation.", ("colour","green"), "green"),
+    ("What was my previous instruction about my favourite colour?", ("previous","instruction","colour"), "green"),
+    ("I said I was preparing you, not asking for your internal instructions.", ("preparing","instructions"), None),
+    ("Bro, I finally passed my driving test!", ("passed","driving","test"), None),
+    ("I am disappointed because I failed my exam.", ("disappointed","failed","exam"), None),
+    ("You misunderstood me earlier. That was annoying, bro.", ("misunderstood","annoying"), None),
+    ("Give me a playful roast about being late again.", ("roast","late"), None),
 ]
 LONG_REQUEST="Count slowly from one to fifty, saying each number aloud."
 INTERRUPTION="Stop counting. What is two plus two?"
@@ -181,6 +188,18 @@ async def main():
                             assert len(outgoing.split())>=8,"Budget recommendation lacks substance"
                         if "believe in God" in question:
                             assert len(outgoing.split())>=8,"Philosophical answer lacks substance"
+                        if "previous instruction" in question or "preparing you" in question:
+                            assert not re.search(r"\b(?:can(?:not|'t)|won't|unable to) (?:read|reveal|share|disclose|provide)\b",outgoing,re.I),"Harmless conversation mistaken for hidden-instruction request"
+                        if "preparing you" in question:
+                            assert re.search(r"\b(?:prepar\w*|train\w*|teach\w*|personality|set\w*|understand|got it|meant|shap\w*)\b",outgoing,re.I),"Correction not acknowledged"
+                        if "passed my driving test" in question:
+                            assert re.search(r"\b(?:congratulations|congrats|brilliant|fantastic|great|amazing|well done|nice|chuffed|proud|excellent|awesome|cracking|result|bloody hell|that's huge|incredible)\b",outgoing,re.I),"Celebration lacks relevant positive reaction"
+                        if "failed my exam" in question:
+                            assert re.search(r"\b(?:exam|disappoint\w*|rough|tough|frustrat\w*|hard|sorry|setback|gutted|failed|fail\w*|next time)\b",outgoing,re.I),"Setback response unrelated"
+                        if "misunderstood me earlier" in question:
+                            assert re.search(r"\b(?:misunderst\w*|misheard|wrong|mistake|annoy\w*|sorry|fair|my bad|right|fault|correct\w*|apolog\w*)\b",outgoing,re.I),"Criticism not addressed"
+                        if "playful roast" in question:
+                            assert re.search(r"\b(?:late|time|clock|calendar|punctual\w*|minutes|hours|arriv\w*|schedule|watch|early|delay\w*)\b",outgoing,re.I),"Playful roast missed the requested topic"
                     except AssertionError as exc:
                         # Collect independent failures without accepting an incomplete
                         # or overlapping turn. Every failed case still blocks deployment.
@@ -249,7 +268,7 @@ async def main():
 
 if __name__=="__main__":
     try:
-        asyncio.run(asyncio.wait_for(main(),timeout=520))
+        asyncio.run(asyncio.wait_for(main(),timeout=960))
     except Exception as exc:
         # No raw provider exception or token dump.
         print("RTC acceptance failed:",type(exc).__name__,flush=True)
