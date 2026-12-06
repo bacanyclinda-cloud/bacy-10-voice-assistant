@@ -102,9 +102,11 @@ def apply(root: Path):
     source = once(source, '"language_codes": ["en-GB", "en-ZA"]', '"language_codes": ["en-GB", "en-ZA"]')
     pyproject = root / "agent/pyproject.toml"
     dependencies = pyproject.read_text(encoding="utf-8")
+    # Match the production Python 3.12 runtime and the Google/Silero SDK support range.
+    dependencies = once(dependencies, 'requires-python = ">=3.10, <3.15"', 'requires-python = ">=3.12, <3.13"')
     if '"livekit-plugins-silero' not in dependencies:
         dependencies = once(dependencies, "\ndependencies = [", '\ndependencies = [\n    "livekit-plugins-silero>=1.9.1,<2",')
-        pyproject.write_text(dependencies, encoding="utf-8")
+    pyproject.write_text(dependencies, encoding="utf-8")
     # Remove the second speech enhancement layer for this candidate. The
     # Android mic remains echo-cancelled, noise-suppressed and gain-controlled.
     source, count = re.subn(r"noise_cancellation=ai_coustics\.audio_enhancement\(\s*model=ai_coustics\.EnhancerModel\.QUAIL_VF_S\s*\),", "noise_cancellation=None,", source)
