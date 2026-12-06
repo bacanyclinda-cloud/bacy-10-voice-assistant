@@ -2,7 +2,7 @@ name: BACY 10 V4.5 isolated voice reliability candidate
 on:
   push:
     branches: [recovery/bacy10-v45-voice-reliability]
-    paths: ['tools/bacy10_v45_voice_reliability.py','tools/bacy10_build_livekit_package.py','.github/workflows/bacy10-v45-voice-candidate.yml']
+    paths: ['tools/bacy10_v45_voice_reliability.py','tools/bacy10_v46_action_guard.py','tools/bacy10_build_livekit_package.py','.github/workflows/bacy10-v45-voice-candidate.yml','src/lib/bacy-web-search.server.ts','src/lib/bacy.functions.ts','src/test/bacy-web-search.test.ts']
 permissions:
   contents: read
 jobs:
@@ -23,6 +23,7 @@ jobs:
           uv lock --python 3.12
           uv sync --python 3.12 --locked
           uv run --locked python -m compileall -q src
+          PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p test_phone_action_gate.py
           uv run --locked python - <<'PY'
           from livekit.plugins import elevenlabs, google, silero
           from livekit.agents import AgentSession
@@ -73,3 +74,12 @@ jobs:
           path: source/mobile/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 7
           if-no-files-found: error
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run test -- src/test/bacy-web-search.test.ts
+      - run: bun run build

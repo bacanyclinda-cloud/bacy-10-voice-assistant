@@ -7,6 +7,7 @@ import ast
 import textwrap
 from pathlib import Path
 from bacy10_v35_provider_settings_upgrade import SETTINGS_DART
+from bacy10_v46_action_guard import install as install_action_guard
 
 def once(s, old, new):
     if s.count(old) != 1:
@@ -63,6 +64,7 @@ def apply(root: Path):
 ''')
     ast.parse(s)
     agent.write_text(s, encoding="utf-8")
+    install_action_guard(root)
 
     pyproject = root / "agent/pyproject.toml"
     p = pyproject.read_text(encoding="utf-8")

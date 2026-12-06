@@ -3,6 +3,7 @@ import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 
 import { generateBacyReply } from "./bacy.server";
+import { explicitSearchQuery, searchPublicWeb } from "./bacy-web-search.server";
 
 const historySchema = z.array(
   z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(2_000) }),
@@ -11,6 +12,9 @@ const historySchema = z.array(
 export const askBacy = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => historySchema.parse(input))
   .handler(async ({ data }) => {
+    const last = data.at(-1);
+    const search = last?.role === "user" ? explicitSearchQuery(last.content) : null;
+    if (search) return { reply: await searchPublicWeb(search) };
     const apiKey = process.env["LOVABLE_API_KEY"];
     if (!apiKey) {
       return { error: "BACY-10's conversation service is not configured yet. Please try again later.", status: 401 };
