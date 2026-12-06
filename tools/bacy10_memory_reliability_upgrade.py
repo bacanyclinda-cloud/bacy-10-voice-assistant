@@ -44,11 +44,12 @@ def apply(root: Path) -> None:
 
   static Future<bool> flushFacts() async {
     if (_factFlushing) return false;
-    if (!await _completePendingReset()) return false;
     _factFlushing = true;
     var acknowledged = true;
     try {
-      final epoch = await _ensureEpoch() ?? 'bacy-initial';
+      if (!await _completePendingReset()) return false;
+      final epoch = await _ensureEpoch();
+      if (epoch == null || epoch == 'bacy-reset-pending') return false;
       final unsynced = await pendingFacts();
       // Bounded retries: keep a long offline queue, don't block opening the app.
       for (final entry in unsynced.entries.take(12)) {
@@ -63,8 +64,15 @@ def apply(root: Path) -> None:
         }
         try {
           final payload = jsonDecode(response!.body);
-          if (payload is Map && payload['ignored'] != null) acknowledged = false;
-        } catch (_) { acknowledged = false; }
+          if (payload is! Map || payload['ok'] != true) return false;
+          if (payload['ignored'] != null) {
+            // Only explicit server reset/retirement rejections may be dropped.
+            // Never replay a retired fact into a new memory generation.
+            if (payload['ignored'] != 'stale_memory_epoch' &&
+                payload['ignored'] != 'retired_or_reset_fact') return false;
+            acknowledged = false;
+          }
+        } catch (_) { return false; }
         final latest = await pendingFacts();
         // Don't erase a newer edit made while the previous one was in flight.
         if (latest[entry.key] == entry.value) {
@@ -106,13 +114,21 @@ def apply(root: Path) -> None:
     once(memory, """  static Future<Map<String,String>> readAll() async {
     final local=await _local();
     final online=await BacyCloudMemory.fetch();""", """  static Future<Map<String,String>> readAll() async {
-    final online=await BacyCloudMemory.fetch();
+    var online=await BacyCloudMemory.fetch();
     var local=await _local();
     if (online?['epochChanged'] == true) {
       local=<String,String>{};
       await saveAll(local);
     }
-    await BacyCloudMemory.flushFacts();""")
+    final hadPending=(await BacyCloudMemory.pendingFacts()).isNotEmpty;
+    await BacyCloudMemory.flushFacts();
+    if (hadPending) {
+      online=await BacyCloudMemory.fetch();
+      if (online?['epochChanged'] == true) {
+        local=<String,String>{};
+        await saveAll(local);
+      }
+    }""")
 
     once(memory, """      local.addAll(remote);
       await saveAll(local);
@@ -154,6 +170,9 @@ def test_offline_memory_persists_until_cloud_ack():
     assert "await flushFacts();" in src
     assert "_storage.write(key: _factQueueKey" in src
     assert "response?.statusCode != 200" in src
+    assert "payload is! Map || payload['ok'] != true" in src
+    assert "catch (_) { return false; }" in src
+    assert "epoch == null || epoch == 'bacy-reset-pending'" in src
     assert "return synced && !(await pendingFacts()).containsKey(key);" in src
 
 
