@@ -795,6 +795,7 @@ uniform vec2 uSize;
 uniform float uPhase;
 uniform float uEnergy;
 uniform float uMode;
+uniform float uSpeaking;
 out vec4 fragColor;
 
 float joinShape(float a, float b, float k) {
@@ -817,23 +818,52 @@ float scene(vec3 p) {
     return length(p)-(0.66+0.035*e)
       +0.042*sin(p.x*7.0+t)*sin(p.y*6.0-t)*sin(p.z*7.0+t);
   }
-  float sway=0.06*sin(t);
-  float d=egg(p-vec3(0.0,0.22,0.0),vec3(0.36,0.42,0.22));
+  float sway=0.045*sin(t);
+  float yaw=0.13*sin(t);
+  p.xz=mat2(cos(yaw),-sin(yaw),sin(yaw),cos(yaw))*p.xz;
+  float d=egg(p-vec3(0.0,0.22,0.0),vec3(0.34,0.42,0.20));
+  d=joinShape(d,egg(p-vec3(-0.14,0.30,0.07),vec3(0.19,0.20,0.16)),0.075);
+  d=joinShape(d,egg(p-vec3(0.14,0.30,0.07),vec3(0.19,0.20,0.16)),0.075);
   d=joinShape(d,egg(p-vec3(0.0,-0.20,0.0),vec3(0.24,0.36,0.18)),0.12);
   d=joinShape(d,limb(p,vec3(0.0,-0.35,0.0),vec3(sway,-0.94,0.0),0.07),0.17);
   d=joinShape(d,limb(p,vec3(0.0,0.50,0.0),vec3(0.0,0.67,0.0),0.10),0.065);
   vec3 h=p-vec3(0.025*sin(t),0.82,0.0);
-  d=joinShape(d,egg(h,vec3(0.205,0.25,0.19)),0.06);
-  d=joinShape(d,egg(h-vec3(0.0,-0.02,0.18),vec3(0.045,0.068,0.055)),0.025);
+  float jaw=0.012*uSpeaking*e*(0.55+0.45*sin(t*19.0));
+  float face=egg(h-vec3(0.0,0.025,-0.015),vec3(0.190,0.226,0.172));
+  face=joinShape(face,egg(h-vec3(0.0,-0.122-jaw,0.035),vec3(0.135,0.115,0.135)),0.045);
+  face=joinShape(face,egg(h-vec3(0.0,-0.010,0.175),vec3(0.034,0.065,0.065)),0.021);
+  face=joinShape(face,egg(h-vec3(0.0,-0.048,0.187),vec3(0.047,0.025,0.040)),0.016);
+  float blink=pow(max(0.0,cos(t*2.0)),55.0);
+  for(int j=0;j<2;j++){
+    float side=float(j)*2.0-1.0;
+    face=joinShape(face,egg(h-vec3(side*0.104,-0.034,0.108),vec3(0.078,0.062,0.064)),0.025);
+    face=joinShape(face,egg(h-vec3(side*0.086,0.060,0.115),vec3(0.077,0.024,0.041)),0.016);
+    float socket=egg(h-vec3(side*0.081,0.026,0.157),vec3(0.058,0.023*(1.0-0.85*blink),0.036));
+    face=max(face,-socket);
+    face=joinShape(face,egg(h-vec3(side*0.184,-0.01,-0.012),vec3(0.031,0.065,0.035)),0.02);
+  }
+  float mouthHeight=0.006+uSpeaking*e*0.016*(0.50+0.50*abs(sin(t*19.0)));
+  face=joinShape(face,egg(h-vec3(0.0,-0.092,0.151),vec3(0.070,0.022,0.032)),0.012);
+  face=max(face,-egg(h-vec3(0.0,-0.098-jaw,0.178),vec3(0.063,mouthHeight,0.028)));
+  d=joinShape(d,face,0.046);
   for(int i=0;i<2;i++) {
     float side=float(i)*2.0-1.0;
     vec3 a=vec3(side*0.27,0.42,0.0);
     vec3 b=vec3(side*(0.48+sway),0.07,0.01);
-    vec3 c=vec3(side*(0.53+sway),-0.37,0.07);
-    d=joinShape(d,limb(p,a,b,0.102),0.08);
-    d=joinShape(d,limb(p,b,c,0.075),0.07);
+    vec3 c=vec3(side*(0.51+sway),-0.29+0.06*uSpeaking*e*sin(t+side),0.09);
+    d=joinShape(d,limb(p,a,b,0.097),0.072);
+    d=joinShape(d,limb(p,b,c,0.066),0.058);
+    vec3 palm=c+vec3(side*0.018,-0.083,0.013);
+    d=joinShape(d,egg(p-palm,vec3(0.065,0.085,0.043)),0.027);
+    for(int finger=0;finger<4;finger++){
+      float f=float(finger);
+      vec3 start=palm+vec3(side*(f-1.5)*0.025,-0.047,0.008);
+      vec3 end=start+vec3(side*(f-1.5)*0.008,-0.069-0.026*sin((f+0.5)*0.7854),0.017+0.012*sin(t+f));
+      d=joinShape(d,limb(p,start,end,0.015),0.011);
+    }
+    d=joinShape(d,limb(p,palm+vec3(-side*0.048,-0.01,0.02),palm+vec3(-side*0.083,-0.06,0.041),0.021),0.017);
   }
-  return d+0.009*sin(p.x*18.0+t)*sin(p.y*15.0-t)*sin(p.z*13.0+t);
+  return d+0.0035*sin(p.x*18.0+t)*sin(p.y*15.0-t)*sin(p.z*13.0+t);
 }
 vec3 normalAt(vec3 p) {
   vec2 e=vec2(0.004,0.0);
@@ -843,9 +873,12 @@ vec3 normalAt(vec3 p) {
 vec3 studio(vec3 r) {
   float ceiling=smoothstep(0.12,0.85,r.y);
   float floorLight=smoothstep(0.25,0.95,-r.y);
-  float softbox=exp(-pow((r.x+0.55)*3.2,2.0))*smoothstep(-0.55,0.7,r.y);
-  float rim=exp(-pow((r.x-0.8)*8.0,2.0));
-  float strip=exp(-pow((r.y-0.25)*15.0,2.0));
+  float sx=(r.x+0.55)*3.2;
+  float rx=(r.x-0.8)*8.0;
+  float sy=(r.y-0.25)*15.0;
+  float softbox=exp(-sx*sx)*smoothstep(-0.55,0.7,r.y);
+  float rim=exp(-rx*rx);
+  float strip=exp(-sy*sy);
   return vec3(0.035,0.045,0.055)+ceiling*vec3(0.55,0.59,0.63)
     +floorLight*vec3(0.15,0.18,0.22)+softbox*vec3(0.95,0.97,1.0)
     +rim*vec3(0.42,0.52,0.62)+strip*vec3(0.28,0.3,0.32);
@@ -855,7 +888,12 @@ void main() {
   uv.y=-uv.y;
   vec3 ro=vec3(0.0,0.0,3.6);
   vec3 rd=normalize(vec3(uv*2.65,-2.6));
-  float travel=0.0;
+  float bound=uMode<0.5?0.88:1.30;
+  float b=dot(ro,rd);
+  float disc=b*b-dot(ro,ro)+bound*bound;
+  if(disc<0.0){fragColor=vec4(0.0);return;}
+  float travel=max(0.0,-b-sqrt(disc));
+  float farLimit=-b+sqrt(disc);
   float d=1.0;
   bool hit=false;
   for(int i=0;i<72;i++) {
@@ -863,7 +901,7 @@ void main() {
     d=scene(p);
     if(d<0.0028){hit=true;break;}
     travel+=max(0.003,d*0.82);
-    if(travel>5.5)break;
+    if(travel>farLimit)break;
   }
   if(!hit){fragColor=vec4(0.0);return;}
   vec3 p=ro+rd*travel;
@@ -893,7 +931,7 @@ void main() {
                     speaking: agentSpeaking,
                   ),
                 )''',r'''                _BacyVolume(
-                  phase: _motion.value, energy: energy, humanoid: true,
+                  phase: _motion.value, energy: energy, humanoid: true, speaking: agentSpeaking,
                   fallback: CustomPaint(painter: _BacyHumanoidPreviewPainter(
                     phase: _motion.value, energy: energy, speaking: agentSpeaking)),
                 )''')
@@ -904,7 +942,7 @@ void main() {
                     speaking: agentSpeaking || userSpeaking,
                   ),
                 )''',r'''                _BacyVolume(
-                  phase: _motion.value, energy: energy, humanoid: false,
+                  phase: _motion.value, energy: energy, humanoid: false, speaking: agentSpeaking || userSpeaking,
                   fallback: CustomPaint(painter: _BacyLiquidMetalPainter(
                     phase: _motion.value, energy: energy, speaking: agentSpeaking || userSpeaking)),
                 )''')
@@ -914,9 +952,9 @@ void main() {
 // be tested on real devices. The original mode is untouched.
 class _BacyVolume extends StatefulWidget {
   const _BacyVolume({required this.phase,required this.energy,
-    required this.humanoid,required this.fallback});
+    required this.humanoid,required this.speaking,required this.fallback});
   final double phase,energy;
-  final bool humanoid;
+  final bool humanoid,speaking;
   final Widget fallback;
   @override
   State<_BacyVolume> createState()=>_BacyVolumeState();
@@ -950,15 +988,15 @@ class _BacyVolumeState extends State<_BacyVolume> {
     final active=shader;
     if(active==null)return widget.fallback;
     return CustomPaint(painter:_BacyVolumePainter(active,widget.phase,
-      widget.energy,widget.humanoid));
+      widget.energy,widget.humanoid,widget.speaking));
   }
 }
 
 class _BacyVolumePainter extends CustomPainter {
-  _BacyVolumePainter(this.shader,this.phase,this.energy,this.humanoid);
+  _BacyVolumePainter(this.shader,this.phase,this.energy,this.humanoid,this.speaking);
   final liquid_ui.FragmentShader shader;
   final double phase,energy;
-  final bool humanoid;
+  final bool humanoid,speaking;
   @override
   void paint(Canvas canvas,Size size){
     if(size.shortestSide<2)return;
@@ -967,12 +1005,13 @@ class _BacyVolumePainter extends CustomPainter {
     shader.setFloat(2,phase);
     shader.setFloat(3,energy);
     shader.setFloat(4,humanoid?1.0:0.0);
+    shader.setFloat(5,speaking?1.0:0.0);
     canvas.drawRect(Offset.zero & size,Paint()..shader=shader);
   }
   @override
   bool shouldRepaint(covariant _BacyVolumePainter old)=>
     old.shader!=shader || old.phase!=phase || old.energy!=energy ||
-    old.humanoid!=humanoid;
+    old.humanoid!=humanoid || old.speaking!=speaking;
 }
 '''
     orb.write_text(s,encoding="utf-8")
