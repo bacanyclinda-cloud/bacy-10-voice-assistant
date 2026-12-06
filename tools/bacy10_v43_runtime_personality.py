@@ -89,12 +89,17 @@ def apply(root: Path):
     # provider-side automatic endpointing. Gemini receives manual activity
     # markers through LiveKit's supported client-driven turn integration.
     # Retain provider model, voice, tools and private memory.
-    assert "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)" in source
+    # Do not let residual activity cancel an already generating response.
+    # This candidate trades voice barge-in for reliable playback, pending
+    # a separate interruption acceptance test.
+    source = once(source,
+        "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)",
+        "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True), activity_handling=genai_types.ActivityHandling.NO_INTERRUPTION")
     source = once(source, 'turn_detection=inference.TurnDetector(),', 'turn_detection="vad",')
     source = once(source, 'endpointing={"min_delay": 0.8, "max_delay": 3.0},',
                   'endpointing={"min_delay": 0.6, "max_delay": 3.0},')
     source = once(source, 'interruption={"mode": "adaptive", "min_duration": 0.85, "resume_false_interruption": True},',
-                  'interruption={"enabled": True, "mode": "vad", "min_duration": 0.5},')
+                  'interruption={"enabled": False, "mode": "vad"},')
     source = once(source, '    session = AgentSession(\n',
         '    from livekit.plugins import silero\n'
         '    session = AgentSession(\n'
