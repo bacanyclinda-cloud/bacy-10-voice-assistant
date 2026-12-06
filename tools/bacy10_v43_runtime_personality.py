@@ -85,6 +85,37 @@ def apply(root: Path):
                   'endpointing={"min_delay": 0.8, "max_delay": 3.0}')
     source = once(source, '"min_duration": 0.65, "resume_false_interruption": True',
                   '"min_duration": 0.85, "resume_false_interruption": True')
+    # V4.4: Gemini is the sole speech-turn authority. Do not combine
+    # provider VAD with independent LiveKit semantic endpointing or adaptive
+    # interruptions. The phone retains WebRTC echo cancellation.
+    source = once(source,
+        "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)",
+        """automatic_activity_detection=genai_types.AutomaticActivityDetection(
+                        disabled=False,
+                        start_of_speech_sensitivity=genai_types.StartSensitivity.START_SENSITIVITY_LOW,
+                        end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_LOW,
+                        prefix_padding_ms=300,
+                        silence_duration_ms=900,
+                    )""")
+    source = once(source, 'turn_detection=inference.TurnDetector(),', 'turn_detection="realtime_llm",')
+    source = once(source, 'endpointing={"min_delay": 0.8, "max_delay": 3.0},', '')
+    source = once(source, 'interruption={"mode": "adaptive", "min_duration": 0.85, "resume_false_interruption": True},', 'interruption={"enabled": True, "mode": "vad"},')
+    source = once(source, '"language_codes": ["en-GB", "en-ZA"]', '"language_codes": ["en-ZA"]')
+    # Remove the second speech enhancement layer for this candidate. The
+    # Android mic remains echo-cancelled, noise-suppressed and gain-controlled.
+    source, count = re.subn(r"noise_cancellation=ai_coustics\.audio_enhancement\(\s*model=ai_coustics\.EnhancerModel\.QUAIL_VF_S\s*\),", "noise_cancellation=None,", source)
+    if count != 1:
+        raise RuntimeError(f"V4.4 expected one server speech-enhancement configuration, found {count}")
+    # Privacy-safe metadata only, not owner transcripts.
+    source = once(source, '    # Start the session, which initializes the voice pipeline and warms up the models',
+        """    @session.on("user_input_transcribed")
+    def report_final_input(event):
+        if event.is_final:
+            runtime_log.info("BACY10 v4.4 final input length=%s", len(event.transcript or ""))
+    @session.on("agent_state_changed")
+    def report_state(event):
+        runtime_log.info("BACY10 v4.4 state %s -> %s", event.old_state, event.new_state)
+    # Start the session, which initializes the voice pipeline and warms up the models""")
     ast.parse(source)
     path.write_text(source, encoding="utf-8")
     # The old generated test specifically expected the now-removed late update.
