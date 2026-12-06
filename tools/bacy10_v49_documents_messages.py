@@ -435,7 +435,7 @@ class DocumentMessageTest(unittest.TestCase):
     s=orb.read_text(encoding="utf-8")
     if "import 'package:flutter/services.dart';" not in s:
         s=once(s,"import 'package:flutter/material.dart';","import 'package:flutter/material.dart';\nimport 'package:flutter/services.dart';")
-    s=once(s,"  late final AnimationController _motion",r'''  bool _cuesEnabled = true;
+    s=once(s,"  late final AnimationController _motion",r'''  bool _cuesEnabled = false;
   DateTime? _lastCue;
   static const _phone = MethodChannel('bacy10/phone');
 
@@ -473,7 +473,7 @@ class DocumentMessageTest(unittest.TestCase):
 
     # Optional native liquid-metal visual: keep the original painter intact.
     # This is a procedural 2D preview, not a photorealistic rigged humanoid.
-    s=once(s,"  bool _cuesEnabled = true;",r'''  bool _cuesEnabled = true;
+    s=once(s,"  bool _cuesEnabled = false;",r'''  bool _cuesEnabled = false;
   bool _liquidVisual = true;
 
   Future<void> _toggleLiquidVisual() async {
@@ -612,8 +612,16 @@ class _BacyLiquidMetalPainter extends CustomPainter {
     ctrl=mobile/"lib/controllers/app_ctrl.dart"
     s=ctrl.read_text(encoding="utf-8")
     s=once(s,"import 'dart:convert';","import 'dart:convert';\nimport 'package:flutter/foundation.dart' as bacy_foundation;")
-    s += "\nfinal bacyLiquidVisualMode = bacy_foundation.ValueNotifier<String>('liquid');\n"
+    s += "\nfinal bacyLiquidVisualMode = bacy_foundation.ValueNotifier<String>('liquid');\nFuture<bool> Function()? bacyOpenMemoryPanel;\n"
     s=once(s,"          case 'device':",r'''          case 'device':
+            if (command['operation'] == 'open_memory_panel') {
+              final open = bacyOpenMemoryPanel;
+              if (open == null) {
+                return jsonEncode({'ok': false, 'message': 'Open the BACY voice screen first.'});
+              }
+              final opened = await open();
+              return jsonEncode({'ok': opened, 'message': opened ? 'Memory panel opened.' : 'Memory panel could not open from the current screen.'});
+            }
             if (command['operation'] == 'set_orb_visual') {
               final mode = command['mode'];
               if (mode != 'liquid' && mode != 'original' && mode != 'humanoid') {
@@ -630,12 +638,46 @@ class _BacyLiquidMetalPainter extends CustomPainter {
            "    bacyLiquidVisualMode.value = _liquidVisual ? 'humanoid' : bacyLiquidVisualMode.value == 'humanoid' ? 'original' : 'liquid';")
     s=once(s,"Listenable.merge([_motion, room, session.agent])",
            "Listenable.merge([_motion, room, session.agent, bacyLiquidVisualMode])")
+    s=once(s,"import 'package:flutter/material.dart';","import 'package:flutter/material.dart';\nimport '../screens/bacy10_memory_screen.dart';")
+    s=once(s,"  late final AnimationController _motion",r'''  bool _memoryOpen = false;
+  late final Future<bool> Function() _openMemoryCallback = _openMemoryPanel;
+
+  Future<bool> _openMemoryPanel() async {
+    if (!mounted || _memoryOpen || ModalRoute.of(context)?.isCurrent != true) return false;
+    _memoryOpen = true;
+    try {
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => const BacyMemoryScreen(),
+      )).whenComplete(() => _memoryOpen = false);
+      return true;
+    } catch (_) {
+      _memoryOpen = false;
+      return false;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    bacyOpenMemoryPanel = _openMemoryCallback;
+  }
+
+  late final AnimationController _motion''')
+    s=once(s,"  void dispose() {",r'''  void dispose() {
+    if (identical(bacyOpenMemoryPanel, _openMemoryCallback)) {
+      bacyOpenMemoryPanel = null;
+    }''')
     orb.write_text(s,encoding="utf-8")
     phone=root/"agent/src/phone_tools.py"
     s=phone.read_text(encoding="utf-8")
     s=once(s,"            self.find_my_phone_files,",
-           "            self.find_my_phone_files,\n            self.switch_phone_orb,")
+           "            self.find_my_phone_files,\n            self.switch_phone_orb,\n            self.open_my_memory_panel,")
     s += '''
+    @function_tool()
+    async def open_my_memory_panel(self, context: RunContext) -> str:
+        """Open the owner's memory panel on the foreground BACY Android voice screen only when explicitly asked."""
+        return str((await self._phone("bacy10.phone", {"action":"device","operation":"open_memory_panel"})).get("message"))
+
     @function_tool()
     async def switch_phone_orb(self, context: RunContext, mode: str) -> str:
         """Switch the phone's visual between liquid and original orb on an explicit owner request. Modes: liquid, original, or humanoid (liquid face wall; no body)."""
@@ -647,9 +689,11 @@ class _BacyLiquidMetalPainter extends CustomPainter {
     phone.write_text(s,encoding="utf-8")
     gate=root/"agent/src/phone_action_gate.py"
     s=gate.read_text(encoding="utf-8")
-    s=once(s,'        elif op == "read_whatsapp_notifications":',r'''        elif op == "set_orb_visual":
+    s=once(s,'        elif op == "read_whatsapp_notifications":',r'''        elif op == "open_memory_panel":
+            ok = bool(re.fullmatch(r"(?:open|show|display) (?:my |the )?memory(?: panel| screen| visuali[sz]ation)?(?: please| for me)?", q))
+        elif op == "set_orb_visual":
             mode = normalized(args.get("mode"))
-            pattern = (r"(?:switch to|show|use|open) (?:the |my )?(?:liquid(?: metal)? )?humanoid(?: preview| mode)?(?: please| for me)?" if mode == "humanoid" else
+            pattern = (r"(?:switch to|show|use|open) (?:the |my )?(?:liquid(?: metal)? )?(?:humanoid|face(?: wall)?)(?: preview| mode)?(?: please| for me)?" if mode == "humanoid" else
                 r"(?:switch to|show|use|open) (?:the |my )?"+re.escape(mode)+r"(?: metal)?(?: voice)? orb(?: mode)?(?: please| for me)?")
             ok = mode in ("liquid", "original", "humanoid") and bool(re.fullmatch(pattern, q))
         elif op == "read_whatsapp_notifications":''')
@@ -677,6 +721,17 @@ class OrbSwitchTest(unittest.TestCase):
         self.assertFalse(g.allow(dict(args, mode="humanoid")))
         g.note("Switch to liquid humanoid")
         self.assertTrue(g.allow(dict(args, mode="humanoid")))
+        g.note("Switch to liquid face")
+        self.assertTrue(g.allow(dict(args, mode="humanoid")))
+    def test_memory_panel_explicit_only(self):
+        g=PhoneActionGate()
+        args={"action":"device","operation":"open_memory_panel"}
+        for q in ("what is memory", "do not open memory", "hello"):
+            g.note(q)
+            self.assertFalse(g.allow(args))
+        g.note("Open memory visualization")
+        self.assertTrue(g.allow(args))
+        self.assertFalse(g.allow(args))
 ''',encoding="utf-8")
 
     # Experimental GPU ray-marched liquid metal. Keep both previous painters
@@ -737,13 +792,19 @@ float bell(vec2 p,vec2 c,vec2 radius){
   vec2 v=(p-c)/radius;
   return exp(-dot(v,v));
 }
+vec2 facePosition(vec2 q,float t){
+  vec2 p=q-vec2(0.10*sin(t),0.065*sin(t+0.8));
+  p.x+=0.048*sin(p.y*3.0+t);
+  p.y+=0.028*sin(p.x*4.0-t);
+  return p;
+}
 float liquidHeight(vec2 q){
   float t=uPhase*6.2831853;
   float energy=clamp(uEnergy,0.0,1.8);
   float speech=clamp(uSpeaking*energy,0.0,1.0);
-  float reveal=0.78+0.12*sin(t)+0.10*speech;
-  vec2 p=q-vec2(0.025*sin(t),0.025*sin(t+0.8));
-  p.x+=0.027*sin(p.y*3.0+t);
+  float reveal=0.92+0.16*sin(t)+0.12*speech;
+  vec2 p=facePosition(q,t);
+  
   float skull=bell(p,vec2(0.0,0.10),vec2(0.64,0.86));
   float forehead=bell(p,vec2(0.0,0.45),vec2(0.42,0.34));
   float lower=bell(p,vec2(0.0,-0.43),vec2(0.34,0.25));
@@ -770,11 +831,12 @@ float liquidHeight(vec2 q){
   flow+=0.55*sin(q.y*8.0-q.x*3.2-t*2.0);
   flow+=0.20*sin(q.x*19.0+q.y*14.0+t*3.0);
   // The face is pressed into the same continuous moving sheet.
-  return reveal*relief+0.034*flow*(1.0-0.78*skull)+0.006*flow;
+  float ripple=sin(23.0*length(q-vec2(0.18*sin(t),-0.2))-t*4.0);
+  return reveal*relief+0.023*flow*(1.0-0.85*skull)+0.003*flow+0.007*ripple*(1.0-0.9*skull);
 }
 vec3 liquidWall(vec2 uv){
   float t=uPhase*6.2831853;
-  vec2 q=uv*2.05;
+  vec2 q=uv*1.76;
   float z=liquidHeight(q);
   float delta=0.003;
   float dx=(liquidHeight(q+vec2(delta,0.0))-liquidHeight(q-vec2(delta,0.0)))/(2.0*delta);
@@ -790,17 +852,29 @@ vec3 liquidWall(vec2 uv){
   float shade=0.68+0.32*diffuse+0.13*fresnel;
   vec3 col=chrome*shade+vec3(0.025,0.028,0.032);
   col*=0.88+0.20*smoothstep(-0.03,0.28,z);
+  vec2 p=facePosition(q,t);
+  float blink=pow(max(0.0,cos(t*2.0)),65.0);
+  float eyeL=bell(p,vec2(-0.245,0.13),vec2(0.055,0.029));
+  float eyeR=bell(p,vec2(0.245,0.13),vec2(0.055,0.029));
+  float pupilL=bell(p,vec2(-0.245,0.13),vec2(0.014,0.020));
+  float pupilR=bell(p,vec2(0.245,0.13),vec2(0.014,0.020));
+  col*=1.0-0.50*max(eyeL,eyeR)*(1.0-blink);
+  col+=1.25*(1.0-blink)*(vec3(1.0,0.035,0.018)*max(0.0,eyeL-pupilL*0.8)+vec3(0.018,0.25,1.0)*max(0.0,eyeR-pupilR*0.8));
   return pow(col/(col+vec3(0.54)),vec3(0.4545));
 }
 void main() {
   vec2 uv=(FlutterFragCoord().xy-uSize*0.5)/max(1.0,min(uSize.x,uSize.y));
   uv.y=-uv.y;
   if(uMode>0.5){
-    fragColor=vec4(liquidWall(uv),1.0);
+    float a=atan(uv.y,uv.x);
+    float edge=0.495+0.004*sin(a*5.0+uPhase*6.2831853);
+    float alpha=1.0-smoothstep(edge-0.008,edge,length(uv));
+    if(alpha<0.001){fragColor=vec4(0.0);return;}
+    fragColor=vec4(liquidWall(uv)*alpha,alpha);
     return;
   }
   vec3 ro=vec3(0.0,0.0,3.6);
-  vec3 rd=normalize(vec3(uv*2.65,-2.6));
+  vec3 rd=normalize(vec3(uv*1.60,-2.6));
   float bound=0.88;
   float b=dot(ro,rd);
   float disc=b*b-dot(ro,ro)+bound*bound;
