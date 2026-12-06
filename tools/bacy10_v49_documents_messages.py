@@ -417,6 +417,7 @@ class DocumentMessageTest(unittest.TestCase):
   List<String> localApps = [];
   bool _appsLoading = false;
   String _source = 'Files';
+  bool _showDetails = false;
 
   bool _matchesSource(String name) {
     final ext = name.toLowerCase().split('.').last;
@@ -430,7 +431,7 @@ class DocumentMessageTest(unittest.TestCase):
   }
 
   Future<void> _selectSource(String source) async {
-    setState(() => _source = source);
+    setState(() { _source = source; _showDetails = true; });
     if (source == 'WhatsApp') { await _localAction('messageInbox'); return; }
     if (source == 'Memory') { await _load(); return; }
     if (source == 'Apps') {
@@ -494,9 +495,7 @@ class DocumentMessageTest(unittest.TestCase):
     }
   }''')
     s=once(s,"import 'package:flutter/material.dart';","import 'package:flutter/material.dart';\nimport 'dart:math' as graph_math;")
-    s=once(s,"          for (final entry in visibleFacts)",r'''          _BacyMemoryConstellation(selected: _source, factsCount: facts.length,
-            onSelect: (source) { _selectSource(source); }),
-          const Text('MEMORY SOURCES', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600)),
+    s=once(s,"          for (final entry in visibleFacts)",r'''          const Text('MEMORY SOURCES', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600)),
           const Text('Saved facts  •  Android files  •  WhatsApp notifications', style: TextStyle(color: Color(0xFFB8BFC3))),
           const SizedBox(height: 12),
           const Text('PHONE MEMORY', style: TextStyle(color: Colors.white,
@@ -530,6 +529,16 @@ class DocumentMessageTest(unittest.TestCase):
           const Text('SAVED PERSONAL FACTS', style: TextStyle(color: Colors.white,
             fontSize: 18, fontWeight: FontWeight.w600)),
           for (final entry in visibleFacts)''')
+    s=once(s,"  Widget build(BuildContext context) => Scaffold(",r'''  Widget build(BuildContext context) => !_showDetails ? Scaffold(
+    backgroundColor: const Color(0xFF040609),
+    body: SafeArea(child: _BacyMemoryConstellation(
+      selected: '', factsCount: facts.length,
+      onSelect: (source) { _selectSource(source); },
+    )),
+  ) : Scaffold(''')
+    s=once(s,"    appBar: AppBar(\n      title: const Text('My BACY-10 memory'),",r'''    appBar: AppBar(
+      leading: BackButton(onPressed: () => setState(() => _showDetails = false)),
+      title: Text(_source),''')
     s += r'''
 
 class _BacyMemoryConstellation extends StatefulWidget {
@@ -550,7 +559,7 @@ class _BacyMemoryConstellationState extends State<_BacyMemoryConstellation> with
   Widget build(BuildContext context){
     return LayoutBuilder(builder:(context,c){
       final w=c.maxWidth;
-      final h=graph_math.min(w*1.36,510.0);
+      final h=c.maxHeight.isFinite ? c.maxHeight : graph_math.min(w*1.36,510.0);
       final center=Offset(w*.50,h*.45);
       final inset=graph_math.min(43.0,w*.16);
       final points=<Offset>[
@@ -561,15 +570,13 @@ class _BacyMemoryConstellationState extends State<_BacyMemoryConstellation> with
       ];
       return SizedBox(height:h,child:Stack(clipBehavior:Clip.none,children:[
         Positioned.fill(child:RepaintBoundary(child:CustomPaint(painter:_BacyConstellationPainter(flow,points,center)))),
-        Positioned(left:center.dx-54,top:center.dy-37,width:108,height:74,
-          child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
-            const Text('BACY 10',style:TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:17,letterSpacing:1.4)),
-            const Text('MEMORY CORE',style:TextStyle(color:Color(0xFFD3C7A6),fontSize:9,letterSpacing:1.5)),
-            Text('${widget.factsCount} saved facts',style:const TextStyle(color:Colors.white70,fontSize:10)),
-          ]))),
+        Positioned(left:center.dx-44,top:center.dy-44,width:88,height:88,
+          child:Semantics(label:'Memory core, ${widget.factsCount} saved facts',
+            button:true,child:GestureDetector(onTap:()=>widget.onSelect('Memory'),
+              child:const Center(child:Icon(Icons.hub_outlined,color:Color(0xFFDCE8EF),size:33))))),
         for(var i=0;i<labels.length;i++)
           Positioned(left:points[i].dx-38,top:points[i].dy-31,width:76,height:62,
-            child:Material(color:Colors.transparent,child:InkWell(
+            child:Semantics(label:labels[i],button:true,child:Material(color:Colors.transparent,child:InkWell(
               borderRadius:BorderRadius.circular(13),
               onTap:()=>widget.onSelect(labels[i]),
               child:DecoratedBox(decoration:BoxDecoration(
@@ -579,9 +586,7 @@ class _BacyMemoryConstellationState extends State<_BacyMemoryConstellation> with
                 boxShadow:[BoxShadow(color:widget.selected==labels[i]?const Color(0x55E8C88C):const Color(0x33000000),blurRadius:14)]),
                 child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
                   Icon(icons[i],color:const Color(0xFFDCE8EF),size:21),
-                  const SizedBox(height:4),
-                  Text(labels[i],style:const TextStyle(color:Colors.white,fontSize:10)),
-                ]))))),
+                ])))))),
       ]));
     });
   }
@@ -843,7 +848,7 @@ class _BacyLiquidMetalPainter extends CustomPainter {
     ctrl=mobile/"lib/controllers/app_ctrl.dart"
     s=ctrl.read_text(encoding="utf-8")
     s=once(s,"import 'dart:convert';","import 'dart:convert';\nimport 'package:flutter/foundation.dart' as bacy_foundation;")
-    s += "\nfinal bacyLiquidVisualMode = bacy_foundation.ValueNotifier<String>('liquid');\nFuture<bool> Function()? bacyOpenMemoryPanel;\n"
+    s += "\nfinal bacyLiquidVisualMode = bacy_foundation.ValueNotifier<String>('humanoid');\nFuture<bool> Function()? bacyOpenMemoryPanel;\n"
     s=once(s,"          case 'device':",r'''          case 'device':
             if (command['operation'] == 'open_memory_panel') {
               final open = bacyOpenMemoryPanel;
@@ -1114,7 +1119,7 @@ vec3 liquidWall(vec2 uv){
   vec3 reflected=reflect(-view,n);
   vec3 chrome=studio(reflected);
   float bands=sin(reflected.y*20.0+reflected.x*4.0+t*0.3);
-  chrome+=vec3(0.22,0.25,0.28)*smoothstep(0.70,0.99,bands);
+  chrome+=vec3(0.035,0.04,0.05)*smoothstep(0.70,0.99,bands);
   float diffuse=max(0.0,dot(n,normalize(vec3(-0.6,0.8,0.8))));
   float fresnel=pow(1.0-max(0.0,dot(n,view)),3.0);
   float shade=0.24+0.68*diffuse+0.40*fresnel;
@@ -1144,7 +1149,7 @@ void main() {
   float edge=0.475+0.017*morph+0.004*sin(a*5.0+t);
   float orbMask=1.0-smoothstep(edge-0.010,edge,length(uv));
   vec2 screen=2.0*(FlutterFragCoord().xy/uSize-0.5);
-  float faceMask=1.0-smoothstep(0.76,1.03,length(screen*vec2(0.76,0.67)));
+  float faceMask=(1.0-smoothstep(0.74,1.0,abs(screen.x)))*(1.0-smoothstep(0.78,1.0,abs(screen.y)));
   float alpha=mix(orbMask,faceMask,smoothstep(0.25,0.85,uMode));
   if(alpha<0.001){fragColor=vec4(0.0);return;}
   fragColor=vec4(liquidWall(uv)*alpha,alpha);
