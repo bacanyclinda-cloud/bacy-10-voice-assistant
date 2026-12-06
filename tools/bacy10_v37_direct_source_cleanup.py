@@ -32,7 +32,9 @@ def pre(root:Path):
                                    if str(k).startswith("owner_preference_")
                                    or str(k) in ("owner_voice_style","owner_behavior_preferences")]
                         others=[(k,v) for k,v in facts.items() if (k,v) not in preferred]
-                        for k,v in (preferred+others)[:35]:
+                        for k,v in preferred+others:
+                            if len(memory_lines)>=35:
+                                break
                             if not isinstance(v,str) or v=="__BACY10_DELETED__":
                                 continue
                             # Older cloud facts predate stronger server-side secret filtering.
@@ -44,7 +46,7 @@ def pre(root:Path):
                                 r"\\bAIza[0-9A-Za-z_-]{30,}\\b|\\bAKIA[0-9A-Z]{16}\\b|"
                                 r"\\bBearer\\s+[A-Za-z0-9._~+/-]{20,}|"
                                 r"\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b",
-                                v, flags=secret_re.I):
+                                str(k)+" "+v, flags=secret_re.I):
                                 continue
                             digits=secret_re.sub(r"\\D","",v)
                             if 13<=len(digits)<=19:
@@ -57,7 +59,10 @@ def pre(root:Path):
                                     total+=n
                                 if total%10==0:
                                     continue
-                            memory_lines.append(f"Owner fact {str(k)[:65]}: {v.replace(chr(10),' ')[:500]}")
+                            key_text=" ".join(str(k).split())[:65]
+                            value_text=" ".join(v.split())[:500]
+                            if key_text and value_text:
+                                memory_lines.append(f"Owner fact {key_text}: {value_text}")
 """ +s[b:]
     s=s.replace("# Previous owner conversation and personal memory",
                 "# Owner facts and explicit preferences, without previous assistant dialogue",1)
@@ -105,6 +110,8 @@ def test_legacy_directives_deleted():
     assert 'conversation_item_added' in agent
     assert '"action":"append_turn"' in agent
     assert 'owner_behavior_preferences' in agent
+    assert 'if len(memory_lines)>=35:' in agent
+    assert 'str(k)+" "+v, flags=secret_re.I' in agent
 def test_unforced_personality_and_real_tools():
     agent=(ROOT/'agent/src/agent.py').read_text()
     assert 'Never use JSON, markdown, lists, tables, code' not in agent
