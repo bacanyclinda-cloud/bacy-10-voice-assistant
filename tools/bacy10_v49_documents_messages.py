@@ -343,15 +343,59 @@ class DocumentMessageTest(unittest.TestCase):
                                 }
                             }.start()
                         }
+                        "transitionStop" -> {
+                            bacyTransitionEpoch.incrementAndGet()
+                            result.success(true)
+                        }
                         "processingCue" -> {
-                            try {
-                                val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 18)
-                                val started = tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 100)
-                                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tone.release() }, 180)
-                                result.success(started)
-                            } catch (_: Exception) { result.success(false) }
+                            val epoch = bacyTransitionEpoch.incrementAndGet()
+                            Thread {
+                                var track: android.media.AudioTrack? = null
+                                var ok = false
+                                try {
+                                    val rate = 24000
+                                    val duration = 3.6
+                                    val data = ShortArray((rate * duration).toInt())
+                                    for (i in data.indices) {
+                                        val t = i.toDouble() / rate
+                                        val fade = minOf(1.0, t / 0.42, (duration-t)/0.75).coerceAtLeast(0.0)
+                                        val sweep = 2.0 * Math.PI * (48.0*t + 34.0*t*t)
+                                        val glass = 2.0 * Math.PI * (180.0*t + 27.0*t*t)
+                                        val shimmer = Math.sin(2.0*Math.PI*(330.0*t+18.0*t*t))
+                                        val chimeTime = (t-2.4).coerceAtLeast(0.0)
+                                        val chime = if (t>2.4) Math.sin(2.0*Math.PI*523.25*chimeTime)*Math.exp(-3.2*chimeTime) else 0.0
+                                        val sample = (0.46*Math.sin(sweep) + 0.20*Math.sin(glass+0.5*Math.sin(sweep)) + 0.09*shimmer + 0.12*chime)*fade
+                                        data[i] = (sample*3200.0).toInt().toShort()
+                                    }
+                                    val audio = android.media.AudioTrack.Builder()
+                                        .setAudioAttributes(android.media.AudioAttributes.Builder()
+                                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                                        .setAudioFormat(android.media.AudioFormat.Builder()
+                                            .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                                            .setSampleRate(rate)
+                                            .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+                                        .setBufferSizeInBytes(data.size*2)
+                                        .setTransferMode(android.media.AudioTrack.MODE_STATIC).build()
+                                    track = audio
+                                    if (audio.write(data,0,data.size)>0 && bacyTransitionEpoch.get()==epoch) {
+                                        audio.setVolume(0.65f)
+                                        audio.play()
+                                        val end = android.os.SystemClock.elapsedRealtime()+3600
+                                        while (bacyTransitionEpoch.get()==epoch && android.os.SystemClock.elapsedRealtime()<end) Thread.sleep(35)
+                                        ok = bacyTransitionEpoch.get()==epoch
+                                    }
+                                } catch (_: Exception) {
+                                    ok = false
+                                } finally {
+                                    try { track?.stop() } catch (_: Exception) {}
+                                    try { track?.release() } catch (_: Exception) {}
+                                    runOnUiThread { result.success(ok) }
+                                }
+                            }.start()
                         }
                         "messageInbox" -> {''')
+    s=once(s,"class MainActivity : FlutterActivity() {","class MainActivity : FlutterActivity() {\n    private val bacyTransitionEpoch = java.util.concurrent.atomic.AtomicInteger(0)")
     native.write_text(s,encoding="utf-8")
     memory=mobile/"lib/screens/bacy10_memory_screen.dart"
     s=memory.read_text(encoding="utf-8")
@@ -405,7 +449,10 @@ class DocumentMessageTest(unittest.TestCase):
           .showSnackBar(const SnackBar(content: Text('Unable to preview this file.')));
     }
   }''')
-    s=once(s,"          for (final entry in visibleFacts)",r'''          const Text('PHONE MEMORY', style: TextStyle(color: Colors.white,
+    s=once(s,"          for (final entry in visibleFacts)",r'''          const Text('MEMORY SOURCES', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600)),
+          const Text('Saved facts  •  Android files  •  WhatsApp notifications', style: TextStyle(color: Color(0xFFB8BFC3))),
+          const SizedBox(height: 12),
+          const Text('PHONE MEMORY', style: TextStyle(color: Colors.white,
             fontSize: 18, fontWeight: FontWeight.w600)),
           const Text('Local, permission-scoped access. Private app databases and full WhatsApp history are unavailable.',
             style: TextStyle(color: Color(0xFFB8BFC3))),
@@ -435,24 +482,38 @@ class DocumentMessageTest(unittest.TestCase):
     s=orb.read_text(encoding="utf-8")
     if "import 'package:flutter/services.dart';" not in s:
         s=once(s,"import 'package:flutter/material.dart';","import 'package:flutter/material.dart';\nimport 'package:flutter/services.dart';")
-    s=once(s,"  late final AnimationController _motion",r'''  bool _cuesEnabled = false;
-  DateTime? _lastCue;
+    s=once(s,"  late final AnimationController _motion",r'''  bool _cuesEnabled = true;
   static const _phone = MethodChannel('bacy10/phone');
+  bool _soundPending = false;
+  bool _soundPlaying = false;
+  bool _soundStopping = false;
 
-  void _processingFeedback(bool active) {
-    if (!active || !_cuesEnabled) { _lastCue = null; return; }
-    final now = DateTime.now();
-    if (_lastCue != null && now.difference(_lastCue!).inSeconds < 6) return;
-    _lastCue = now;
+  void _modeChanged() {
+    _soundPending = _cuesEnabled;
+  }
+
+  void _stopTransition() {
+    _soundPending = false;
+    if (!_soundPlaying || _soundStopping) return;
+    _soundStopping = true;
+    _phone.invokeMethod<bool>('transitionStop').catchError((_) => false);
+  }
+
+  void _processingFeedback(bool busy) {
+    if (!_cuesEnabled) { _stopTransition(); return; }
+    if (busy) {
+      if (_soundPlaying) _stopTransition();
+      return;
+    }
+    if (!_soundPending || _soundPlaying) return;
+    _soundPending = false;
+    _soundPlaying = true;
+    _soundStopping = false;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || !_cuesEnabled) return;
-      final session = context.read<sdk.Session>();
-      final room = context.read<AppCtrl>().room;
-      if (session.connectionState != sdk.ConnectionState.connected ||
-          room.agentParticipant == null ||
-          session.agent.agentState != sdk.AgentState.thinking ||
-          (room.localParticipant?.isSpeaking ?? false)) return;
+      if (!mounted || !_cuesEnabled) { _soundPlaying = false; return; }
       try { await _phone.invokeMethod<bool>('processingCue'); } catch (_) {}
+      _soundPlaying = false;
+      _soundStopping = false;
     });
   }
 
@@ -460,26 +521,27 @@ class DocumentMessageTest(unittest.TestCase):
     s=once(s,"        final thinking =","        final thinking =")
     # Insert after the complete thinking assignment, independent of later energy formatting.
     import re
-    s, count = re.subn(r"(final thinking\s*=\s*agentReady\s*&&\s*session\.agent\.agentState\s*==\s*sdk\.AgentState\.thinking\s*;)", r"\1\n        _processingFeedback(thinking && !userSpeaking && !agentSpeaking);", s)
+    s, count = re.subn(r"(final thinking\s*=\s*agentReady\s*&&\s*session\.agent\.agentState\s*==\s*sdk\.AgentState\.thinking\s*;)", r"\1\n        _processingFeedback(thinking || userSpeaking || agentSpeaking);", s)
     if count != 1: raise RuntimeError("Processing state anchor missing")
     s=once(s,"              Positioned(\n                left: 0, right: 0, bottom: 0,",r'''              Positioned(top: 0, right: 0, child: IconButton(
-                tooltip: _cuesEnabled ? 'Mute processing cues' : 'Enable processing cues',
-                onPressed: () => setState(() => _cuesEnabled = !_cuesEnabled),
+                tooltip: _cuesEnabled ? 'Mute transition sound' : 'Enable transition sound',
+                onPressed: () { setState(() => _cuesEnabled = !_cuesEnabled); if (!_cuesEnabled) _stopTransition(); },
                 icon: Icon(_cuesEnabled ? Icons.volume_up_outlined : Icons.volume_off_outlined,
                   color: Colors.white70, size: 20))),
+              Positioned(left: 0, right: 0, bottom: 19,
+                child: IgnorePointer(child: _BacyModeDots(
+                  mode: bacyLiquidVisualMode.value))),
               Positioned(
                 left: 0, right: 0, bottom: 0,''')
     orb.write_text(s,encoding="utf-8")
 
     # Optional native liquid-metal visual: keep the original painter intact.
     # This is a procedural 2D preview, not a photorealistic rigged humanoid.
-    s=once(s,"  bool _cuesEnabled = false;",r'''  bool _cuesEnabled = false;
+    s=once(s,"  bool _cuesEnabled = true;",r'''  bool _cuesEnabled = true;
   bool _liquidVisual = true;
 
   Future<void> _toggleLiquidVisual() async {
     setState(() => _liquidVisual = !_liquidVisual);
-    if (!_cuesEnabled) return;
-    try { await _phone.invokeMethod<bool>('processingCue'); } catch (_) {}
   }''')
     s=once(s,"              CustomPaint(\n                painter: _ReferenceHaloPainter(",r'''              if (bacyLiquidVisualMode.value == 'humanoid')
                 CustomPaint(
@@ -505,6 +567,10 @@ class DocumentMessageTest(unittest.TestCase):
                 onPressed: _toggleLiquidVisual,
                 icon: Icon(_liquidVisual ? Icons.bubble_chart_outlined : Icons.blur_on,
                   color: Colors.white70, size: 20))),
+              Positioned(top: 0, left: 48, child: IconButton(
+                tooltip: 'Open memory and phone files',
+                onPressed: () { _openMemoryPanel(); },
+                icon: const Icon(Icons.account_tree_outlined, color: Colors.white70, size: 20))),
               Positioned(top: 0, right: 0, child: IconButton(''')
     s += r'''
 
@@ -660,10 +726,13 @@ class _BacyLiquidMetalPainter extends CustomPainter {
   void initState() {
     super.initState();
     bacyOpenMemoryPanel = _openMemoryCallback;
+    bacyLiquidVisualMode.addListener(_modeChanged);
   }
 
   late final AnimationController _motion''')
     s=once(s,"  void dispose() {",r'''  void dispose() {
+    bacyLiquidVisualMode.removeListener(_modeChanged);
+    _stopTransition();
     if (identical(bacyOpenMemoryPanel, _openMemoryCallback)) {
       bacyOpenMemoryPanel = null;
     }''')
@@ -832,7 +901,9 @@ float liquidHeight(vec2 q){
   flow+=0.20*sin(q.x*19.0+q.y*14.0+t*3.0);
   // The face is pressed into the same continuous moving sheet.
   float ripple=sin(23.0*length(q-vec2(0.18*sin(t),-0.2))-t*4.0);
-  return reveal*relief+0.023*flow*(1.0-0.85*skull)+0.003*flow+0.007*ripple*(1.0-0.9*skull);
+  float face= reveal*relief+0.023*flow*(1.0-0.85*skull)+0.003*flow+0.007*ripple*(1.0-0.9*skull);
+  float dome=0.46*sqrt(max(0.008,1.0-dot(q,q)/0.81))+0.012*flow;
+  return mix(dome,face,smoothstep(0.0,1.0,uMode));
 }
 vec3 liquidWall(vec2 uv){
   float t=uPhase*6.2831853;
@@ -858,48 +929,22 @@ vec3 liquidWall(vec2 uv){
   float eyeR=bell(p,vec2(0.245,0.13),vec2(0.055,0.029));
   float pupilL=bell(p,vec2(-0.245,0.13),vec2(0.014,0.020));
   float pupilR=bell(p,vec2(0.245,0.13),vec2(0.014,0.020));
-  col*=1.0-0.50*max(eyeL,eyeR)*(1.0-blink);
-  col+=1.25*(1.0-blink)*(vec3(1.0,0.035,0.018)*max(0.0,eyeL-pupilL*0.8)+vec3(0.018,0.25,1.0)*max(0.0,eyeR-pupilR*0.8));
+  col*=1.0-0.50*smoothstep(0.45,0.98,uMode)*max(eyeL,eyeR)*(1.0-blink);
+  col+=1.25*smoothstep(0.52,0.98,uMode)*(1.0-blink)*(vec3(1.0,0.035,0.018)*max(0.0,eyeL-pupilL*0.8)+vec3(0.018,0.25,1.0)*max(0.0,eyeR-pupilR*0.8));
   return pow(col/(col+vec3(0.54)),vec3(0.4545));
 }
 void main() {
   vec2 uv=(FlutterFragCoord().xy-uSize*0.5)/max(1.0,min(uSize.x,uSize.y));
   uv.y=-uv.y;
-  if(uMode>0.5){
-    float a=atan(uv.y,uv.x);
-    float edge=0.495+0.004*sin(a*5.0+uPhase*6.2831853);
-    float alpha=1.0-smoothstep(edge-0.008,edge,length(uv));
-    if(alpha<0.001){fragColor=vec4(0.0);return;}
-    fragColor=vec4(liquidWall(uv)*alpha,alpha);
-    return;
-  }
-  vec3 ro=vec3(0.0,0.0,3.6);
-  vec3 rd=normalize(vec3(uv*1.60,-2.6));
-  float bound=0.88;
-  float b=dot(ro,rd);
-  float disc=b*b-dot(ro,ro)+bound*bound;
-  if(disc<0.0){fragColor=vec4(0.0);return;}
-  float travel=max(0.0,-b-sqrt(disc));
-  float farLimit=-b+sqrt(disc);
-  float d=1.0;
-  bool hit=false;
-  for(int i=0;i<72;i++) {
-    vec3 p=ro+rd*travel;
-    d=scene(p);
-    if(d<0.0028){hit=true;break;}
-    travel+=max(0.003,d*0.82);
-    if(travel>farLimit)break;
-  }
-  if(!hit){fragColor=vec4(0.0);return;}
-  vec3 p=ro+rd*travel;
-  vec3 n=normalAt(p);
-  vec3 r=reflect(rd,n);
-  float fresnel=pow(1.0-max(0.0,dot(n,-rd)),3.0);
-  vec3 col=studio(r)*(0.72+0.28*fresnel);
-  col+=vec3(0.11,0.13,0.15)*max(0.0,dot(n,normalize(vec3(-0.5,0.9,0.8))));
-  col=pow(col/(col+vec3(0.58)),vec3(0.4545));
-  fragColor=vec4(col,1.0);
+  float a=atan(uv.y,uv.x);
+  float t=uPhase*6.2831853;
+  float morph=smoothstep(0.0,1.0,uMode);
+  float edge=0.475+0.016*morph+0.004*sin(a*5.0+t);
+  float alpha=1.0-smoothstep(edge-0.008,edge,length(uv));
+  if(alpha<0.001){fragColor=vec4(0.0);return;}
+  fragColor=vec4(liquidWall(uv)*alpha,alpha);
 }
+
 ''',encoding="utf-8")
     pubspec=mobile/"pubspec.yaml"
     p=pubspec.read_text(encoding="utf-8")
@@ -974,16 +1019,21 @@ class _BacyVolumeState extends State<_BacyVolume> {
   Widget build(BuildContext context){
     final active=shader;
     if(active==null)return widget.fallback;
-    return CustomPaint(painter:_BacyVolumePainter(active,widget.phase,
-      widget.energy,widget.humanoid,widget.speaking));
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: widget.humanoid ? 1.0 : 0.0),
+      duration: const Duration(milliseconds: 3600),
+      curve: Curves.easeInOutCubic,
+      builder: (context, morph, _) => CustomPaint(
+        painter: _BacyVolumePainter(active,widget.phase,widget.energy,morph,widget.speaking)),
+    );
   }
 }
 
 class _BacyVolumePainter extends CustomPainter {
-  _BacyVolumePainter(this.shader,this.phase,this.energy,this.humanoid,this.speaking);
+  _BacyVolumePainter(this.shader,this.phase,this.energy,this.morph,this.speaking);
   final liquid_ui.FragmentShader shader;
-  final double phase,energy;
-  final bool humanoid,speaking;
+  final double phase,energy,morph;
+  final bool speaking;
   @override
   void paint(Canvas canvas,Size size){
     if(size.shortestSide<2)return;
@@ -991,14 +1041,68 @@ class _BacyVolumePainter extends CustomPainter {
     shader.setFloat(1,size.height);
     shader.setFloat(2,phase);
     shader.setFloat(3,energy);
-    shader.setFloat(4,humanoid?1.0:0.0);
+    shader.setFloat(4,morph);
     shader.setFloat(5,speaking?1.0:0.0);
     canvas.drawRect(Offset.zero & size,Paint()..shader=shader);
   }
   @override
   bool shouldRepaint(covariant _BacyVolumePainter old)=>
     old.shader!=shader || old.phase!=phase || old.energy!=energy ||
-    old.humanoid!=humanoid || old.speaking!=speaking;
+    old.morph!=morph || old.speaking!=speaking;
 }
+
+class _BacyModeDots extends StatelessWidget {
+  const _BacyModeDots({required this.mode});
+  final String mode;
+  @override
+  Widget build(BuildContext context) {
+    final word=mode=='humanoid' ? 'FACE' : mode=='liquid' ? 'ORB' : 'BACY';
+    return Semantics(label: word, child: Center(child: TweenAnimationBuilder<double>(
+      key: ValueKey(word), tween: Tween<double>(begin: 0,end: 1),
+      duration: const Duration(milliseconds: 3200),
+      builder: (context,progress,_) => CustomPaint(
+        size: Size(word.length*18.0,24),
+        painter: _BacyDotPainter(word,progress)),
+    )));
+  }
+}
+class _BacyDotPainter extends CustomPainter {
+  const _BacyDotPainter(this.word,this.progress);
+  final String word;
+  final double progress;
+  static const glyphs=<String,List<String>>{
+    'F':['111','100','110','100','100'],
+    'A':['010','101','111','101','101'],
+    'C':['111','100','100','100','111'],
+    'E':['111','100','110','100','111'],
+    'O':['111','101','101','101','111'],
+    'R':['110','101','110','101','101'],
+    'B':['110','101','110','101','110'],
+    'Y':['101','101','010','010','010'],
+  };
+  @override
+  void paint(Canvas canvas,Size size){
+    final paint=Paint()..color=const Color(0xFFDCECF3);
+    var index=0;
+    for(var i=0;i<word.length;i++){
+      final glyph=glyphs[word[i]]!;
+      for(var row=0;row<5;row++){
+        for(var col=0;col<3;col++){
+          if(glyph[row][col]!='1')continue;
+          final appear=(progress*word.length*15-index).clamp(0.0,1.0).toDouble();
+          index++;
+          if(appear<=0)continue;
+          final target=Offset(i*18.0+col*4.2+3,row*4.2+3);
+          final origin=Offset(size.width/2,size.height/2);
+          final point=Offset.lerp(origin,target,appear)!;
+          canvas.drawCircle(point,1.25*appear,paint);
+        }
+      }
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _BacyDotPainter old)=>old.word!=word||old.progress!=progress;
+}
+
 '''
     orb.write_text(s,encoding="utf-8")
