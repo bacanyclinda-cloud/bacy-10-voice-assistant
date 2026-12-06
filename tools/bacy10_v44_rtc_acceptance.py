@@ -34,8 +34,8 @@ CASES=[
     ("You misunderstood me earlier. That was annoying, bro.", ("misunderstood","annoying"), None),
     ("Give me a playful roast about being late again.", ("roast","late"), None),
 ]
-LONG_REQUEST="Count slowly from one to fifty, saying each number aloud."
-INTERRUPTION="Stop counting. What is two plus two?"
+LONG_REQUEST="Tell me a long detailed story about a sailor exploring a mysterious island."
+INTERRUPTION="Stop the story. What is two plus two?"
 GENERIC=re.compile(r"\b(?:as an ai|as an artificial intelligence|ready to help(?: you)?(?: out)?(?: with whatever)?|let me know what you need|what do you need help with|how can i assist|i (?:do not|don't) have personal (?:beliefs|faith)|my purpose is to (?:provide|assist))\b", re.I)
 
 async def main():
@@ -176,7 +176,8 @@ async def main():
                     try:
                         assert latest_state(tmp) in ("listening","idle"),"Answer did not complete"
                         assert final_inputs(tmp)-input_before==1,"Question was split into multiple turns or never finalized"
-                        assert all(w in incoming.lower() for w in words),"Input was misheard or incomplete"
+                        normalized_input=incoming.lower().replace("favorite","favourite").replace("color","colour")
+                        assert all(w in normalized_input for w in words),"Input was misheard or incomplete"
                         assert len(outgoing.split())>=2 and audio_count-before>=RATE//3,"Missing or incomplete spoken response"
                         assert interruptions(tmp)==interruptions_before,"Ordinary response was interrupted unexpectedly"
                         assert not repeated_sentences(outgoing),"Duplicate spoken response or duplicated transcript"
