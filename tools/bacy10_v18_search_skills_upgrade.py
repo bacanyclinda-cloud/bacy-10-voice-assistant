@@ -49,7 +49,24 @@ def parse_bing_rss(xml: str) -> list[dict[str, str]]:
         if title and url.startswith("https://") and len(url) < 2000:
             results.append({"title": title[:220], "url": url,
                             "summary": description[:650]})
-    return results[:7]
+    return _unique_results(results)
+
+def _unique_results(items: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Keep distinct sources, preserving provider ranking."""
+    seen = set()
+    results = []
+    for item in items:
+        parsed = urllib.parse.urlsplit(item["url"])
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            continue
+        key = (parsed.hostname.lower(), parsed.path.rstrip("/"), parsed.query)
+        if key in seen:
+            continue
+        seen.add(key)
+        results.append(item)
+        if len(results) == 7:
+            break
+    return results
 
 
 class _LiteParser(HTMLParser):
@@ -100,9 +117,9 @@ def search_public_web(query: str) -> dict:
         source = _get("https://lite.duckduckgo.com/lite/?" + encoded)
         parser = _LiteParser()
         parser.feed(source)
-        if parser.results:
+        if _unique_results(parser.results):
             return {"query": query, "engine": "DuckDuckGo Lite",
-                    "results": parser.results[:7],
+                    "results": _unique_results(parser.results),
                     "note": "These are search results; open primary sources to verify."}
         errors.append("Lite search returned no readable results")
     except (OSError, ValueError, UnicodeError) as exc:
@@ -169,6 +186,10 @@ def test_rss_search_parses_independent_citations():
     found = parse_bing_rss(xml)
     assert found[0]["url"] == "https://example.org/airport"
     assert found[0]["summary"] == "A useful summary."
+
+def test_duplicate_sources_are_removed():
+    xml = "<rss><channel><item><title>One</title><link>https://example.org/a</link></item><item><title>Duplicate</title><link>https://example.org/a</link></item></channel></rss>"
+    assert len(parse_bing_rss(xml)) == 1
 
 def test_search_rejects_empty_query():
     with pytest.raises(ValueError):
