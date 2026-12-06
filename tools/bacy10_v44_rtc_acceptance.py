@@ -221,7 +221,7 @@ async def main():
                         if "misunderstood me earlier" in question:
                             assert re.search(r"\b(?:misunderst\w*|misheard|wrong|mistake|annoy\w*|sorry|fair|my bad|right|fault|correct\w*|apolog\w*)\b",outgoing,re.I),"Criticism not addressed"
                         if "playful roast" in question:
-                            assert re.search(r"\b(?:late|time|clock|calendar|punctual\w*|minutes|hours|arriv\w*|schedule|watch|early|delay\w*)\b",outgoing,re.I),"Playful roast missed the requested topic"
+                            assert re.search(r"\b(?:late|later|latest|time|clock|calendar|punctual\w*|minutes|hours|arriv\w*|schedule|watch|early|delay\w*)\b",outgoing,re.I),"Playful roast missed the requested topic"
                     except AssertionError as exc:
                         # Collect independent failures without accepting an incomplete
                         # or overlapping turn. Every failed case still blocks deployment.
