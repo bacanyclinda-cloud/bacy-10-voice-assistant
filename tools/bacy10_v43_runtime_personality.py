@@ -89,12 +89,12 @@ def apply(root: Path):
     # provider-side automatic endpointing. Gemini receives manual activity
     # markers through LiveKit's supported client-driven turn integration.
     # Retain provider model, voice, tools and private memory.
-    # Restore deliberate interruption after the no-interruption diagnostic
-    # passed basic conversation. Require sustained local speech and test both
-    # ordinary completed turns and an actual spoken barge-in before deploying.
+    # Isolate the provider interruption path while retaining the local VAD
+    # interruption handler. The full spoken barge-in test remains mandatory;
+    # this candidate must not deploy if either normal turns or barge-in fails.
     source = once(source,
         "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)",
-        "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True), activity_handling=genai_types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS")
+        "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True), activity_handling=genai_types.ActivityHandling.NO_INTERRUPTION")
     source = once(source, 'turn_detection=inference.TurnDetector(),', 'turn_detection="vad",')
     source = once(source, 'endpointing={"min_delay": 0.8, "max_delay": 3.0},',
                   'endpointing={"min_delay": 0.6, "max_delay": 3.0},')
@@ -153,6 +153,20 @@ def apply(root: Path):
         def diag_provider_session(model, *args, **kwargs):
             live = diag_original_session(model, *args, **kwargs)
             print("BACY10_V44_INGRESS provider_session_created", flush=True)
+            # Trace only function names and turn states, never audio or text.
+            # Distinguish unexpected SDK activity starts from real user speech.
+            import traceback
+            for method_name in ("start_user_activity", "interrupt", "generate_reply", "commit_audio", "clear_audio"):
+                original = getattr(live, method_name, None)
+                if original is None:
+                    continue
+                def observe_method(method, name):
+                    def invoke(*args, **kwargs):
+                        stack = "/".join(f.name for f in traceback.extract_stack(limit=7)[:-1])
+                        print("BACY10_V44_INGRESS control=" + name + " agent=" + str(session.agent_state) + " user=" + str(session.user_state) + " caller=" + stack, flush=True)
+                        return method(*args, **kwargs)
+                    return invoke
+                setattr(live, method_name, observe_method(original, method_name))
             original_push = live.push_audio
             total = voiced = 0
             def observed_push(frame):
