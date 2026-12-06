@@ -89,6 +89,7 @@ async def probe():
     bad=r"\b(?:as an ai|i (?:do not|don't|cannot|can't) have (?:personal )?(?:beliefs|feelings)|my purpose is to provide information)\b"
     assert not re.search(bad,outgoing,re.I),"Generic disclaimer regression"
     assert "god" in outgoing.lower() or "faith" in outgoing.lower() or "belief" in outgoing.lower(),"Reply missed the question"
+    assert re.search(r"^\s*(?:yes|no)\b",outgoing,re.I),"Expected a direct character position, not a neutral answer"
     print("One synthetic English audio turn and direct personality response passed; physical phone and natural accent still require testing.")
 
 if __name__=="__main__":
