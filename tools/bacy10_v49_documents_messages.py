@@ -867,6 +867,10 @@ class _BacyLiquidMetalPainter extends CustomPainter {
               return jsonEncode({'ok': true, 'message':
                 mode == 'humanoid' ? 'Selected the experimental liquid face wall.' : 'Selected the $mode orb.'});
             }''')
+    # Preserve a distinct authentication error rather than a generic deployment message.
+    s=once(s,"      } else if (reason.contains('403') || reason.contains('unauthorized') ||",r'''      } else if (reason.contains('invalid pairing code') || reason.contains('401')) {
+        connectionError = 'Pairing code rejected. Open AI providers, LiveKit connection, enter your current private pairing code, save, then reconnect.';
+      } else if (reason.contains('403') || reason.contains('unauthorized') ||''')
     ctrl.write_text(s,encoding="utf-8")
     s=orb.read_text(encoding="utf-8")
     s=once(s,"  bool _liquidVisual = true;","  bool get _liquidVisual => bacyLiquidVisualMode.value == 'liquid';")
