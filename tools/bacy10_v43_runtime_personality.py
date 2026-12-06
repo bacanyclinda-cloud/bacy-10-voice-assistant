@@ -92,10 +92,10 @@ def apply(root: Path):
         "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)",
         """automatic_activity_detection=genai_types.AutomaticActivityDetection(
                         disabled=False,
-                        start_of_speech_sensitivity=genai_types.StartSensitivity.START_SENSITIVITY_LOW,
+                        start_of_speech_sensitivity=genai_types.StartSensitivity.START_SENSITIVITY_HIGH,
                         end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_LOW,
-                        prefix_padding_ms=300,
-                        silence_duration_ms=1400,
+                        prefix_padding_ms=120,
+                        silence_duration_ms=1100,
                     )""")
     source = once(source, 'turn_detection=inference.TurnDetector(),', 'turn_detection="realtime_llm",')
     source = once(source, 'endpointing={"min_delay": 0.8, "max_delay": 3.0},', '')
@@ -132,6 +132,39 @@ def apply(root: Path):
     lines.insert(starts[0].end_lineno,
         '    print("BACY10_V44_SESSION_STARTED state=" + str(session.agent_state), flush=True)\n')
     source = "".join(lines)
+    # In an explicitly isolated test room only, independently count received
+    # microphone frames before diagnosing the provider. No waveform or transcript
+    # data is logged or persisted, and this code is dormant in owner rooms.
+    source = once(source,
+        '    print("BACY10_V44_SESSION_STARTED state=" + str(session.agent_state), flush=True)\\n',
+        '''    print("BACY10_V44_SESSION_STARTED state=" + str(session.agent_state), flush=True)
+    if __import__("os").environ.get("BACY10_SYNTHETIC_RTC_DIAGNOSTICS") == "1" and ctx.room.name.startswith("bacy-v44-test-"):
+        from livekit import rtc as diag_rtc
+        diag_tasks = set()
+        async def inspect_synthetic_ingress(track):
+            audio = diag_rtc.AudioStream(track, sample_rate=16000, num_channels=1)
+            samples = voiced = 0
+            try:
+                async for event in audio:
+                    data = event.frame.data
+                    samples += len(data)
+                    voiced += sum(1 for x in data if abs(x) > 200)
+                    if samples >= 16000:
+                        print("BACY10_V44_INGRESS samples=" + str(samples) + " voiced=" + str(voiced), flush=True)
+                        samples = voiced = 0
+            finally:
+                await audio.aclose()
+        def inspect_track(track, publication, participant):
+            if track.kind == diag_rtc.TrackKind.KIND_AUDIO and participant.identity.startswith("synthetic-"):
+                task = asyncio.create_task(inspect_synthetic_ingress(track))
+                diag_tasks.add(task)
+                task.add_done_callback(diag_tasks.discard)
+        ctx.room.on("track_subscribed", inspect_track)
+        for participant in ctx.room.remote_participants.values():
+            for publication in participant.track_publications.values():
+                if publication.track is not None:
+                    inspect_track(publication.track, publication, participant)
+''')
     ast.parse(source)
     path.write_text(source, encoding="utf-8")
     # The old generated test specifically expected the now-removed late update.

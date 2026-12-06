@@ -16,8 +16,8 @@ import wave
 from pathlib import Path
 from livekit import api, rtc
 
-RATE=16000
-FRAME=320
+RATE=48000
+FRAME=960
 CASES=[
     ("Hey bro, how are you doing today?", ("how","doing","today"), None),
     ("What is the capital of France?", ("capital","france"), "paris"),
@@ -84,7 +84,7 @@ async def main():
     def synthesize(text,tmp,n):
         wav=tmp/f"input-{n}.wav"
         subprocess.run(["espeak-ng","-v","en-gb","-s","145","-w",str(wav),text],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        pcm=subprocess.check_output(["ffmpeg","-v","error","-i",str(wav),"-ar",str(RATE),"-ac","1","-f","s16le","-"])
+        pcm=subprocess.check_output(["ffmpeg","-v","error","-i",str(wav),"-ar",str(RATE),"-ac","1","-af","loudnorm=I=-18:TP=-2:LRA=7","-f","s16le","-"])
         if not pcm or len(pcm)%2:
             raise ValueError("Invalid test speech")
         print("RTC input clip seconds:",round(len(pcm)/(RATE*2),2),flush=True)
@@ -103,7 +103,7 @@ async def main():
             try:
                 await room.connect(os.environ["LIVEKIT_URL"],token)
                 track=rtc.LocalAudioTrack.create_audio_track("synthetic-mic",source)
-                pub=await room.local_participant.publish_track(track,rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
+                pub=await room.local_participant.publish_track(track,rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE,dtx=False))
                 test_track_id=pub.sid
                 async def provider_rpc(data):
                     return json.dumps({"ok":True,"voice_profile":"voice1"})
@@ -111,7 +111,7 @@ async def main():
                     return json.dumps({"ok":True,"facts":{},"recent":[]})
                 room.local_participant.register_rpc_method("bacy10.providers",provider_rpc)
                 room.local_participant.register_rpc_method("bacy10.memory",memory_rpc)
-                worker=await asyncio.create_subprocess_exec(sys.executable,"src/agent.py","connect","--room",roomname,stdout=log,stderr=log,start_new_session=True)
+                worker=await asyncio.create_subprocess_exec(sys.executable,"src/agent.py","connect","--room",roomname,stdout=log,stderr=log,start_new_session=True,env={**os.environ,"BACY10_SYNTHETIC_RTC_DIAGNOSTICS":"1"})
                 for attempt in range(65):
                     if worker.returncode is not None:
                         print("Generated worker exited before ready; return code:",worker.returncode,flush=True)
@@ -149,6 +149,7 @@ async def main():
                     print("RTC SYNTHETIC REPLY:",outgoing[:600],flush=True)
                     print("RTC AUDIO SAMPLES:",audio_count-before,flush=True)
                     print("RTC final user turns:",final_inputs(tmp)-input_before,"state:",latest_state(tmp),flush=True)
+                    print("RTC received audio diagnostics:",re.findall(r"BACY10_V44_INGRESS samples=([0-9]+) voiced=([0-9]+)",runtime_events(tmp))[-10:],flush=True)
                     assert latest_state(tmp) in ("listening","idle"),"Answer did not complete"
                     assert final_inputs(tmp)-input_before==1,"Question was split into multiple turns or never finalized"
                     assert all(w in incoming.lower() for w in words),"Input was misheard or incomplete"
@@ -171,7 +172,7 @@ async def main():
                 log.seek(0)
                 # Only fixed runtime marker and state metadata from synthetic room.
                 for line in log:
-                    if "BACY10_V44_SESSION_STARTED" in line or "BACY10_V44_AGENT_STATE=" in line or "BACY10_V44_FINAL_INPUT=" in line:
+                    if "BACY10_V44_SESSION_STARTED" in line or "BACY10_V44_AGENT_STATE=" in line or "BACY10_V44_FINAL_INPUT=" in line or "BACY10_V44_INGRESS" in line:
                         print(line.strip()[:300])
                     elif re.search(r"\b(?:ERROR|WARNING|Exception|Traceback)\b",line):
                         # Report only categorical diagnostics, never arbitrary exception payloads.
