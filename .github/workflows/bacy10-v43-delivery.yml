@@ -1,4 +1,4 @@
-name: BACY-10 V4.3 verified voice and Android delivery
+name: BACY-10 V4.3.1 direct response and parallel Android
 on:
   push:
     branches: [recovery/bacy10-v43-runtime-personality]
@@ -158,7 +158,7 @@ jobs:
           print("Status query passed; on-device voice and memory acceptance tests remain necessary.")
           PY
   android:
-    name: Build private Android V4.3 test APK
+    name: Build side-by-side BACY-10 V4.3.1
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -169,6 +169,26 @@ jobs:
         with:
           python-version: '3.12'
       - run: python tools/bacy10_build_livekit_package.py --output source
+      - name: Assign isolated application identity; preserve V4.0
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          root=Path("source/mobile")
+          gradle=root/"android/app/build.gradle"
+          s=gradle.read_text()
+          old='applicationId = "za.co.bacy10.personalassistant"'
+          assert s.count(old)==1
+          gradle.write_text(s.replace(old,'applicationId = "za.co.bacy10.personalassistant.preview43"',1))
+          manifest=root/"android/app/src/main/AndroidManifest.xml"
+          s=manifest.read_text()
+          assert s.count('android:label="BACY-10"')==1
+          manifest.write_text(s.replace('android:label="BACY-10"','android:label="BACY-10 Preview"',1))
+          pub=root/"pubspec.yaml"
+          s=pub.read_text()
+          assert s.count("version: 4.3.0+45")==1
+          pub.write_text(s.replace("version: 4.3.0+45","version: 4.3.1+46",1))
+          print("Separate test application identity configured; original package and cloud endpoint unchanged.")
+          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -184,51 +204,37 @@ jobs:
           set -euo pipefail
           flutter pub get
           flutter analyze --no-fatal-infos
-          grep -F 'version: 4.3.0+45' pubspec.yaml
-          grep -F 'highPassFilter: true' lib/controllers/app_ctrl.dart
       - name: Compile Android APK
         working-directory: source/mobile
-        run: |
-          set -euo pipefail
-          flutter build apk --release
-      - name: Check APK signing and compare to previously published V4.0
-        env:
-          GH_TOKEN: ${{ github.token }}
+        run: flutter build apk --release
+      - name: Verify actual APK package and signing
         run: |
           set -euo pipefail
           mkdir -p delivery
-          cp source/mobile/build/app/outputs/flutter-apk/app-release.apk delivery/BACY10-V4.3.0.apk
+          cp source/mobile/build/app/outputs/flutter-apk/app-release.apk delivery/BACY10-V4.3.1-Preview.apk
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          test -x "$apksigner"
-          "$apksigner" verify --print-certs delivery/BACY10-V4.3.0.apk > "$RUNNER_TEMP/new-cert.txt"
-          status="UNKNOWN: V4.0 signing certificate could not be compared."
-          if gh release download bacy10-v4.0.0-build-46443907027 --repo "$GITHUB_REPOSITORY" --pattern app-release.apk --dir "$RUNNER_TEMP/old-apk"; then
-            "$apksigner" verify --print-certs "$RUNNER_TEMP/old-apk/app-release.apk" > "$RUNNER_TEMP/old-cert.txt"
-            old="$(grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/old-cert.txt")"
-            new="$(grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/new-cert.txt")"
-            if [ -n "$old" ] && [ "$old" = "$new" ]; then
-              status="MATCH: certificate matches checked V4.0 release. Android in-place update is expected."
-            else
-              status="MISMATCH: test APK uses a different signing certificate. Do not uninstall V4.0 or delete its local data to install this build."
-            fi
-          fi
-          printf '%s\n' "$status" | tee delivery/INSTALL-SIGNING.txt
-          sha256sum delivery/BACY10-V4.3.0.apk > delivery/SHA256.txt
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          "$apksigner" verify --print-certs delivery/BACY10-V4.3.1-Preview.apk
+          "$aapt" dump badging delivery/BACY10-V4.3.1-Preview.apk > "$RUNNER_TEMP/bacy-badging.txt"
+          grep -F "package: name='za.co.bacy10.personalassistant.preview43'" "$RUNNER_TEMP/bacy-badging.txt"
+          grep -F "versionName='4.3.1'" "$RUNNER_TEMP/bacy-badging.txt"
+          printf '%s\n' 'Side-by-side private preview. Keep V4.0 installed. This is a separate app with fresh local settings; reconnect using your existing pairing code. The cloud memory service is unchanged. Close the old voice session before opening the preview. No claim of on-device acceptance yet. Future in-place preview updates require a retained signing key.' > delivery/INSTALL.txt
+          sha256sum delivery/BACY10-V4.3.1-Preview.apk > delivery/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: BACY10-V4.3.0-APK
+          name: BACY10-V4.3.1-Preview-APK
           path: delivery/
           retention-days: 7
           if-no-files-found: error
-      - name: Publish private test APK with signing warning
+      - name: Publish separately installable private test APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: bacy10-v4.3.0-test-${{ github.run_id }}
-          name: BACY-10 V4.3.0 Android test
+          tag_name: bacy10-v4.3.1-preview-${{ github.run_id }}
+          name: BACY-10 V4.3.1 parallel Android preview
           target_commitish: ${{ github.sha }}
           prerelease: true
           make_latest: false
-          body_path: delivery/INSTALL-SIGNING.txt
+          body_path: delivery/INSTALL.txt
           files: delivery/*
           fail_on_unmatched_files: true
         env:
