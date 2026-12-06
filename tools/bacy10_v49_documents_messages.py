@@ -470,3 +470,132 @@ class DocumentMessageTest(unittest.TestCase):
               Positioned(
                 left: 0, right: 0, bottom: 0,''')
     orb.write_text(s,encoding="utf-8")
+
+    # Optional native liquid-metal visual: keep the original painter intact.
+    # This is a procedural 2D preview, not a photorealistic rigged humanoid.
+    s=once(s,"  bool _cuesEnabled = true;",r'''  bool _cuesEnabled = true;
+  bool _liquidVisual = true;
+
+  Future<void> _toggleLiquidVisual() async {
+    setState(() => _liquidVisual = !_liquidVisual);
+    if (!_cuesEnabled) return;
+    try { await _phone.invokeMethod<bool>('processingCue'); } catch (_) {}
+  }''')
+    s=once(s,"              CustomPaint(\n                painter: _ReferenceHaloPainter(",r'''              if (_liquidVisual)
+                CustomPaint(
+                  painter: _BacyLiquidMetalPainter(
+                    phase: _motion.value,
+                    energy: energy,
+                    speaking: agentSpeaking || userSpeaking,
+                  ),
+                )
+              else
+              CustomPaint(
+                painter: _ReferenceHaloPainter(''')
+    s=once(s,"              Positioned(top: 0, right: 0, child: IconButton(",r'''              Positioned(top: 0, left: 0, child: IconButton(
+                tooltip: _liquidVisual ? 'Switch to original orb' : 'Switch to liquid orb',
+                onPressed: _toggleLiquidVisual,
+                icon: Icon(_liquidVisual ? Icons.bubble_chart_outlined : Icons.blur_on,
+                  color: Colors.white70, size: 20))),
+              Positioned(top: 0, right: 0, child: IconButton(''')
+    s += r'''
+
+/// Native, voice-reactive liquid-metal styling. No asset download or new
+/// dependency. Original orb remains selectable; no claim of 3D simulation.
+class _BacyLiquidMetalPainter extends CustomPainter {
+  const _BacyLiquidMetalPainter({
+    required this.phase, required this.energy, required this.speaking,
+  });
+  final double phase;
+  final double energy;
+  final bool speaking;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.shortestSide < 2) return;
+    final t = phase * math.pi * 2;
+    final pulse = energy.clamp(0.0, 1.8).toDouble();
+    final r = size.shortestSide * (.29 + .025 * pulse);
+    final c = Offset(size.width * .5,
+      size.height * .46 + math.sin(t) * r * .045);
+    final shadow = Rect.fromCenter(
+      center: Offset(c.dx, c.dy + r * 1.45),
+      width: r * 1.65, height: r * .25);
+    canvas.drawOval(shadow, Paint()..shader = const RadialGradient(
+      colors: [Color(0x553D464E), Colors.transparent],
+    ).createShader(shadow));
+
+    final outline = Path();
+    for (var i = 0; i <= 160; i++) {
+      final a = i * math.pi * 2 / 160;
+      final wobble = 1 + (.045 + pulse * .018) * math.sin(3*a + t)
+        + .035 * math.sin(5*a - 2*t)
+        + (speaking ? .025 : .012) * math.sin(8*a + 3*t);
+      final x = c.dx + r*wobble*math.cos(a);
+      final y = c.dy + r*wobble*math.sin(a);
+      if (i == 0) { outline.moveTo(x,y); } else { outline.lineTo(x,y); }
+    }
+    outline.close();
+    final bounds = Rect.fromCircle(center: c, radius: r*1.15);
+    canvas.drawPath(outline, Paint()..shader = RadialGradient(
+      center: Alignment(-.38 + .12*math.sin(t), -.38),
+      radius: 1.17,
+      colors: const [Color(0xFFF3F6F7), Color(0xFFABB7BC),
+        Color(0xFF292F33), Color(0xFF0D1114), Color(0xFF78858B),
+        Color(0xFFD0D9DC), Color(0xFF2B3338)],
+      stops: const [0,.16,.34,.50,.70,.86,1],
+    ).createShader(bounds));
+    canvas.save();
+    canvas.clipPath(outline);
+    // Curved, high-contrast studio reflections over the moving surface.
+    for (var band = 0; band < 4; band++) {
+      final p = Path();
+      for (var i = 0; i <= 70; i++) {
+        final u = i/70.0;
+        final x = c.dx + (u*2-1)*r*1.15;
+        final y = c.dy + (band-1.5)*r*.37
+          + math.sin(u*math.pi*2 + t + band*.85)*r*.19
+          + math.sin(u*math.pi*4 - t*2)*r*.035;
+        if (i == 0) { p.moveTo(x,y); } else { p.lineTo(x,y); }
+      }
+      canvas.drawPath(p, Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = r*(band.isEven ? .17 : .085)
+        ..strokeCap = StrokeCap.round
+        ..color = band.isEven ? const Color(0x774B555A) : const Color(0x88E4ECEE)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, r*.035));
+      canvas.drawPath(p, Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = r*.009
+        ..color = const Color(0x88E5EFF2));
+    }
+    final glare = Rect.fromCenter(center: c + Offset(-r*.42,-r*.57),
+      width: r*.93, height: r*.36);
+    canvas.drawOval(glare, Paint()..shader = const RadialGradient(
+      colors: [Color(0xBBFFFFFF), Colors.transparent],
+    ).createShader(glare));
+    canvas.restore();
+    canvas.drawPath(outline, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = r*.009
+      ..color = const Color(0x998F9FA5));
+    // Small detached beads suggest floating liquid rather than a fixed halo.
+    for (var i = 0; i < 3; i++) {
+      final a = t + i*math.pi*2/3;
+      final d = r*(1.16 + .045*math.sin(2*t+i));
+      final pt = c + Offset(math.cos(a)*d, math.sin(a)*d*.90);
+      final br = r*(.033 + .009*i);
+      final rect = Rect.fromCircle(center: pt, radius: br);
+      canvas.drawCircle(pt, br, Paint()..shader = const RadialGradient(
+        center: Alignment(-.4,-.4),
+        colors: [Color(0xFFF2F6F8), Color(0xFF87949A), Color(0xFF20272B)],
+      ).createShader(rect));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _BacyLiquidMetalPainter old) =>
+    old.phase != phase || old.energy != energy || old.speaking != speaking;
+}
+'''
+    orb.write_text(s,encoding="utf-8")
