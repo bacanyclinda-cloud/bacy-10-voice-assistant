@@ -159,6 +159,12 @@ def apply(root: Path):
     gradle=mobile/"android/app/build.gradle"
     s=gradle.read_text(encoding="utf-8")
     s += "\n dependencies { implementation 'com.tom-roush:pdfbox-android:2.0.27.0' }\n"
+    # PDFBox's JPX decoder is optional and guarded at runtime. Bacy extracts
+    # text, not JPEG 2000 images. Keep R8 enabled and scope the rule to the
+    # exact optional missing class reported by release compilation.
+    rules=mobile/"android/app/bacy-pdfbox.pro"
+    rules.write_text("# Optional JPX image decoder; no OCR or image decoding requested.\n-dontwarn com.gemalto.jp2.JP2Decoder\n",encoding="utf-8")
+    s=once(s,"        release {","        release {\n            proguardFiles 'bacy-pdfbox.pro'")
     gradle.write_text(s,encoding="utf-8")
     manifest=mobile/"android/app/src/main/AndroidManifest.xml"
     s=manifest.read_text(encoding="utf-8")
