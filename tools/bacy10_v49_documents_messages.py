@@ -783,3 +783,196 @@ class _BacyHumanoidPreviewPainter extends CustomPainter {
 }
 '''
     orb.write_text(s,encoding="utf-8")
+
+
+    # Experimental GPU ray-marched liquid metal. Keep both previous painters
+    # available as fallbacks, without changing voice or memory functionality.
+    shader_path = mobile / "shaders/bacy_liquid_volume.frag"
+    shader_path.parent.mkdir(parents=True, exist_ok=True)
+    shader_path.write_text(r'''
+#include <flutter/runtime_effect.glsl>
+uniform vec2 uSize;
+uniform float uPhase;
+uniform float uEnergy;
+uniform float uMode;
+out vec4 fragColor;
+
+float joinShape(float a, float b, float k) {
+  float h=clamp(0.5+0.5*(b-a)/k,0.0,1.0);
+  return mix(b,a,h)-k*h*(1.0-h);
+}
+float egg(vec3 p, vec3 r) {
+  // Conservative distance approximation, finite at the origin.
+  return (length(p/r)-1.0)*min(r.x,min(r.y,r.z));
+}
+float limb(vec3 p,vec3 a,vec3 b,float r) {
+  vec3 pa=p-a,ba=b-a;
+  return length(pa-ba*clamp(dot(pa,ba)/dot(ba,ba),0.0,1.0))-r;
+}
+float scene(vec3 p) {
+  float t=uPhase*6.2831853;
+  p.y-=0.035*sin(t);
+  float e=clamp(uEnergy,0.0,1.8);
+  if(uMode<0.5) {
+    return length(p)-(0.66+0.035*e)
+      +0.042*sin(p.x*7.0+t)*sin(p.y*6.0-t)*sin(p.z*7.0+t);
+  }
+  float sway=0.06*sin(t);
+  float d=egg(p-vec3(0.0,0.22,0.0),vec3(0.36,0.42,0.22));
+  d=joinShape(d,egg(p-vec3(0.0,-0.20,0.0),vec3(0.24,0.36,0.18)),0.12);
+  d=joinShape(d,limb(p,vec3(0.0,-0.35,0.0),vec3(sway,-0.94,0.0),0.07),0.17);
+  d=joinShape(d,limb(p,vec3(0.0,0.50,0.0),vec3(0.0,0.67,0.0),0.10),0.065);
+  vec3 h=p-vec3(0.025*sin(t),0.82,0.0);
+  d=joinShape(d,egg(h,vec3(0.205,0.25,0.19)),0.06);
+  d=joinShape(d,egg(h-vec3(0.0,-0.02,0.18),vec3(0.045,0.068,0.055)),0.025);
+  for(int i=0;i<2;i++) {
+    float side=float(i)*2.0-1.0;
+    vec3 a=vec3(side*0.27,0.42,0.0);
+    vec3 b=vec3(side*(0.48+sway),0.07,0.01);
+    vec3 c=vec3(side*(0.53+sway),-0.37,0.07);
+    d=joinShape(d,limb(p,a,b,0.102),0.08);
+    d=joinShape(d,limb(p,b,c,0.075),0.07);
+  }
+  return d+0.009*sin(p.x*18.0+t)*sin(p.y*15.0-t)*sin(p.z*13.0+t);
+}
+vec3 normalAt(vec3 p) {
+  vec2 e=vec2(0.004,0.0);
+  return normalize(vec3(scene(p+e.xyy)-scene(p-e.xyy),
+    scene(p+e.yxy)-scene(p-e.yxy),scene(p+e.yyx)-scene(p-e.yyx)));
+}
+vec3 studio(vec3 r) {
+  float ceiling=smoothstep(0.12,0.85,r.y);
+  float floorLight=smoothstep(0.25,0.95,-r.y);
+  float softbox=exp(-pow((r.x+0.55)*3.2,2.0))*smoothstep(-0.55,0.7,r.y);
+  float rim=exp(-pow((r.x-0.8)*8.0,2.0));
+  float strip=exp(-pow((r.y-0.25)*15.0,2.0));
+  return vec3(0.035,0.045,0.055)+ceiling*vec3(0.55,0.59,0.63)
+    +floorLight*vec3(0.15,0.18,0.22)+softbox*vec3(0.95,0.97,1.0)
+    +rim*vec3(0.42,0.52,0.62)+strip*vec3(0.28,0.3,0.32);
+}
+void main() {
+  vec2 uv=(FlutterFragCoord().xy-uSize*0.5)/max(1.0,min(uSize.x,uSize.y));
+  uv.y=-uv.y;
+  vec3 ro=vec3(0.0,0.0,3.6);
+  vec3 rd=normalize(vec3(uv*2.65,-2.6));
+  float travel=0.0;
+  float d=1.0;
+  bool hit=false;
+  for(int i=0;i<72;i++) {
+    vec3 p=ro+rd*travel;
+    d=scene(p);
+    if(d<0.0028){hit=true;break;}
+    travel+=max(0.003,d*0.82);
+    if(travel>5.5)break;
+  }
+  if(!hit){fragColor=vec4(0.0);return;}
+  vec3 p=ro+rd*travel;
+  vec3 n=normalAt(p);
+  vec3 r=reflect(rd,n);
+  float fresnel=pow(1.0-max(0.0,dot(n,-rd)),3.0);
+  vec3 col=studio(r)*(0.72+0.28*fresnel);
+  col+=vec3(0.11,0.13,0.15)*max(0.0,dot(n,normalize(vec3(-0.5,0.9,0.8))));
+  col=pow(col/(col+vec3(0.58)),vec3(0.4545));
+  fragColor=vec4(col,1.0);
+}
+''',encoding="utf-8")
+    pubspec=mobile/"pubspec.yaml"
+    p=pubspec.read_text(encoding="utf-8")
+    if "\n  shaders:\n" in p:
+        p=once(p,"\n  shaders:\n","\n  shaders:\n    - shaders/bacy_liquid_volume.frag\n")
+    else:
+        p=once(p,"\nflutter:\n","\nflutter:\n  shaders:\n    - shaders/bacy_liquid_volume.frag\n")
+    pubspec.write_text(p,encoding="utf-8")
+    s=orb.read_text(encoding="utf-8")
+    s=once(s,"import 'package:flutter/material.dart';",
+        "import 'package:flutter/material.dart';\nimport 'dart:ui' as liquid_ui;")
+    s=once(s,r'''                CustomPaint(
+                  painter: _BacyHumanoidPreviewPainter(
+                    phase: _motion.value,
+                    energy: energy,
+                    speaking: agentSpeaking,
+                  ),
+                )''',r'''                _BacyVolume(
+                  phase: _motion.value, energy: energy, humanoid: true,
+                  fallback: CustomPaint(painter: _BacyHumanoidPreviewPainter(
+                    phase: _motion.value, energy: energy, speaking: agentSpeaking)),
+                )''')
+    s=once(s,r'''                CustomPaint(
+                  painter: _BacyLiquidMetalPainter(
+                    phase: _motion.value,
+                    energy: energy,
+                    speaking: agentSpeaking || userSpeaking,
+                  ),
+                )''',r'''                _BacyVolume(
+                  phase: _motion.value, energy: energy, humanoid: false,
+                  fallback: CustomPaint(painter: _BacyLiquidMetalPainter(
+                    phase: _motion.value, energy: energy, speaking: agentSpeaking || userSpeaking)),
+                )''')
+    s += r'''
+
+// Experimental volumetric preview; actual performance and appearance must
+// be tested on real devices. The original mode is untouched.
+class _BacyVolume extends StatefulWidget {
+  const _BacyVolume({required this.phase,required this.energy,
+    required this.humanoid,required this.fallback});
+  final double phase,energy;
+  final bool humanoid;
+  final Widget fallback;
+  @override
+  State<_BacyVolume> createState()=>_BacyVolumeState();
+}
+
+class _BacyVolumeState extends State<_BacyVolume> {
+  liquid_ui.FragmentShader? shader;
+  @override
+  void initState(){
+    super.initState();
+    _load();
+  }
+  Future<void> _load() async {
+    try {
+      final program=await liquid_ui.FragmentProgram.fromAsset(
+        'shaders/bacy_liquid_volume.frag');
+      if(!mounted)return;
+      final next=program.fragmentShader();
+      setState(()=>shader=next);
+    } catch (_) {
+      // Keep the fallback visible when runtime shader loading is unsupported.
+    }
+  }
+  @override
+  void dispose(){
+    shader?.dispose();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context){
+    final active=shader;
+    if(active==null)return widget.fallback;
+    return CustomPaint(painter:_BacyVolumePainter(active,widget.phase,
+      widget.energy,widget.humanoid));
+  }
+}
+
+class _BacyVolumePainter extends CustomPainter {
+  _BacyVolumePainter(this.shader,this.phase,this.energy,this.humanoid);
+  final liquid_ui.FragmentShader shader;
+  final double phase,energy;
+  final bool humanoid;
+  @override
+  void paint(Canvas canvas,Size size){
+    if(size.shortestSide<2)return;
+    shader.setFloat(0,size.width);
+    shader.setFloat(1,size.height);
+    shader.setFloat(2,phase);
+    shader.setFloat(3,energy);
+    shader.setFloat(4,humanoid?1.0:0.0);
+    canvas.drawRect(Offset.zero & size,Paint()..shader=shader);
+  }
+  @override
+  bool shouldRepaint(covariant _BacyVolumePainter old)=>
+    old.shader!=shader || old.phase!=phase || old.energy!=energy ||
+    old.humanoid!=humanoid;
+}
+'''
+    orb.write_text(s,encoding="utf-8")
