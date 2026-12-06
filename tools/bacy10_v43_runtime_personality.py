@@ -174,6 +174,49 @@ def apply(root: Path):
         original_send = getattr(live, "_send_client_event", None)
         if not callable(original_send):
             raise RuntimeError("Gemini audio turn guard requires compatible realtime SDK")
+        # Manual activity markers otherwise discard audio arriving before
+        # local VAD confirms speech. Keep at most 1.6 seconds of PCM in RAM,
+        # replay it AFTER activity_start, and never persist or log the audio.
+        from collections import deque
+        raw_send = original_send
+        preroll = deque()
+        preroll_seconds = 0.0
+        activity_open = False
+        def buffered_send(event):
+            nonlocal preroll_seconds, activity_open
+            if getattr(event, "activity_start", None) is not None:
+                if activity_open:
+                    return
+                raw_send(event)
+                activity_open = True
+                while preroll:
+                    pending, duration = preroll.popleft()
+                    raw_send(pending)
+                preroll_seconds = 0.0
+                return
+            if getattr(event, "activity_end", None) is not None:
+                raw_send(event)
+                activity_open = False
+                preroll.clear()
+                preroll_seconds = 0.0
+                return
+            audio = getattr(event, "audio", None)
+            if audio is not None and not activity_open:
+                mime = getattr(audio, "mime_type", "") or ""
+                payload = getattr(audio, "data", None) or b""
+                if not payload:
+                    return
+                rate = int(mime.rsplit("rate=", 1)[-1]) if "rate=" in mime and mime.rsplit("rate=", 1)[-1].isdigit() else 24000
+                duration = len(payload) / (2 * rate)
+                preroll.append((event, duration))
+                preroll_seconds += duration
+                while preroll and preroll_seconds > 1.6:
+                    _, removed = preroll.popleft()
+                    preroll_seconds -= removed
+                return
+            return raw_send(event)
+        live._send_client_event = buffered_send
+        original_send = buffered_send
         @functools.wraps(original_generate)
         def single_audio_reply(*args, **kwargs):
             if not getattr(live, "_in_user_activity", False):
