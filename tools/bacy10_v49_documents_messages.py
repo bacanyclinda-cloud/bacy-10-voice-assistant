@@ -317,3 +317,151 @@ class DocumentMessageTest(unittest.TestCase):
         self.assertIn('setPositiveButton("Send reply")',native)
         self.assertIn("Delivery not confirmed",native)
 ''',encoding="utf-8")
+
+    # V5 foundation: local memory explorer and state-driven audio feedback.
+    # Reuse existing owner-granted SAF scope; never send this view to the agent.
+    native=mobile/"android/app/src/main/kotlin/com/livekit/example/VoiceAssistant/MainActivity.kt"
+    s=native.read_text(encoding="utf-8")
+    s=once(s,'                        "messageInbox" -> {',r'''                        "localMemoryFiles" -> {
+                            Thread {
+                                try {
+                                    val names = bacyFiles("").map { it.name }.distinct()
+                                    runOnUiThread { result.success(names) }
+                                } catch (_: Exception) {
+                                    runOnUiThread { result.error("LOCAL_FILES", "Select an accessible folder first.", null) }
+                                }
+                            }.start()
+                        }
+                        "localMemoryPreview" -> {
+                            val name = call.argument<String>("name").orEmpty()
+                            Thread {
+                                try {
+                                    val preview = bacyWorkspaceAction("read_text_file", name)
+                                    runOnUiThread { result.success(preview) }
+                                } catch (_: Exception) {
+                                    runOnUiThread { result.error("LOCAL_PREVIEW", "Unable to read this file.", null) }
+                                }
+                            }.start()
+                        }
+                        "processingCue" -> {
+                            try {
+                                val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 18)
+                                val started = tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 100)
+                                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tone.release() }, 180)
+                                result.success(started)
+                            } catch (_: Exception) { result.success(false) }
+                        }
+                        "messageInbox" -> {''')
+    native.write_text(s,encoding="utf-8")
+    memory=mobile/"lib/screens/bacy10_memory_screen.dart"
+    s=memory.read_text(encoding="utf-8")
+    if "import 'package:flutter/services.dart';" not in s:
+        s=once(s,"import 'package:flutter/material.dart';","import 'package:flutter/material.dart';\nimport 'package:flutter/services.dart';")
+    s=once(s,"  String filter = '';",r'''  String filter = '';
+  static const _phone = MethodChannel('bacy10/phone');
+  List<String> localFiles = [];
+  bool fileLoading = false;
+  String fileStatus = 'Choose a folder, then browse your files.';
+
+  Future<void> _browseFiles() async {
+    if (fileLoading) return;
+    setState(() { fileLoading = true; localFiles = []; fileStatus = ''; });
+    try {
+      final names = await _phone.invokeListMethod<String>('localMemoryFiles') ?? [];
+      if (mounted) setState(() {
+        localFiles = names;
+        fileStatus = names.isEmpty ? 'No files in the bounded folder scan.' :
+          '${names.length} accessible filenames (up to 30 per scan).';
+      });
+    } catch (_) {
+      if (mounted) setState(() => fileStatus = 'Choose a readable folder in Android first.');
+    } finally {
+      if (mounted) setState(() => fileLoading = false);
+    }
+  }
+
+  Future<void> _localAction(String method) async {
+    try {
+      final message = await _phone.invokeMethod<String>(method);
+      if (mounted && message != null) ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Android access unavailable.')));
+    }
+  }
+
+  Future<void> _previewFile(String name) async {
+    try {
+      final preview = await _phone.invokeMethod<String>('localMemoryPreview', {'name': name});
+      if (!mounted) return;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: Text(name),
+        content: SingleChildScrollView(child: SelectableText(preview ?? 'No preview available.')),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+      ));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Unable to preview this file.')));
+    }
+  }''')
+    s=once(s,"          for (final entry in visibleFacts)",r'''          const Text('PHONE MEMORY', style: TextStyle(color: Colors.white,
+            fontSize: 18, fontWeight: FontWeight.w600)),
+          const Text('Local, permission-scoped access. Private app databases and full WhatsApp history are unavailable.',
+            style: TextStyle(color: Color(0xFFB8BFC3))),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            OutlinedButton(onPressed: () => _localAction('workspaceChoose'), child: const Text('Choose folder')),
+            OutlinedButton(onPressed: fileLoading ? null : _browseFiles, child: const Text('Browse files')),
+            OutlinedButton(onPressed: () async {
+              await _localAction('workspaceRevoke');
+              if (mounted) setState(() { localFiles = []; fileStatus = 'Refresh to check access.'; });
+            }, child: const Text('Remove folder access')),
+            OutlinedButton(onPressed: () => _localAction('messageAccessSettings'), child: const Text('WhatsApp permission')),
+            OutlinedButton(onPressed: () => _localAction('messageInbox'), child: const Text('WhatsApp notifications')),
+          ]),
+          if (fileLoading) const LinearProgressIndicator(),
+          Text(fileStatus, style: const TextStyle(color: Color(0xFFB8BFC3))),
+          for (final name in localFiles)
+            ListTile(leading: const Icon(Icons.description_outlined, color: Colors.white70),
+              title: Text(name, style: const TextStyle(color: Colors.white)),
+              onTap: () => _previewFile(name)),
+          const Divider(),
+          const Text('SAVED PERSONAL FACTS', style: TextStyle(color: Colors.white,
+            fontSize: 18, fontWeight: FontWeight.w600)),
+          for (final entry in visibleFacts)''')
+    memory.write_text(s,encoding="utf-8")
+    orb=mobile/"lib/widgets/bacy_live_orb.dart"
+    s=orb.read_text(encoding="utf-8")
+    if "import 'package:flutter/services.dart';" not in s:
+        s=once(s,"import 'package:flutter/material.dart';","import 'package:flutter/material.dart';\nimport 'package:flutter/services.dart';")
+    s=once(s,"  late final AnimationController _motion",r'''  bool _cuesEnabled = true;
+  DateTime? _lastCue;
+  static const _phone = MethodChannel('bacy10/phone');
+
+  void _processingFeedback(bool active) {
+    if (!active || !_cuesEnabled) { _lastCue = null; return; }
+    final now = DateTime.now();
+    if (_lastCue != null && now.difference(_lastCue!).inSeconds < 6) return;
+    _lastCue = now;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !_cuesEnabled) return;
+      final session = context.read<sdk.Session>();
+      final room = context.read<AppCtrl>().room;
+      if (session.connectionState != sdk.ConnectionState.connected ||
+          session.agent.agentState != sdk.AgentState.thinking ||
+          (room.localParticipant?.isSpeaking ?? false)) return;
+      try { await _phone.invokeMethod<bool>('processingCue'); } catch (_) {}
+    });
+  }
+
+  late final AnimationController _motion''')
+    s=once(s,"        final energy = userSpeaking","        _processingFeedback(thinking && !userSpeaking && !agentSpeaking);\n        final energy = userSpeaking")
+    s=once(s,"              Positioned(\n                left: 0, right: 0, bottom: 0,",r'''              Positioned(top: 0, right: 0, child: IconButton(
+                tooltip: _cuesEnabled ? 'Mute processing cues' : 'Enable processing cues',
+                onPressed: () => setState(() => _cuesEnabled = !_cuesEnabled),
+                icon: Icon(_cuesEnabled ? Icons.volume_up_outlined : Icons.volume_off_outlined,
+                  color: Colors.white70, size: 20))),
+              Positioned(
+                left: 0, right: 0, bottom: 0,''')
+    orb.write_text(s,encoding="utf-8")
