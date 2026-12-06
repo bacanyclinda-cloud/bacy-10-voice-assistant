@@ -103,7 +103,7 @@ def apply(root: Path):
     pyproject = root / "agent/pyproject.toml"
     dependencies = pyproject.read_text(encoding="utf-8")
     if '"livekit-plugins-silero' not in dependencies:
-        dependencies = once(dependencies, "dependencies = [", 'dependencies = [\n    "livekit-plugins-silero>=1.9.1,<2",')
+        dependencies = once(dependencies, "\ndependencies = [", '\ndependencies = [\n    "livekit-plugins-silero>=1.9.1,<2",')
         pyproject.write_text(dependencies, encoding="utf-8")
     # Remove the second speech enhancement layer for this candidate. The
     # Android mic remains echo-cancelled, noise-suppressed and gain-controlled.
