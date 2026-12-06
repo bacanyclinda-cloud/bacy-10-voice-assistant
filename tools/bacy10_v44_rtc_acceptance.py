@@ -250,11 +250,11 @@ async def main():
                     await silence(.4)
                     incoming=" ".join(v for k,v in segments.items() if k not in previous and k[0]=="user")
                     outgoing=" ".join(v for k,v in segments.items() if k not in previous and k[0]=="assistant")
-                    if "stop" in incoming.lower() and re.search(r"\b(?:four|4)\b",outgoing,re.I) and interruptions(tmp)>interruption_before and latest_state(tmp) in ("idle","listening") and time.monotonic()-last_audio>1.5:
+                    if re.search(r"\bstop\b",incoming,re.I) and re.search(r"\b(?:two|2)\s*(?:plus|\+)\s*(?:two|2)\b",incoming,re.I) and re.search(r"\b(?:four|4)\b",outgoing,re.I) and interruptions(tmp)>interruption_before and latest_state(tmp) in ("idle","listening") and time.monotonic()-last_audio>1.5:
                         break
                 print("RTC BARGE IN INPUT:",incoming[:300],flush=True)
                 print("RTC BARGE IN REPLY:",outgoing[:600],flush=True)
-                assert "stop" in incoming.lower() and "two" in incoming.lower(),"Interruption speech incomplete"
+                assert re.search(r"\bstop\b",incoming,re.I) and re.search(r"\b(?:two|2)\s*(?:plus|\+)\s*(?:two|2)\b",incoming,re.I),"Interruption speech incomplete"
                 assert interruptions(tmp)>interruption_before,"Long reply not actually interrupted"
                 assert re.search(r"\b(?:four|4)\b",outgoing,re.I),"Agent did not answer correction"
                 assert latest_state(tmp) in ("idle","listening"),"Interrupted reply never completed"
