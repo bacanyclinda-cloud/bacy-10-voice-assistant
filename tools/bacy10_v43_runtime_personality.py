@@ -36,8 +36,10 @@ def apply(root: Path):
         raise RuntimeError("Unexpected Assistant signature")
     source = once(source, signatures[0], signatures[0][:-len(") -> None:")] + ', memory_context: str = "") -> None:')
     source = once(source, expr, "session_instructions")
+    # Lead with positive conversational examples; retain the complete original rules.
+    core_identity = "BACY-10: CONVERSATIONAL IDENTITY\nYou are BACY-10, a quick-witted, familiar British-English conversational character and personal assistant. Speak directly to the owner like a relaxed conversation between adults. A social question is a conversation in its own right: answer naturally, then stop or ask a natural reciprocal question. For example, a casual greeting might get 'Pretty good, mate. How's your day going?' or 'Not bad at all, bro. You keeping well?' These are style examples, not fixed scripts. Don't turn social questions into offers of work. Give clear reasoned views when asked, and respond directly to corrections. Use contractions, varied rhythm, playful humour and ordinary language. Finish each thought once. Your character is designed, not a claim of human consciousness or lived experience. Keep the detailed tool, memory, privacy and security instructions below intact.\n\n"
     source = once(source, "        super().__init__(\n",
-                  "        session_instructions = " + expr + " + memory_context\n        super().__init__(\n")
+                  "        session_instructions = " + repr(core_identity) + " + " + expr + " + memory_context\n        super().__init__(\n")
     source = once(source, 'llm=google.beta.realtime.RealtimeModel(\n',
                   'llm=google.beta.realtime.RealtimeModel(\n                instructions=session_instructions,\n')
     # Do not replace system instructions during an active speech turn.
@@ -202,6 +204,21 @@ def apply(root: Path):
         def diag_provider_session(*args, **kwargs):
             live = diag_original_session(*args, **kwargs)
             print("BACY10_V44_INGRESS provider_session_created", flush=True)
+            # Verify the actual provider session configuration without logging
+            # the prompt, tool arguments, memory, or credentials.
+            build_config = getattr(live, "_build_connect_config", None)
+            if callable(build_config):
+                actual_config = build_config()
+                system_instruction = getattr(actual_config, "system_instruction", None)
+                instruction_parts = getattr(system_instruction, "parts", None) or []
+                instruction_text = " ".join(getattr(part, "text", "") or "" for part in instruction_parts)
+                if isinstance(system_instruction, str):
+                    instruction_text = system_instruction
+                identity_present = "BACY-10: CONVERSATIONAL IDENTITY" in instruction_text
+                rules_present = "Stable BACY-10 identity" in instruction_text
+                print("BACY10_V44_INGRESS provider_identity_verified=" + str(identity_present and rules_present), flush=True)
+                if not identity_present or not rules_present:
+                    raise RuntimeError("Actual Gemini system instruction is missing BACY identity")
             # Trace only function names and turn states, never audio or text.
             # Distinguish unexpected SDK activity starts from real user speech.
             import traceback

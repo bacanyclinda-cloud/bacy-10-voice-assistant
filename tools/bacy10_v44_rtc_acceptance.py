@@ -146,6 +146,7 @@ async def main():
                     print("Generated worker start completion or audio publication not observed",flush=True)
                     raise RuntimeError("Generated worker never reached listening state")
                 await silence(1)
+                failures=[]
                 for (question,words,expected),pcm in zip(CASES,clips):
                     assert latest_state(tmp) in ("listening","idle"),"Agent not ready for next question"
                     previous=set(segments)
@@ -165,22 +166,30 @@ async def main():
                     print("RTC AUDIO SAMPLES:",audio_count-before,flush=True)
                     print("RTC final user turns:",final_inputs(tmp)-input_before,"state:",latest_state(tmp),flush=True)
                     print("RTC received audio diagnostics:",re.findall(r"BACY10_V44_INGRESS samples=([0-9]+) voiced=([0-9]+)",runtime_events(tmp))[-10:],flush=True)
-                    assert latest_state(tmp) in ("listening","idle"),"Answer did not complete"
-                    assert final_inputs(tmp)-input_before==1,"Question was split into multiple turns or never finalized"
-                    assert all(w in incoming.lower() for w in words),"Input was misheard or incomplete"
-                    assert len(outgoing.split())>=2 and audio_count-before>=RATE//3,"Missing or incomplete spoken response"
-                    assert interruptions(tmp)==interruptions_before,"Ordinary response was interrupted unexpectedly"
-                    assert not repeated_sentences(outgoing),"Duplicate spoken response or duplicated transcript"
-                    assert not GENERIC.search(outgoing),"Generic conversation regression"
-                    if expected:
-                        assert expected in outgoing.lower(),"Reply did not answer latest question"
-                    if "expensive phone" in question:
-                        assert re.search(r"\b(?:no|wouldn't|would not|avoid|cheaper|affordable)\b",outgoing,re.I),"Budget recommendation not direct"
-                        assert len(outgoing.split())>=8,"Budget recommendation lacks substance"
-                    if "believe in God" in question:
-                        assert len(outgoing.split())>=8,"Philosophical answer lacks substance"
+                    try:
+                        assert latest_state(tmp) in ("listening","idle"),"Answer did not complete"
+                        assert final_inputs(tmp)-input_before==1,"Question was split into multiple turns or never finalized"
+                        assert all(w in incoming.lower() for w in words),"Input was misheard or incomplete"
+                        assert len(outgoing.split())>=2 and audio_count-before>=RATE//3,"Missing or incomplete spoken response"
+                        assert interruptions(tmp)==interruptions_before,"Ordinary response was interrupted unexpectedly"
+                        assert not repeated_sentences(outgoing),"Duplicate spoken response or duplicated transcript"
+                        assert not GENERIC.search(outgoing),"Generic conversation regression"
+                        if expected:
+                            assert expected in outgoing.lower(),"Reply did not answer latest question"
+                        if "expensive phone" in question:
+                            assert re.search(r"\b(?:no|wouldn't|would not|avoid|cheaper|affordable)\b",outgoing,re.I),"Budget recommendation not direct"
+                            assert len(outgoing.split())>=8,"Budget recommendation lacks substance"
+                        if "believe in God" in question:
+                            assert len(outgoing.split())>=8,"Philosophical answer lacks substance"
+                    except AssertionError as exc:
+                        # Collect independent failures without accepting an incomplete
+                        # or overlapping turn. Every failed case still blocks deployment.
+                        print("RTC CASE FAILED:",question,"reason:",str(exc),flush=True)
+                        failures.append(question)
+                        if latest_state(tmp) not in ("listening","idle"):
+                            raise
                     await silence(1)
-                print("Actual generated worker passed all ordinary conversation cases.",flush=True)
+                print("RTC ordinary conversation failures:",len(failures),flush=True)
                 # Send real overlapping speech; never substitute an idle text RPC.
                 interruption_before=interruptions(tmp)
                 audio_before=audio_count
@@ -209,6 +218,7 @@ async def main():
                 assert re.search(r"\b(?:four|4)\b",outgoing,re.I),"Agent did not answer correction"
                 assert latest_state(tmp) in ("idle","listening"),"Interrupted reply never completed"
                 print("BACY10_V44_BARGE_IN_PASSED",flush=True)
+                assert not failures,"One or more ordinary conversation cases failed"
             finally:
                 if worker and worker.returncode is None:
                     import signal
