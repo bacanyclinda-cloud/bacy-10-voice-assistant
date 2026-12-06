@@ -136,7 +136,7 @@ def apply(root: Path):
     # microphone frames before diagnosing the provider. No waveform or transcript
     # data is logged or persisted, and this code is dormant in owner rooms.
     source = once(source,
-        '    print("BACY10_V44_SESSION_STARTED state=" + str(session.agent_state), flush=True)\\n',
+        '    print("BACY10_V44_SESSION_STARTED state=" + str(session.agent_state), flush=True)\n',
         '''    print("BACY10_V44_SESSION_STARTED state=" + str(session.agent_state), flush=True)
     if __import__("os").environ.get("BACY10_SYNTHETIC_RTC_DIAGNOSTICS") == "1" and ctx.room.name.startswith("bacy-v44-test-"):
         from livekit import rtc as diag_rtc
