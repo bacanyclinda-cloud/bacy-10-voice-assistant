@@ -85,22 +85,26 @@ def apply(root: Path):
                   'endpointing={"min_delay": 0.8, "max_delay": 3.0}')
     source = once(source, '"min_duration": 0.65, "resume_false_interruption": True',
                   '"min_duration": 0.85, "resume_false_interruption": True')
-    # V4.4: Gemini is the sole speech-turn authority. Do not combine
-    # provider VAD with independent LiveKit semantic endpointing or adaptive
-    # interruptions. The phone retains WebRTC echo cancellation.
-    source = once(source,
-        "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)",
-        """automatic_activity_detection=genai_types.AutomaticActivityDetection(
-                        disabled=False,
-                        start_of_speech_sensitivity=genai_types.StartSensitivity.START_SENSITIVITY_HIGH,
-                        end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_LOW,
-                        prefix_padding_ms=120,
-                        silence_duration_ms=1100,
-                    )""")
-    source = once(source, 'turn_detection=inference.TurnDetector(),', 'turn_detection="realtime_llm",')
-    source = once(source, 'endpointing={"min_delay": 0.8, "max_delay": 3.0},', '')
-    source = once(source, 'interruption={"mode": "adaptive", "min_duration": 0.85, "resume_false_interruption": True},', 'interruption={"enabled": True, "mode": "vad"},')
-    source = once(source, '"language_codes": ["en-GB", "en-ZA"]', '"language_codes": ["en-ZA"]')
+    # V4.4: use local Silero speech detection rather than the unreliable
+    # provider-side automatic endpointing. Gemini receives manual activity
+    # markers through LiveKit's supported client-driven turn integration.
+    # Retain provider model, voice, tools and private memory.
+    assert "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)" in source
+    source = once(source, 'turn_detection=inference.TurnDetector(),', 'turn_detection="vad",')
+    source = once(source, 'endpointing={"min_delay": 0.8, "max_delay": 3.0},',
+                  'endpointing={"min_delay": 0.6, "max_delay": 3.0},')
+    source = once(source, 'interruption={"mode": "adaptive", "min_duration": 0.85, "resume_false_interruption": True},',
+                  'interruption={"enabled": True, "mode": "vad", "min_duration": 0.5},')
+    source = once(source, '    session = AgentSession(\n',
+        '    from livekit.plugins import silero\n'
+        '    session = AgentSession(\n'
+        '        vad=silero.VAD.load(min_speech_duration=0.10, min_silence_duration=0.85, prefix_padding_duration=0.5, activation_threshold=0.4),\n')
+    source = once(source, '"language_codes": ["en-GB", "en-ZA"]', '"language_codes": ["en-GB", "en-ZA"]')
+    pyproject = root / "agent/pyproject.toml"
+    dependencies = pyproject.read_text(encoding="utf-8")
+    if '"livekit-plugins-silero' not in dependencies:
+        dependencies = once(dependencies, "dependencies = [", 'dependencies = [\n    "livekit-plugins-silero>=1.9.1,<2",')
+        pyproject.write_text(dependencies, encoding="utf-8")
     # Remove the second speech enhancement layer for this candidate. The
     # Android mic remains echo-cancelled, noise-suppressed and gain-controlled.
     source, count = re.subn(r"noise_cancellation=ai_coustics\.audio_enhancement\(\s*model=ai_coustics\.EnhancerModel\.QUAIL_VF_S\s*\),", "noise_cancellation=None,", source)
