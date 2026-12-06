@@ -22,8 +22,14 @@ CASES=[
     ("Hey bro, how are you doing today?", ("how","doing","today"), None),
     ("What is the capital of France?", ("capital","france"), "paris"),
     ("No, I meant Japan. What is its capital?", ("japan","capital"), "tokyo"),
+    ("What city did you just mention?", ("city","mention"), "tokyo"),
+    ("Repeat these two words exactly: bloody hell.", ("bloody","hell"), "bloody hell"),
+    ("Would you buy an expensive phone if your budget is tight? Tell me why.", ("expensive","phone","budget"), None),
+    ("Do you believe in God? Tell me why.", ("believe","god"), None),
 ]
-GENERIC=re.compile(r"\b(?:as an ai|as an artificial intelligence|ready to help you with whatever|let me know what you need|my purpose is to (?:provide|assist))\b", re.I)
+LONG_REQUEST="Count slowly from one to fifty, saying each number aloud."
+INTERRUPTION="Stop counting. What is two plus two?"
+GENERIC=re.compile(r"\b(?:as an ai|as an artificial intelligence|ready to help(?: you)?(?: out)?(?: with whatever)?|let me know what you need|what do you need help with|how can i assist|i (?:do not|don't) have personal (?:beliefs|faith)|my purpose is to (?:provide|assist))\b", re.I)
 
 async def main():
     roomname="bacy-v44-test-"+uuid.uuid4().hex
@@ -96,9 +102,17 @@ async def main():
         return states[-1] if states else None
     def final_inputs(tmp):
         return len(re.findall(r"BACY10_V44_FINAL_INPUT=[0-9]+",runtime_events(tmp)))
+    def interruptions(tmp):
+        return runtime_events(tmp).count("BACY10_V44_ASSISTANT_INTERRUPTED")
+    def repeated_sentences(text):
+        sentences=[re.sub(r"[^a-z0-9 ]","",x.lower()).strip() for x in re.split(r"[.!?]+",text)]
+        substantial=[s for s in sentences if len(s.split())>=4]
+        return len(substantial)!=len(set(substantial))
     with tempfile.TemporaryDirectory() as d:
         tmp=Path(d)
         clips=[synthesize(question,tmp,n) for n,(question,_,_) in enumerate(CASES)]
+        long_clip=synthesize(LONG_REQUEST,tmp,"long")
+        interruption_clip=synthesize(INTERRUPTION,tmp,"interrupt")
         with (tmp/"worker.log").open("w+") as log:
             try:
                 await room.connect(os.environ["LIVEKIT_URL"],token)
@@ -137,6 +151,7 @@ async def main():
                     previous=set(segments)
                     before=audio_count
                     input_before=final_inputs(tmp)
+                    interruptions_before=interruptions(tmp)
                     await send_pcm(bytes(RATE//4*2)+pcm)
                     deadline=time.monotonic()+40
                     while time.monotonic()<deadline:
@@ -153,12 +168,47 @@ async def main():
                     assert latest_state(tmp) in ("listening","idle"),"Answer did not complete"
                     assert final_inputs(tmp)-input_before==1,"Question was split into multiple turns or never finalized"
                     assert all(w in incoming.lower() for w in words),"Input was misheard or incomplete"
-                    assert len(outgoing.split())>=2 and audio_count>before,"Missing or incomplete spoken response"
+                    assert len(outgoing.split())>=2 and audio_count-before>=RATE//3,"Missing or incomplete spoken response"
+                    assert interruptions(tmp)==interruptions_before,"Ordinary response was interrupted unexpectedly"
+                    assert not repeated_sentences(outgoing),"Duplicate spoken response or duplicated transcript"
                     assert not GENERIC.search(outgoing),"Generic conversation regression"
                     if expected:
                         assert expected in outgoing.lower(),"Reply did not answer latest question"
+                    if "expensive phone" in question:
+                        assert re.search(r"\b(?:no|wouldn't|would not|avoid|cheaper|affordable)\b",outgoing,re.I),"Budget recommendation not direct"
+                        assert len(outgoing.split())>=8,"Budget recommendation lacks substance"
+                    if "believe in God" in question:
+                        assert len(outgoing.split())>=8,"Philosophical answer lacks substance"
                     await silence(1)
-                print("Actual generated worker passed three consecutive RTC speech turns.",flush=True)
+                print("Actual generated worker passed all ordinary conversation cases.",flush=True)
+                # Send real overlapping speech; never substitute an idle text RPC.
+                interruption_before=interruptions(tmp)
+                audio_before=audio_count
+                await send_pcm(long_clip)
+                deadline=time.monotonic()+20
+                while time.monotonic()<deadline:
+                    await silence(.15)
+                    if latest_state(tmp)=="speaking" and audio_count-audio_before>=RATE//2:
+                        break
+                else:
+                    raise AssertionError("Could not establish active long speech for interruption test")
+                previous=set(segments)
+                await send_pcm(interruption_clip)
+                deadline=time.monotonic()+35
+                incoming=outgoing=""
+                while time.monotonic()<deadline:
+                    await silence(.4)
+                    incoming=" ".join(v for k,v in segments.items() if k not in previous and k[0]=="user")
+                    outgoing=" ".join(v for k,v in segments.items() if k not in previous and k[0]=="assistant")
+                    if "stop" in incoming.lower() and re.search(r"\b(?:four|4)\b",outgoing,re.I) and interruptions(tmp)>interruption_before and latest_state(tmp) in ("idle","listening") and time.monotonic()-last_audio>1.5:
+                        break
+                print("RTC BARGE IN INPUT:",incoming[:300],flush=True)
+                print("RTC BARGE IN REPLY:",outgoing[:600],flush=True)
+                assert "stop" in incoming.lower() and "two" in incoming.lower(),"Interruption speech incomplete"
+                assert interruptions(tmp)>interruption_before,"Long reply not actually interrupted"
+                assert re.search(r"\b(?:four|4)\b",outgoing,re.I),"Agent did not answer correction"
+                assert latest_state(tmp) in ("idle","listening"),"Interrupted reply never completed"
+                print("BACY10_V44_BARGE_IN_PASSED",flush=True)
             finally:
                 if worker and worker.returncode is None:
                     import signal
@@ -172,7 +222,7 @@ async def main():
                 log.seek(0)
                 # Only fixed runtime marker and state metadata from synthetic room.
                 for line in log:
-                    if "BACY10_V44_SESSION_STARTED" in line or "BACY10_V44_AGENT_STATE=" in line or "BACY10_V44_FINAL_INPUT=" in line or "BACY10_V44_INGRESS" in line:
+                    if "BACY10_V44_SESSION_STARTED" in line or "BACY10_V44_AGENT_STATE=" in line or "BACY10_V44_FINAL_INPUT=" in line or "BACY10_V44_INGRESS" in line or "BACY10_V44_ASSISTANT_INTERRUPTED" in line:
                         print(line.strip()[:300])
                     elif re.search(r"\b(?:ERROR|WARNING|Exception|Traceback)\b",line):
                         # Report only categorical diagnostics, never arbitrary exception payloads.
@@ -189,7 +239,7 @@ async def main():
 
 if __name__=="__main__":
     try:
-        asyncio.run(asyncio.wait_for(main(),timeout=280))
+        asyncio.run(asyncio.wait_for(main(),timeout=520))
     except Exception as exc:
         # No raw provider exception or token dump.
         print("RTC acceptance failed:",type(exc).__name__,flush=True)

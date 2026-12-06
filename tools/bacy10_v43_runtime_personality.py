@@ -89,21 +89,21 @@ def apply(root: Path):
     # provider-side automatic endpointing. Gemini receives manual activity
     # markers through LiveKit's supported client-driven turn integration.
     # Retain provider model, voice, tools and private memory.
-    # Do not let residual activity cancel an already generating response.
-    # This candidate trades voice barge-in for reliable playback, pending
-    # a separate interruption acceptance test.
+    # Restore deliberate interruption after the no-interruption diagnostic
+    # passed basic conversation. Require sustained local speech and test both
+    # ordinary completed turns and an actual spoken barge-in before deploying.
     source = once(source,
         "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True)",
-        "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True), activity_handling=genai_types.ActivityHandling.NO_INTERRUPTION")
+        "automatic_activity_detection=genai_types.AutomaticActivityDetection(disabled=True), activity_handling=genai_types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS")
     source = once(source, 'turn_detection=inference.TurnDetector(),', 'turn_detection="vad",')
     source = once(source, 'endpointing={"min_delay": 0.8, "max_delay": 3.0},',
                   'endpointing={"min_delay": 0.6, "max_delay": 3.0},')
     source = once(source, 'interruption={"mode": "adaptive", "min_duration": 0.85, "resume_false_interruption": True},',
-                  'interruption={"enabled": False, "mode": "vad"},')
+                  'interruption={"enabled": True, "mode": "vad", "min_duration": 0.9, "resume_false_interruption": True},')
     source = once(source, '    session = AgentSession(\n',
         '    from livekit.plugins import silero\n'
         '    session = AgentSession(\n'
-        '        vad=silero.VAD.load(min_speech_duration=0.10, min_silence_duration=0.85, prefix_padding_duration=0.5, activation_threshold=0.4),\n')
+        '        vad=silero.VAD.load(min_speech_duration=0.25, min_silence_duration=0.85, prefix_padding_duration=0.5, activation_threshold=0.4),\n')
     source = once(source, '"language_codes": ["en-GB", "en-ZA"]', '"language_codes": ["en-GB", "en-ZA"]')
     pyproject = root / "agent/pyproject.toml"
     dependencies = pyproject.read_text(encoding="utf-8")
@@ -126,6 +126,11 @@ def apply(root: Path):
     @session.on("agent_state_changed")
     def report_state(event):
         print("BACY10_V44_AGENT_STATE="+str(event.new_state), flush=True)
+    @session.on("conversation_item_added")
+    def report_synthetic_interruption(event):
+        if __import__("os").environ.get("BACY10_SYNTHETIC_RTC_DIAGNOSTICS") == "1" and ctx.room.name.startswith("bacy-v44-test-"):
+            if getattr(event.item, "role", None) == "assistant" and getattr(event.item, "interrupted", False):
+                print("BACY10_V44_ASSISTANT_INTERRUPTED", flush=True)
     # Start the session, which initializes the voice pipeline and warms up the models""")
     # Explicit completion marker, emitted only after the actual start call
     # returns. Do not infer readiness solely from participant attributes.
