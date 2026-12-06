@@ -95,13 +95,17 @@ async def main():
                 room.local_participant.register_rpc_method("bacy10.providers",provider_rpc)
                 room.local_participant.register_rpc_method("bacy10.memory",memory_rpc)
                 worker=await asyncio.create_subprocess_exec(sys.executable,"src/agent.py","connect","--room",roomname,stdout=log,stderr=log,start_new_session=True)
-                for _ in range(45):
+                for attempt in range(65):
                     if worker.returncode is not None:
+                        print("Generated worker exited before ready; return code:",worker.returncode,flush=True)
                         raise RuntimeError("Generated worker exited before ready")
+                    if attempt % 10 == 0:
+                        print("RTC readiness:", [(p.kind, p.attributes.get("lk.agent.state", "unset"), len(p.track_publications)) for p in room.remote_participants.values()], flush=True)
                     if any(p.attributes.get("lk.agent.state") in ("listening","idle") for p in room.remote_participants.values()):
                         break
                     await silence(1)
                 else:
+                    print("Generated worker never reached listening state",flush=True)
                     raise RuntimeError("Generated worker never reached listening state")
                 await silence(1)
                 for question,words,expected in CASES:
@@ -140,6 +144,10 @@ async def main():
                 for line in log:
                     if "BACY10 v4.4 state" in line or "BACY10 v4.4 final input length" in line:
                         print(line.strip()[:300])
+                    elif re.search(r"\b(?:ERROR|WARNING|Exception|Traceback)\b",line):
+                        # Report only categorical diagnostics, never arbitrary exception payloads.
+                        tags=[t for t in ("timeout","connection","authentication","websocket","vad","realtime","turn_detection","api_key","playwright","chromium","browser","permission","quota","TypeError","AttributeError","RuntimeError","ValueError","ImportError","FileNotFoundError") if t.lower() in line.lower()]
+                        if tags: print("Synthetic worker diagnostic categories:",",".join(tags),flush=True)
                 for t in list(tasks): t.cancel()
                 await room.disconnect()
                 await source.aclose()
