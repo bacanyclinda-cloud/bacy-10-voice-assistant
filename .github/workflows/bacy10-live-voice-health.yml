@@ -1,0 +1,49 @@
+name: BACY 10 live voice health check
+on:
+  push:
+    branches: [recovery/bacy10-v45-voice-reliability]
+    paths: ['.github/workflows/bacy10-live-voice-health.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: livekit-production
+    steps:
+      - name: Install official LiveKit CLI
+        run: curl -fsSL https://get.livekit.io/cli | bash
+      - name: Check existing RTC project and managed agent without changing deployment
+        env:
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$LIVEKIT_URL" = 'wss://vgf-bg4iwvpa.livekit.cloud' || { echo 'Configured project differs from existing replacement project; no changes made.'; exit 1; }
+          test -n "$LIVEKIT_API_KEY" && test -n "$LIVEKIT_API_SECRET"
+          lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10-health >"$RUNNER_TEMP/project.log" 2>&1
+          lk --project bacy10-health agent list --json >"$RUNNER_TEMP/agents.json" 2>"$RUNNER_TEMP/agents.err"
+          python - <<'PY'
+          import json,os,pathlib
+          raw=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'agents.json').read_text())
+          agents=raw if isinstance(raw,list) else raw.get('agents',[]) if isinstance(raw,dict) else None
+          if not isinstance(agents,list): raise SystemExit('Unrecognized agent inventory.')
+          print('Managed agent count:',len(agents))
+          if not any(isinstance(a,dict) and (a.get('agentId') or a.get('id'))=='CA_wS6rCnkzXSK3' for a in agents): raise SystemExit('Expected BACY agent missing; no deployment changed.')
+          print('Expected BACY agent found.')
+          PY
+          lk --project bacy10-health agent status --id CA_wS6rCnkzXSK3 --json >"$RUNNER_TEMP/status.json" 2>"$RUNNER_TEMP/status.err"
+          python - <<'PY'
+          import json,os,pathlib
+          data=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'status.json').read_text())
+          keys={'status','state','deploymentstatus','buildstatus','region','replicas','healthy','desiredreplicas','readyreplicas','active','deployment','deployments','agent','agents','instances','version','versionid','currentversion','activeversion','id','agentid'}
+          def safe(v):
+              if isinstance(v,dict): return {k:safe(x) for k,x in v.items() if k.lower() in keys}
+              if isinstance(v,list): return [safe(x) for x in v]
+              return v if isinstance(v,(int,float,bool)) or v is None else str(v)[:100]
+          print('Agent health fields:',json.dumps(safe(data)))
+          print('Read-only status check complete; end-to-end voice not tested.')
+          PY
