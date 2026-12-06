@@ -914,7 +914,7 @@ class _BacyLiquidMetalPainter extends CustomPainter {
 
     @function_tool()
     async def switch_phone_orb(self, context: RunContext, mode: str) -> str:
-        """Switch the phone's visual between liquid and original orb on an explicit owner request. Modes: liquid, original, or humanoid (liquid face wall; no body)."""
+        """Switch visuals when the owner asks. Use original for original orb/orbit, return to orb, bring back the circle, or switch back to orb; liquid for explicitly requested liquid/metal orb; humanoid for face, human face, humanoid or liquid face. A request to remember a preference is a memory request, not a visual command."""
         if mode not in ("liquid", "original", "humanoid"):
             return "Choose liquid, original or humanoid preview."
         return str((await self._phone("bacy10.phone", {"action":"device","operation":"set_orb_visual","mode":mode})).get("message"))
@@ -924,12 +924,21 @@ class _BacyLiquidMetalPainter extends CustomPainter {
     gate=root/"agent/src/phone_action_gate.py"
     s=gate.read_text(encoding="utf-8")
     s=once(s,'        elif op == "read_whatsapp_notifications":',r'''        elif op == "open_memory_panel":
-            ok = bool(re.fullmatch(r"(?:open|show|display) (?:my |the )?memory(?: panel| screen| visuali[sz]ation)?(?: please| for me)?", q))
+            phrase = re.sub(r"^(?:hey )?bacy(?: 10)?[ ,]+", "", q).strip()
+            phrase = re.sub(r"^(?:please |can you |could you )+", "", phrase)
+            ok = bool(re.fullmatch(r"(?:open|show|display|bring up|go to) (?:me )?(?:my |the )?memory(?: panel| screen| workspace| visuali[sz]ation| space| core)?(?: please| for me)?", phrase))
         elif op == "set_orb_visual":
             mode = normalized(args.get("mode"))
-            pattern = (r"(?:switch to|show|use|open) (?:the |my )?(?:liquid(?: metal)? )?(?:humanoid|face(?: wall)?)(?: preview| mode)?(?: please| for me)?" if mode == "humanoid" else
-                r"(?:switch to|show|use|open) (?:the |my )?"+re.escape(mode)+r"(?: metal)?(?: voice)? orb(?: mode)?(?: please| for me)?")
-            ok = mode in ("liquid", "original", "humanoid") and bool(re.fullmatch(pattern, q))
+            phrase = re.sub(r"^(?:hey )?bacy(?: 10)?[ ,]+", "", q).strip()
+            phrase = re.sub(r"^(?:please |can you |could you )+", "", phrase)
+            action = r"(?:switch(?: back)? to|return to|go back to|go to|show|use|open|bring back|change to|restore) (?:me )?(?:the |my )?"
+            suffix = r"(?: preview| mode)?(?: please| for me)?"
+            names = {
+                "original": r"(?:original )?(?:voice )?(?:orb|orbit|circle)",
+                "liquid": r"liquid(?: metal)? (?:voice )?(?:orb|orbit|circle)",
+                "humanoid": r"(?:liquid(?: metal)? |human )?(?:humanoid|face(?: wall)?)",
+            }
+            ok = mode in names and bool(re.fullmatch(action + names[mode] + suffix, phrase))
         elif op == "read_whatsapp_notifications":''')
     ast.parse(s)
     gate.write_text(s,encoding="utf-8")
@@ -957,6 +966,12 @@ class OrbSwitchTest(unittest.TestCase):
         self.assertTrue(g.allow(dict(args, mode="humanoid")))
         g.note("Switch to liquid face")
         self.assertTrue(g.allow(dict(args, mode="humanoid")))
+        for phrase in ("Return to orbit", "Bring back the orb", "Switch back to the original orb", "Bacy, switch back to the circle", "Can you show me the orb"):
+            g.note(phrase)
+            self.assertTrue(g.allow(dict(args, mode="original")))
+        for phrase in ("Remember my orbit", "Do not return to the orb", "What is an orb"):
+            g.note(phrase)
+            self.assertFalse(g.allow(dict(args, mode="original")))
     def test_memory_panel_explicit_only(self):
         g=PhoneActionGate()
         args={"action":"device","operation":"open_memory_panel"}
@@ -966,6 +981,10 @@ class OrbSwitchTest(unittest.TestCase):
         g.note("Open memory visualization")
         self.assertTrue(g.allow(args))
         self.assertFalse(g.allow(args))
+        g.note("Show me my memory workspace")
+        self.assertTrue(g.allow(args))
+        g.note("Bacy, open memory core")
+        self.assertTrue(g.allow(args))
 ''',encoding="utf-8")
 
     # Experimental GPU ray-marched liquid metal. Keep both previous painters
