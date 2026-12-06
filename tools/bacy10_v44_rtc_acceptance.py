@@ -1,0 +1,158 @@
+"""Exercise generated BACY worker via isolated RTC room, not direct Gemini SDK.
+
+Only synthetic speech. Never join an owner session or write to owner memory.
+Use existing project and provider quota, no persistent agent creation.
+"""
+import asyncio
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+import wave
+from pathlib import Path
+from livekit import api, rtc
+
+RATE=16000
+FRAME=320
+CASES=[
+    ("Hey bro, how are you doing today?", ("how","doing"), None),
+    ("What is the capital of France?", ("capital","france"), "paris"),
+    ("No, I meant Japan. What is its capital?", ("japan","capital"), "tokyo"),
+]
+GENERIC=re.compile(r"\b(?:as an ai|as an artificial intelligence|ready to help you with whatever|let me know what you need|my purpose is to (?:provide|assist))\b", re.I)
+
+async def main():
+    roomname="bacy-v44-test-"+uuid.uuid4().hex
+    identity="synthetic-"+uuid.uuid4().hex[:12]
+    token=api.AccessToken(os.environ["LIVEKIT_API_KEY"],os.environ["LIVEKIT_API_SECRET"]).with_identity(identity).with_grants(
+        api.VideoGrants(room_join=True,room=roomname,can_publish=True,can_subscribe=True,can_publish_data=True)).to_jwt()
+    room=rtc.Room()
+    source=rtc.AudioSource(RATE,1)
+    tasks=set()
+    segments={}
+    audio_count=0
+    test_track_id=None
+    worker=None
+    last_audio=0.0
+    def launch(coro):
+        task=asyncio.create_task(coro)
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+    async def read_stream(reader,sender):
+        try:
+            attrs=reader.info.attributes
+            text=await reader.read_all()
+            sid=attrs.get("lk.segment_id") or reader.info.id
+            role="user" if sender==identity or attrs.get("lk.transcribed_track_id")==test_track_id else "assistant"
+            final=attrs.get("lk.transcription_final")=="true"
+            if final and text.strip():
+                segments[(role,sid)]=text.strip()
+        except Exception as exc:
+            print("Synthetic transcript receiver:",type(exc).__name__)
+    room.register_text_stream_handler("lk.transcription",lambda r,s:launch(read_stream(r,s)))
+    async def drain(track):
+        nonlocal audio_count,last_audio
+        stream=rtc.AudioStream(track,sample_rate=RATE,num_channels=1)
+        try:
+            async for event in stream:
+                if any(event.frame.data.cast("B")) if event.frame.data.format!="B" else any(event.frame.data):
+                    audio_count+=event.frame.samples_per_channel
+                    last_audio=time.monotonic()
+        finally:
+            await stream.aclose()
+    @room.on("track_subscribed")
+    def subscribed(track,pub,participant):
+        if track.kind==rtc.TrackKind.KIND_AUDIO:
+            launch(drain(track))
+    async def frame(data):
+        await source.capture_frame(rtc.AudioFrame(data=data,sample_rate=RATE,num_channels=1,samples_per_channel=FRAME))
+        await asyncio.sleep(.02)
+    async def silence(seconds):
+        for _ in range(int(seconds/.02)):
+            await frame(bytes(FRAME*2))
+    async def utterance(text, tmp):
+        wav=tmp/"input.wav"
+        subprocess.run(["espeak-ng","-v","en-gb","-s","145","-w",str(wav),text],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        pcm=subprocess.check_output(["ffmpeg","-v","error","-i",str(wav),"-ar",str(RATE),"-ac","1","-f","s16le","-"])
+        for i in range(0,len(pcm),FRAME*2):
+            await frame(pcm[i:i+FRAME*2].ljust(FRAME*2,b"\0"))
+    with tempfile.TemporaryDirectory() as d:
+        tmp=Path(d)
+        with (tmp/"worker.log").open("w+") as log:
+            try:
+                await room.connect(os.environ["LIVEKIT_URL"],token)
+                track=rtc.LocalAudioTrack.create_audio_track("synthetic-mic",source)
+                pub=await room.local_participant.publish_track(track,rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
+                test_track_id=pub.sid
+                async def provider_rpc(data):
+                    return json.dumps({"ok":True,"voice_profile":"voice1"})
+                async def memory_rpc(data):
+                    return json.dumps({"ok":True,"facts":{},"recent":[]})
+                room.local_participant.register_rpc_method("bacy10.providers",provider_rpc)
+                room.local_participant.register_rpc_method("bacy10.memory",memory_rpc)
+                worker=await asyncio.create_subprocess_exec(sys.executable,"src/agent.py","connect","--room",roomname,stdout=log,stderr=log,start_new_session=True)
+                for _ in range(45):
+                    if worker.returncode is not None:
+                        raise RuntimeError("Generated worker exited before ready")
+                    if any(p.attributes.get("lk.agent.state") in ("listening","idle") for p in room.remote_participants.values()):
+                        break
+                    await silence(1)
+                else:
+                    raise RuntimeError("Generated worker never reached listening state")
+                await silence(1)
+                for question,words,expected in CASES:
+                    previous=set(segments)
+                    before=audio_count
+                    await utterance(question,tmp)
+                    deadline=time.monotonic()+30
+                    while time.monotonic()<deadline:
+                        await silence(.4)
+                        incoming=" ".join(v for k,v in segments.items() if k not in previous and k[0]=="user")
+                        outgoing=" ".join(v for k,v in segments.items() if k not in previous and k[0]=="assistant")
+                        if incoming and outgoing and audio_count>before and time.monotonic()-last_audio>1.5:
+                            break
+                    print("RTC SYNTHETIC INPUT:",incoming[:300],flush=True)
+                    print("RTC SYNTHETIC REPLY:",outgoing[:600],flush=True)
+                    print("RTC AUDIO SAMPLES:",audio_count-before,flush=True)
+                    assert all(w in incoming.lower() for w in words),"Input was misheard or incomplete"
+                    assert len(outgoing.split())>=2 and audio_count>before,"Missing or incomplete spoken response"
+                    assert not GENERIC.search(outgoing),"Generic conversation regression"
+                    if expected:
+                        assert expected in outgoing.lower(),"Reply did not answer latest question"
+                    await silence(1)
+                print("Actual generated worker passed three consecutive RTC speech turns.",flush=True)
+            finally:
+                if worker and worker.returncode is None:
+                    import signal
+                    try: os.killpg(worker.pid,signal.SIGTERM)
+                    except ProcessLookupError: pass
+                    try: await asyncio.wait_for(worker.wait(),timeout=8)
+                    except asyncio.TimeoutError:
+                        os.killpg(worker.pid,signal.SIGKILL)
+                        await worker.wait()
+                log.flush()
+                log.seek(0)
+                # Only fixed runtime marker and state metadata from synthetic room.
+                for line in log:
+                    if "BACY10 v4.4 state" in line or "BACY10 v4.4 final input length" in line:
+                        print(line.strip()[:300])
+                for t in list(tasks): t.cancel()
+                await room.disconnect()
+                await source.aclose()
+                try:
+                    async with api.LiveKitAPI() as lk:
+                        await lk.room.delete_room(api.DeleteRoomRequest(room=roomname))
+                except Exception as exc:
+                    print("Isolated room cleanup:",type(exc).__name__)
+
+if __name__=="__main__":
+    try:
+        asyncio.run(asyncio.wait_for(main(),timeout=180))
+    except Exception as exc:
+        # No raw provider exception or token dump.
+        print("RTC acceptance failed:",type(exc).__name__,flush=True)
+        sys.exit(1)
