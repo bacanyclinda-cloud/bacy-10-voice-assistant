@@ -36,6 +36,7 @@ jobs:
           assert 'turn_detection=inference.TurnDetector(),' not in source
           assert 'activity_handling=genai_types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS' in source
           assert 'live._handle_input_speech_started = verified_speech_started' in source
+          assert 'live.generate_reply = single_audio_reply' in source
           assert 'session.user_state == "speaking"' in source
           assert 'interruption={"enabled": True, "mode": "vad", "min_duration": 0.9, "resume_false_interruption": True}' in source
           print("Local VAD and manual provider activity configuration validated.")

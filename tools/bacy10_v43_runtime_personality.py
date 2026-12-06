@@ -164,6 +164,37 @@ def apply(root: Path):
             if __import__("os").environ.get("BACY10_SYNTHETIC_RTC_DIAGNOSTICS") == "1" and ctx.room.name.startswith("bacy-v44-test-"):
                 print("BACY10_V44_INGRESS suppressed_self_interruption", flush=True)
         live._handle_input_speech_started = verified_speech_started
+        # Gemini's manual activity_end can itself start the spoken reply.
+        # The SDK then sends a second, empty/placeholder client turn. Suppress
+        # only that redundant event inside an ordinary audio reply. Leave
+        # explicit instructions, text input, tools and other events untouched.
+        original_generate = live.generate_reply
+        original_send = getattr(live, "_send_client_event", None)
+        if not callable(original_send):
+            raise RuntimeError("Gemini audio turn guard requires compatible realtime SDK")
+        @functools.wraps(original_generate)
+        def single_audio_reply(*args, **kwargs):
+            if not getattr(live, "_in_user_activity", False):
+                return original_generate(*args, **kwargs)
+            ended = False
+            def send_once(event):
+                nonlocal ended
+                if getattr(event, "activity_end", None) is not None:
+                    ended = True
+                if ended and type(event).__name__ == "LiveClientContent" and getattr(event, "turn_complete", False):
+                    turns = getattr(event, "turns", None) or []
+                    placeholder = len(turns) == 1 and getattr(turns[0], "role", None) == "user" and len(getattr(turns[0], "parts", None) or []) == 1 and getattr(turns[0].parts[0], "text", None) == "."
+                    if not turns or placeholder:
+                        if __import__("os").environ.get("BACY10_SYNTHETIC_RTC_DIAGNOSTICS") == "1" and ctx.room.name.startswith("bacy-v44-test-"):
+                            print("BACY10_V44_INGRESS suppressed_redundant_turn_complete", flush=True)
+                        return
+                return original_send(event)
+            live._send_client_event = send_once
+            try:
+                return original_generate(*args, **kwargs)
+            finally:
+                live._send_client_event = original_send
+        live.generate_reply = single_audio_reply
         return live
     bacy_model.session = bacy_session_with_speech_guard
     if __import__("os").environ.get("BACY10_SYNTHETIC_RTC_DIAGNOSTICS") == "1" and ctx.room.name.startswith("bacy-v44-test-"):
