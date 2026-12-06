@@ -406,6 +406,65 @@ class DocumentMessageTest(unittest.TestCase):
                         }
                         "messageInbox" -> {''')
     s=once(s,"class MainActivity : FlutterActivity() {","class MainActivity : FlutterActivity() {\n    private val bacyTransitionEpoch = java.util.concurrent.atomic.AtomicInteger(0)")
+    s=once(s,"    private val bacyFolderRequest = 8234",r'''    private val bacyFaceRequest = 8251
+    private var bacyFaceResult: io.flutter.plugin.common.MethodChannel.Result? = null
+    private fun bacyFaceFile() = java.io.File(filesDir, "bacy_face_portrait.jpg")
+    private val bacyFolderRequest = 8234''')
+    s=once(s,"        if (requestCode != bacyFolderRequest || resultCode != RESULT_OK) return",r'''        if (requestCode == bacyFaceRequest) {
+            val callback = bacyFaceResult
+            bacyFaceResult = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) { callback?.success(null); return }
+            Thread {
+                try {
+                    val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+                    require(opts.outWidth > 0 && opts.outHeight > 0)
+                    var sample = 1
+                    while (maxOf(opts.outWidth, opts.outHeight) / sample > 1800) sample *= 2
+                    val bitmap = contentResolver.openInputStream(uri)?.use {
+                        android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+                    } ?: throw IllegalArgumentException("Image decode failed")
+                    val bytes = try {
+                        val out = java.io.ByteArrayOutputStream()
+                        check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 91, out))
+                        out.toByteArray()
+                    } finally { bitmap.recycle() }
+                    require(bytes.size <= 5_000_000)
+                    val file = android.util.AtomicFile(bacyFaceFile())
+                    val stream = file.startWrite()
+                    try { stream.write(bytes); file.finishWrite(stream) } catch (e: Exception) { file.failWrite(stream); throw e }
+                    runOnUiThread { callback?.success(bytes) }
+                } catch (_: Exception) {
+                    runOnUiThread { callback?.error("FACE_IMAGE", "Unable to read the selected portrait.", null) }
+                }
+            }.start()
+            return
+        }
+        if (requestCode != bacyFolderRequest || resultCode != RESULT_OK) return''')
+    s=once(s,'                        "localMemoryApps" -> {',r'''                        "faceRead" -> {
+                            try {
+                                val f = bacyFaceFile()
+                                result.success(if (f.isFile && f.length() <= 5_000_000L) f.readBytes() else null)
+                            } catch (_: Exception) { result.success(null) }
+                        }
+                        "faceChoose" -> {
+                            if (bacyFaceResult != null) { result.error("FACE_BUSY", "Portrait picker already open.", null) }
+                            else {
+                                bacyFaceResult = result
+                                try {
+                                    val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                                        .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                                        .setType("image/*")
+                                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    startActivityForResult(intent, bacyFaceRequest)
+                                } catch (_: Exception) {
+                                    bacyFaceResult = null
+                                    result.error("FACE_PICKER", "Android image picker unavailable.", null)
+                                }
+                            }
+                        }
+                        "localMemoryApps" -> {''')
     native.write_text(s,encoding="utf-8")
     memory=mobile/"lib/screens/bacy10_memory_screen.dart"
     s=memory.read_text(encoding="utf-8")
@@ -1169,7 +1228,7 @@ void main() {
     pubspec.write_text(p,encoding="utf-8")
     s=orb.read_text(encoding="utf-8")
     s=once(s,"import 'package:flutter/material.dart';",
-        "import 'package:flutter/material.dart';\nimport 'dart:ui' as liquid_ui;")
+        "import 'package:flutter/material.dart';\nimport 'dart:ui' as liquid_ui;\nimport 'dart:typed_data' as bacy_bytes;")
     s=once(s,r'''                CustomPaint(
                   painter: _BacyHumanoidPreviewPainter(
                     phase: _motion.value,
@@ -1246,10 +1305,31 @@ class _BacyVolume extends StatefulWidget {
 
 class _BacyVolumeState extends State<_BacyVolume> {
   liquid_ui.FragmentShader? shader;
+  liquid_ui.Image? portrait;
+  bool picking=false;
+  static const _localFace=MethodChannel('bacy10/phone');
   @override
   void initState(){
     super.initState();
     _load();
+    _loadPortrait();
+  }
+  Future<void> _loadPortrait({bool choose=false}) async {
+    if(picking)return;
+    picking=true;
+    try {
+      final bytes=await _localFace.invokeMethod<bacy_bytes.Uint8List>(choose?'faceChoose':'faceRead');
+      if(bytes==null||bytes.isEmpty||!mounted)return;
+      final codec=await liquid_ui.instantiateImageCodec(bytes,targetWidth:1080);
+      final frame=await codec.getNextFrame();
+      codec.dispose();
+      if(!mounted){frame.image.dispose();return;}
+      final previous=portrait;
+      setState(()=>portrait=frame.image);
+      previous?.dispose();
+    } catch (_) {
+      if(choose&&mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not load the selected portrait.')));
+    } finally {picking=false;}
   }
   Future<void> _load() async {
     try {
@@ -1265,20 +1345,85 @@ class _BacyVolumeState extends State<_BacyVolume> {
   @override
   void dispose(){
     shader?.dispose();
+    portrait?.dispose();
     super.dispose();
   }
   @override
   Widget build(BuildContext context){
     final active=shader;
-    if(active==null)return widget.fallback;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0.0, end: widget.humanoid ? 1.0 : 0.0),
-      duration: const Duration(seconds: 15),
-      curve: Curves.linear,
-      builder: (context, morph, _) => CustomPaint(
-        painter: _BacyVolumePainter(active,widget.phase,widget.energy,morph,widget.speaking)),
+    final face=portrait;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: widget.humanoid ? ()=>_loadPortrait(choose:true) : null,
+      child: Semantics(
+        label: widget.humanoid?'Liquid face. Long press to select a detailed private portrait.':'Liquid orb.',
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin:widget.humanoid?1.0:0.0,end:widget.humanoid?1.0:0.0),
+          duration: const Duration(seconds:15),
+          curve: Curves.linear,
+          builder: (context,morph,_)=>Stack(fit:StackFit.expand,children:[
+            if(active!=null)CustomPaint(painter:_BacyVolumePainter(active,widget.phase,widget.energy,morph,widget.speaking))
+            else widget.fallback,
+            if(face!=null&&morph>0.001)CustomPaint(painter:_BacyPortraitPainter(face,widget.phase,widget.energy,morph,widget.speaking)),
+          ]),
+        ),
+      ),
     );
   }
+}
+
+// Photo-backed animated surface; source stays on the phone. Not a 3D rig.
+class _BacyPortraitPainter extends CustomPainter {
+  const _BacyPortraitPainter(this.image,this.phase,this.energy,this.morph,this.speaking);
+  final liquid_ui.Image image;
+  final double phase,energy,morph;
+  final bool speaking;
+  @override
+  void paint(Canvas canvas,Size size){
+    if(size.shortestSide<2)return;
+    final bounds=Offset.zero&size;
+    final t=phase*math.pi*2;
+    final iw=image.width.toDouble(),ih=image.height.toDouble();
+    final scale=math.max(size.width/iw,size.height/ih)*1.05;
+    final dw=iw*scale,dh=ih*scale;
+    final opacity=(morph*morph*(3-2*morph)).clamp(0.0,1.0).toDouble();
+    final positions=<Offset>[],uv=<Offset>[];
+    final indices=<int>[];
+    const nx=20,ny=26;
+    final dx=(size.width-dw)/2+math.sin(t)*size.width*.012;
+    final dy=(size.height-dh)/2+math.cos(t)*size.height*.009;
+    for(var y=0;y<=ny;y++){
+      for(var x=0;x<=nx;x++){
+        final u=x/nx,v=y/ny;
+        final rim=1-math.exp(-((u-.5)*(u-.5)*12+(v-.46)*(v-.46)*8));
+        final breath=math.sin(t+v*7+u*4)*rim*.012;
+        final mouth=math.exp(-((u-.5)*(u-.5)*65+(v-.61)*(v-.61)*200));
+        final jaw=speaking?mouth*energy*.007*math.sin(t*18):0.0;
+        positions.add(Offset(dx+dw*(u+breath),dy+dh*(v+rim*.008*math.cos(t+u*9-v*4)+jaw)));
+        uv.add(Offset(u*iw,v*ih));
+        if(x<nx&&y<ny){
+          final k=y*(nx+1)+x;
+          indices.addAll([k,k+1,k+nx+1,k+1,k+nx+2,k+nx+1]);
+        }
+      }
+    }
+    final shader=liquid_ui.ImageShader(image,TileMode.clamp,TileMode.clamp,
+      bacy_bytes.Float64List.fromList([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]));
+    final mesh=liquid_ui.Vertices(liquid_ui.VertexMode.triangles,positions,textureCoordinates:uv,indices:indices);
+    canvas.saveLayer(bounds,Paint()..color=Colors.white.withValues(alpha:opacity));
+    canvas.drawVertices(mesh,BlendMode.src,Paint()..shader=shader..filterQuality=FilterQuality.medium);
+    // Soft rectangular falloff: no circular crop and no hard square outline.
+    canvas.drawRect(bounds,Paint()..blendMode=BlendMode.dstIn..shader=const LinearGradient(
+      colors:[Colors.transparent,Colors.white,Colors.white,Colors.transparent],stops:[0,.07,.93,1]).createShader(bounds));
+    canvas.drawRect(bounds,Paint()..blendMode=BlendMode.dstIn..shader=const LinearGradient(
+      begin:Alignment.topCenter,end:Alignment.bottomCenter,
+      colors:[Colors.transparent,Colors.white,Colors.white,Colors.transparent],stops:[0,.07,.90,1]).createShader(bounds));
+    canvas.restore();
+    mesh.dispose();
+    shader.dispose();
+  }
+  @override
+  bool shouldRepaint(covariant _BacyPortraitPainter old)=>old.image!=image||old.phase!=phase||old.energy!=energy||old.morph!=morph||old.speaking!=speaking;
 }
 
 class _BacyVolumePainter extends CustomPainter {
