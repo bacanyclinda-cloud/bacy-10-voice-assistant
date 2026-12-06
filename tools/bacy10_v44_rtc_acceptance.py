@@ -46,7 +46,7 @@ async def main():
         try:
             attrs=reader.info.attributes
             text=await reader.read_all()
-            sid=attrs.get("lk.segment_id") or reader.info.id
+            sid=attrs.get("lk.segment_id") or getattr(reader.info,"stream_id",None) or getattr(reader.info,"id",None) or uuid.uuid4().hex
             role="user" if sender==identity or attrs.get("lk.transcribed_track_id")==test_track_id else "assistant"
             final=attrs.get("lk.transcription_final")=="true"
             if final and text.strip():
@@ -59,7 +59,7 @@ async def main():
         stream=rtc.AudioStream(track,sample_rate=RATE,num_channels=1)
         try:
             async for event in stream:
-                if any(event.frame.data.cast("B")) if event.frame.data.format!="B" else any(event.frame.data):
+                if max((abs(x) for x in event.frame.data),default=0)>100:
                     audio_count+=event.frame.samples_per_channel
                     last_audio=time.monotonic()
         finally:
