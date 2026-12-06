@@ -599,3 +599,68 @@ class _BacyLiquidMetalPainter extends CustomPainter {
 }
 '''
     orb.write_text(s,encoding="utf-8")
+
+    # Connect existing two orb modes to explicit, fresh voice commands.
+    ctrl=mobile/"lib/controllers/app_ctrl.dart"
+    s=ctrl.read_text(encoding="utf-8")
+    s=once(s,"import 'dart:convert';","import 'dart:convert';\nimport 'package:flutter/foundation.dart' as bacy_foundation;")
+    s += "\nfinal bacyLiquidVisualMode = bacy_foundation.ValueNotifier<bool>(true);\n"
+    s=once(s,"          case 'device':",r'''          case 'device':
+            if (command['operation'] == 'set_orb_visual') {
+              final mode = command['mode'];
+              if (mode != 'liquid' && mode != 'original') {
+                return jsonEncode({'ok': false, 'message': 'Unsupported orb mode.'});
+              }
+              bacyLiquidVisualMode.value = mode == 'liquid';
+              return jsonEncode({'ok': true, 'message':
+                'Selected the $mode orb. The humanoid is not available in this build.'});
+            }''')
+    ctrl.write_text(s,encoding="utf-8")
+    s=orb.read_text(encoding="utf-8")
+    s=once(s,"  bool _liquidVisual = true;","  bool get _liquidVisual => bacyLiquidVisualMode.value;")
+    s=once(s,"    setState(() => _liquidVisual = !_liquidVisual);",
+           "    bacyLiquidVisualMode.value = !_liquidVisual;")
+    s=once(s,"Listenable.merge([_motion, room, session.agent])",
+           "Listenable.merge([_motion, room, session.agent, bacyLiquidVisualMode])")
+    orb.write_text(s,encoding="utf-8")
+    phone=root/"agent/src/phone_tools.py"
+    s=phone.read_text(encoding="utf-8")
+    s=once(s,"            self.find_my_phone_files,",
+           "            self.find_my_phone_files,\n            self.switch_phone_orb,")
+    s += '''
+    @function_tool()
+    async def switch_phone_orb(self, context: RunContext, mode: str) -> str:
+        """Switch the phone's visual between liquid and original orb on an explicit owner request. Only liquid or original. No humanoid is available yet."""
+        if mode not in ("liquid", "original"):
+            return "Only liquid and original orb modes are available."
+        return str((await self._phone("bacy10.phone", {"action":"device","operation":"set_orb_visual","mode":mode})).get("message"))
+'''
+    ast.parse(s)
+    phone.write_text(s,encoding="utf-8")
+    gate=root/"agent/src/phone_action_gate.py"
+    s=gate.read_text(encoding="utf-8")
+    s=once(s,'        elif op == "read_whatsapp_notifications":',r'''        elif op == "set_orb_visual":
+            mode = normalized(args.get("mode"))
+            ok = mode in ("liquid", "original") and bool(re.fullmatch(
+                r"(?:switch to|show|use|open) (?:the |my )?"+mode+r"(?: metal)?(?: voice)? orb(?: mode)?(?: please| for me)?", q))
+        elif op == "read_whatsapp_notifications":''')
+    ast.parse(s)
+    gate.write_text(s,encoding="utf-8")
+    tests=root/"agent/tests/test_v50_orb_switch.py"
+    tests.write_text('''import unittest
+from phone_action_gate import PhoneActionGate
+class OrbSwitchTest(unittest.TestCase):
+    def test_explicit_owner_command_only(self):
+        g=PhoneActionGate()
+        args={"action":"device","operation":"set_orb_visual","mode":"liquid"}
+        for q in ("hello", "what is a liquid orb", "do not switch to liquid orb", "switch to original orb"):
+            g.note(q)
+            self.assertFalse(g.allow(args))
+        g.note("Switch to liquid orb")
+        self.assertTrue(g.allow(args))
+        self.assertFalse(g.allow(args))
+        g.note("Switch to original orb")
+        self.assertTrue(g.allow(dict(args, mode="original")))
+        g.note("Switch to humanoid orb")
+        self.assertFalse(g.allow(dict(args, mode="humanoid")))
+''',encoding="utf-8")
