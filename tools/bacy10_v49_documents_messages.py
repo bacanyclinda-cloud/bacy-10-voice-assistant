@@ -481,7 +481,15 @@ class DocumentMessageTest(unittest.TestCase):
     if (!_cuesEnabled) return;
     try { await _phone.invokeMethod<bool>('processingCue'); } catch (_) {}
   }''')
-    s=once(s,"              CustomPaint(\n                painter: _ReferenceHaloPainter(",r'''              if (_liquidVisual)
+    s=once(s,"              CustomPaint(\n                painter: _ReferenceHaloPainter(",r'''              if (bacyLiquidVisualMode.value == 'humanoid')
+                CustomPaint(
+                  painter: _BacyHumanoidPreviewPainter(
+                    phase: _motion.value,
+                    energy: energy,
+                    speaking: agentSpeaking,
+                  ),
+                )
+              else if (_liquidVisual)
                 CustomPaint(
                   painter: _BacyLiquidMetalPainter(
                     phase: _motion.value,
@@ -493,7 +501,7 @@ class DocumentMessageTest(unittest.TestCase):
               CustomPaint(
                 painter: _ReferenceHaloPainter(''')
     s=once(s,"              Positioned(top: 0, right: 0, child: IconButton(",r'''              Positioned(top: 0, left: 0, child: IconButton(
-                tooltip: _liquidVisual ? 'Switch to original orb' : 'Switch to liquid orb',
+                tooltip: _liquidVisual ? 'Switch to humanoid preview' : bacyLiquidVisualMode.value == 'humanoid' ? 'Switch to original orb' : 'Switch to liquid orb',
                 onPressed: _toggleLiquidVisual,
                 icon: Icon(_liquidVisual ? Icons.bubble_chart_outlined : Icons.blur_on,
                   color: Colors.white70, size: 20))),
@@ -604,22 +612,22 @@ class _BacyLiquidMetalPainter extends CustomPainter {
     ctrl=mobile/"lib/controllers/app_ctrl.dart"
     s=ctrl.read_text(encoding="utf-8")
     s=once(s,"import 'dart:convert';","import 'dart:convert';\nimport 'package:flutter/foundation.dart' as bacy_foundation;")
-    s += "\nfinal bacyLiquidVisualMode = bacy_foundation.ValueNotifier<bool>(true);\n"
+    s += "\nfinal bacyLiquidVisualMode = bacy_foundation.ValueNotifier<String>("liquid");\n"
     s=once(s,"          case 'device':",r'''          case 'device':
             if (command['operation'] == 'set_orb_visual') {
               final mode = command['mode'];
-              if (mode != 'liquid' && mode != 'original') {
+              if (mode != 'liquid' && mode != 'original' && mode != 'humanoid') {
                 return jsonEncode({'ok': false, 'message': 'Unsupported orb mode.'});
               }
-              bacyLiquidVisualMode.value = mode == 'liquid';
+              bacyLiquidVisualMode.value = mode.toString();
               return jsonEncode({'ok': true, 'message':
-                'Selected the $mode orb. The humanoid is not available in this build.'});
+                mode == 'humanoid' ? 'Selected the animated humanoid preview, not the final realistic model.' : 'Selected the $mode orb.'});
             }''')
     ctrl.write_text(s,encoding="utf-8")
     s=orb.read_text(encoding="utf-8")
-    s=once(s,"  bool _liquidVisual = true;","  bool get _liquidVisual => bacyLiquidVisualMode.value;")
+    s=once(s,"  bool _liquidVisual = true;","  bool get _liquidVisual => bacyLiquidVisualMode.value == 'liquid';")
     s=once(s,"    setState(() => _liquidVisual = !_liquidVisual);",
-           "    bacyLiquidVisualMode.value = !_liquidVisual;")
+           "    bacyLiquidVisualMode.value = _liquidVisual ? 'humanoid' : bacyLiquidVisualMode.value == 'humanoid' ? 'original' : 'liquid';")
     s=once(s,"Listenable.merge([_motion, room, session.agent])",
            "Listenable.merge([_motion, room, session.agent, bacyLiquidVisualMode])")
     orb.write_text(s,encoding="utf-8")
@@ -630,9 +638,9 @@ class _BacyLiquidMetalPainter extends CustomPainter {
     s += '''
     @function_tool()
     async def switch_phone_orb(self, context: RunContext, mode: str) -> str:
-        """Switch the phone's visual between liquid and original orb on an explicit owner request. Only liquid or original. No humanoid is available yet."""
-        if mode not in ("liquid", "original"):
-            return "Only liquid and original orb modes are available."
+        """Switch the phone's visual between liquid and original orb on an explicit owner request. Modes: liquid, original, or humanoid (animated preview, not a final realistic character)."""
+        if mode not in ("liquid", "original", "humanoid"):
+            return "Choose liquid, original or humanoid preview."
         return str((await self._phone("bacy10.phone", {"action":"device","operation":"set_orb_visual","mode":mode})).get("message"))
 '''
     ast.parse(s)
@@ -641,8 +649,9 @@ class _BacyLiquidMetalPainter extends CustomPainter {
     s=gate.read_text(encoding="utf-8")
     s=once(s,'        elif op == "read_whatsapp_notifications":',r'''        elif op == "set_orb_visual":
             mode = normalized(args.get("mode"))
-            ok = mode in ("liquid", "original") and bool(re.fullmatch(
-                r"(?:switch to|show|use|open) (?:the |my )?"+mode+r"(?: metal)?(?: voice)? orb(?: mode)?(?: please| for me)?", q))
+            pattern = (r"(?:switch to|show|use|open) (?:the |my )?(?:liquid(?: metal)? )?humanoid(?: preview| mode)?(?: please| for me)?" if mode == "humanoid" else
+                r"(?:switch to|show|use|open) (?:the |my )?"+re.escape(mode)+r"(?: metal)?(?: voice)? orb(?: mode)?(?: please| for me)?")
+            ok = mode in ("liquid", "original", "humanoid") and bool(re.fullmatch(pattern, q))
         elif op == "read_whatsapp_notifications":''')
     ast.parse(s)
     gate.write_text(s,encoding="utf-8")
@@ -663,4 +672,114 @@ class OrbSwitchTest(unittest.TestCase):
         self.assertTrue(g.allow(dict(args, mode="original")))
         g.note("Switch to humanoid orb")
         self.assertFalse(g.allow(dict(args, mode="humanoid")))
+        g.note("Switch to humanoid")
+        self.assertTrue(g.allow(dict(args, mode="humanoid")))
+        self.assertFalse(g.allow(dict(args, mode="humanoid")))
+        g.note("Switch to liquid humanoid")
+        self.assertTrue(g.allow(dict(args, mode="humanoid")))
 ''',encoding="utf-8")
+
+    # Reversible preview of the floating liquid humanoid. A sculpted
+    # procedural silhouette is intentionally not labeled photorealistic.
+    s=orb.read_text(encoding="utf-8")
+    s += r'''
+
+class _BacyHumanoidPreviewPainter extends CustomPainter {
+  const _BacyHumanoidPreviewPainter({
+    required this.phase, required this.energy, required this.speaking,
+  });
+  final double phase;
+  final double energy;
+  final bool speaking;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.shortestSide < 2) return;
+    final t = phase * math.pi * 2;
+    final unit = math.min(size.width * .31, size.height * .29);
+    final bob = math.sin(t) * .045;
+    canvas.save();
+    canvas.translate(size.width * .5, size.height * .45 + bob * unit);
+    canvas.scale(unit, unit);
+    // Flowing silhouette and separate controlled head/arm motion.
+    final sway = math.sin(t * 2) * .075;
+    final chest = Path()..moveTo(-.15,-.71)
+      ..cubicTo(-.22,-.54,-.65,-.63,-.70,-.36)
+      ..cubicTo(-.75,-.15,-.86+sway,.10,-.85+sway,.42)
+      ..cubicTo(-.84+sway,.56,-.69+sway,.53,-.65+sway,.41)
+      ..cubicTo(-.57,.15,-.48,-.02,-.40,-.04)
+      ..cubicTo(-.36,.15,-.29,.35,-.31,.49)
+      ..cubicTo(-.42,.80,-.25,1.15,-.02,1.42)
+      ..cubicTo(.03,1.10,.42,.82,.32,.49)
+      ..cubicTo(.29,.32,.38,.13,.40,-.04)
+      ..cubicTo(.49,-.02,.57,.15,.65-sway,.41)
+      ..cubicTo(.69-sway,.53,.84-sway,.56,.85-sway,.42)
+      ..cubicTo(.86-sway,.10,.75,-.15,.70,-.36)
+      ..cubicTo(.65,-.63,.22,-.54,.15,-.71)..close();
+    final head = Path()..moveTo(0,-1.39)
+      ..cubicTo(-.25,-1.40,-.37,-1.24,-.34,-1.01)
+      ..cubicTo(-.31,-.82,-.16,-.67,0,-.64)
+      ..cubicTo(.16,-.67,.31,-.82,.34,-1.01)
+      ..cubicTo(.37,-1.24,.25,-1.40,0,-1.39)..close();
+
+    void metal(Path path, Rect rect, double shift) {
+      canvas.drawPath(path, Paint()..shader = LinearGradient(
+        begin: Alignment(-1, -.45 + .15*math.sin(t+shift)),
+        end: const Alignment(1,.50),
+        colors: const [Color(0xFF222A30),Color(0xFFDCE8EC),
+          Color(0xFF818D93),Color(0xFF1A2126),Color(0xFF4B5A63),
+          Color(0xFFF0F5F6),Color(0xFF39444A)],
+        stops: const [0,.18,.33,.48,.65,.83,1],
+      ).createShader(rect));
+      canvas.save();
+      canvas.clipPath(path);
+      for (var i=0; i<4; i++) {
+        final y = rect.top + rect.height*(i+1)/5;
+        final ribbon = Path()..moveTo(rect.left,y)
+          ..cubicTo(rect.center.dx-rect.width*.3,y+math.sin(t+i)*.17,
+            rect.center.dx+rect.width*.15,y-.20,rect.right,y+.13);
+        canvas.drawPath(ribbon, Paint()
+          ..style=PaintingStyle.stroke..strokeWidth=.07
+          ..color=const Color(0x77E8F3F7)
+          ..maskFilter=const MaskFilter.blur(BlurStyle.normal,.025));
+      }
+      canvas.restore();
+      canvas.drawPath(path, Paint()..style=PaintingStyle.stroke
+        ..strokeWidth=.012..color=const Color(0x889BAAB1));
+    }
+    metal(chest,const Rect.fromLTRB(-.88,-.73,.88,1.44),0);
+    canvas.save();
+    canvas.translate(math.sin(t)*.025,0);
+    canvas.rotate(math.sin(t)*.025);
+    metal(head,const Rect.fromLTRB(-.36,-1.41,.36,-.63),1);
+    final blink = math.pow(math.max(0.0, math.cos(t*3)),30).toDouble();
+    final eyeHeight = .031*(1-.92*blink);
+    final dark=Paint()..color=const Color(0xFF202A30);
+    for (final x in [-.132,.132]) {
+      canvas.drawOval(Rect.fromCenter(center:Offset(x,-1.09),
+        width:.11,height:eyeHeight),dark);
+    }
+    final mouth = speaking ? .018+.034*energy.clamp(0.0,1.8).toDouble()
+      *(.5+.5*math.sin(t*20).abs()) : .012;
+    canvas.drawOval(Rect.fromCenter(center:const Offset(0,-.83),
+      width:.12,height:mouth),dark);
+    canvas.restore();
+    for (var i=0;i<5;i++) {
+      final d=.035+(i%3)*.012;
+      final point=Offset(math.sin(t+i*1.4)*(.31+i*.09),
+        1.18+i*.11+math.sin(t+i)*.045);
+      final rect=Rect.fromCircle(center:point,radius:d);
+      canvas.drawCircle(point,d,Paint()..shader=const RadialGradient(
+        center:Alignment(-.4,-.4),
+        colors:[Color(0xFFE1EBEE),Color(0xFF7A8A91),Color(0xFF273136)],
+      ).createShader(rect));
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _BacyHumanoidPreviewPainter old) =>
+      old.phase != phase || old.energy != energy || old.speaking != speaking;
+}
+'''
+    orb.write_text(s,encoding="utf-8")
