@@ -354,16 +354,16 @@ class DocumentMessageTest(unittest.TestCase):
                                 var ok = false
                                 try {
                                     val rate = 24000
-                                    val duration = 3.6
+                                    val duration = 15.0
                                     val data = ShortArray((rate * duration).toInt())
                                     for (i in data.indices) {
                                         val t = i.toDouble() / rate
-                                        val fade = minOf(1.0, t / 0.42, (duration-t)/0.75).coerceAtLeast(0.0)
-                                        val sweep = 2.0 * Math.PI * (48.0*t + 34.0*t*t)
-                                        val glass = 2.0 * Math.PI * (180.0*t + 27.0*t*t)
-                                        val shimmer = Math.sin(2.0*Math.PI*(330.0*t+18.0*t*t))
-                                        val chimeTime = (t-2.4).coerceAtLeast(0.0)
-                                        val chime = if (t>2.4) Math.sin(2.0*Math.PI*523.25*chimeTime)*Math.exp(-3.2*chimeTime) else 0.0
+                                        val fade = minOf(1.0, t / 2.2, (duration-t)/2.0).coerceAtLeast(0.0)
+                                        val sweep = 2.0 * Math.PI * (42.0*t + 5.5*t*t)
+                                        val glass = 2.0 * Math.PI * (110.0*t + 8.0*t*t)
+                                        val shimmer = Math.sin(2.0*Math.PI*(220.0*t+9.0*t*t))
+                                        val chimeTime = (t-12.0).coerceAtLeast(0.0)
+                                        val chime = if (t>12.0) Math.sin(2.0*Math.PI*523.25*chimeTime)*Math.exp(-3.2*chimeTime) else 0.0
                                         val sample = (0.46*Math.sin(sweep) + 0.20*Math.sin(glass+0.5*Math.sin(sweep)) + 0.09*shimmer + 0.12*chime)*fade
                                         data[i] = (sample*3200.0).toInt().toShort()
                                     }
@@ -381,7 +381,7 @@ class DocumentMessageTest(unittest.TestCase):
                                     if (audio.write(data,0,data.size)>0 && bacyTransitionEpoch.get()==epoch) {
                                         audio.setVolume(0.65f)
                                         audio.play()
-                                        val end = android.os.SystemClock.elapsedRealtime()+3600
+                                        val end = android.os.SystemClock.elapsedRealtime()+15000
                                         while (bacyTransitionEpoch.get()==epoch && android.os.SystemClock.elapsedRealtime()<end) Thread.sleep(35)
                                         ok = bacyTransitionEpoch.get()==epoch
                                     }
@@ -404,6 +404,25 @@ class DocumentMessageTest(unittest.TestCase):
     s=once(s,"  String filter = '';",r'''  String filter = '';
   static const _phone = MethodChannel('bacy10/phone');
   List<String> localFiles = [];
+  String _source = 'Files';
+
+  bool _matchesSource(String name) {
+    final ext = name.toLowerCase().split('.').last;
+    switch (_source) {
+      case 'Photos': return const ['jpg','jpeg','png','webp','heic','gif'].contains(ext);
+      case 'Videos': return const ['mp4','mkv','webm','mov','3gp'].contains(ext);
+      case 'Audio': return const ['mp3','wav','m4a','aac','ogg','flac'].contains(ext);
+      case 'Documents': return const ['pdf','docx','txt','md','csv','xlsx','pptx'].contains(ext);
+      default: return true;
+    }
+  }
+
+  Future<void> _selectSource(String source) async {
+    setState(() => _source = source);
+    if (source == 'WhatsApp') { await _localAction('messageInbox'); return; }
+    if (source == 'Memory') { await _load(); return; }
+    await _browseFiles();
+  }
   bool fileLoading = false;
   String fileStatus = 'Choose a folder, then browse your files.';
 
@@ -449,7 +468,10 @@ class DocumentMessageTest(unittest.TestCase):
           .showSnackBar(const SnackBar(content: Text('Unable to preview this file.')));
     }
   }''')
-    s=once(s,"          for (final entry in visibleFacts)",r'''          const Text('MEMORY SOURCES', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600)),
+    s=once(s,"import 'package:flutter/material.dart';","import 'package:flutter/material.dart';\nimport 'dart:math' as graph_math;")
+    s=once(s,"          for (final entry in visibleFacts)",r'''          _BacyMemoryConstellation(selected: _source, factsCount: facts.length,
+            onSelect: (source) { _selectSource(source); }),
+          const Text('MEMORY SOURCES', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600)),
           const Text('Saved facts  •  Android files  •  WhatsApp notifications', style: TextStyle(color: Color(0xFFB8BFC3))),
           const SizedBox(height: 12),
           const Text('PHONE MEMORY', style: TextStyle(color: Colors.white,
@@ -469,7 +491,8 @@ class DocumentMessageTest(unittest.TestCase):
           ]),
           if (fileLoading) const LinearProgressIndicator(),
           Text(fileStatus, style: const TextStyle(color: Color(0xFFB8BFC3))),
-          for (final name in localFiles)
+          Text(_source == 'Memory' || _source == 'WhatsApp' ? 'Select a file category to explore.' : '$_source · ${localFiles.where(_matchesSource).length} in current scan', style: const TextStyle(color: Colors.white70)),
+          for (final name in (_source == 'Memory' || _source == 'WhatsApp' ? <String>[] : localFiles.where(_matchesSource)))
             ListTile(leading: const Icon(Icons.description_outlined, color: Colors.white70),
               title: Text(name, style: const TextStyle(color: Colors.white)),
               onTap: () => _previewFile(name)),
@@ -477,6 +500,101 @@ class DocumentMessageTest(unittest.TestCase):
           const Text('SAVED PERSONAL FACTS', style: TextStyle(color: Colors.white,
             fontSize: 18, fontWeight: FontWeight.w600)),
           for (final entry in visibleFacts)''')
+    s += r'''
+
+class _BacyMemoryConstellation extends StatefulWidget {
+  const _BacyMemoryConstellation({required this.selected,required this.factsCount,required this.onSelect});
+  final String selected;
+  final int factsCount;
+  final ValueChanged<String> onSelect;
+  @override
+  State<_BacyMemoryConstellation> createState()=>_BacyMemoryConstellationState();
+}
+class _BacyMemoryConstellationState extends State<_BacyMemoryConstellation> with SingleTickerProviderStateMixin {
+  late final AnimationController flow=AnimationController(vsync:this,duration:const Duration(seconds:12))..repeat();
+  static const labels=['Photos','Videos','Documents','WhatsApp','Audio','Files','Memory'];
+  static const icons=[Icons.photo_outlined,Icons.movie_outlined,Icons.description_outlined,Icons.forum_outlined,Icons.music_note_outlined,Icons.folder_outlined,Icons.memory_outlined];
+  @override
+  void dispose(){flow.dispose();super.dispose();}
+  @override
+  Widget build(BuildContext context){
+    return LayoutBuilder(builder:(context,c){
+      final w=c.maxWidth;
+      final h=graph_math.min(w*1.10,410.0);
+      final center=Offset(w/2,h/2);
+      final rx=w*.365;
+      final ry=h*.37;
+      final points=List<Offset>.generate(labels.length,(i){
+        final a=-graph_math.pi/2+i*graph_math.pi*2/labels.length;
+        return center+Offset(rx*graph_math.cos(a),ry*graph_math.sin(a));
+      });
+      return SizedBox(height:h,child:Stack(clipBehavior:Clip.none,children:[
+        Positioned.fill(child:RepaintBoundary(child:CustomPaint(painter:_BacyConstellationPainter(flow,points,center)))),
+        Positioned(left:center.dx-54,top:center.dy-37,width:108,height:74,
+          child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+            const Text('BACY 10',style:TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:17,letterSpacing:1.4)),
+            const Text('MEMORY CORE',style:TextStyle(color:Color(0xFFD3C7A6),fontSize:9,letterSpacing:1.5)),
+            Text('${widget.factsCount} saved facts',style:const TextStyle(color:Colors.white70,fontSize:10)),
+          ]))),
+        for(var i=0;i<labels.length;i++)
+          Positioned(left:points[i].dx-38,top:points[i].dy-31,width:76,height:62,
+            child:Material(color:Colors.transparent,child:InkWell(
+              borderRadius:BorderRadius.circular(13),
+              onTap:()=>widget.onSelect(labels[i]),
+              child:DecoratedBox(decoration:BoxDecoration(
+                borderRadius:BorderRadius.circular(13),
+                gradient:const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xFF343F4B),Color(0xFF101820),Color(0xFF080C11)]),
+                border:Border.all(color:widget.selected==labels[i]?const Color(0xFFE8C88C):const Color(0xFF56616C)),
+                boxShadow:[BoxShadow(color:widget.selected==labels[i]?const Color(0x55E8C88C):const Color(0x33000000),blurRadius:14)]),
+                child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
+                  Icon(icons[i],color:const Color(0xFFDCE8EF),size:21),
+                  const SizedBox(height:4),
+                  Text(labels[i],style:const TextStyle(color:Colors.white,fontSize:10)),
+                ]))))),
+      ]));
+    });
+  }
+}
+class _BacyConstellationPainter extends CustomPainter{
+  _BacyConstellationPainter(this.flow,this.points,this.center):super(repaint:flow);
+  final Animation<double> flow;
+  final List<Offset> points;
+  final Offset center;
+  @override
+  void paint(Canvas canvas,Size size){
+    final t=flow.value*graph_math.pi*2;
+    final bounds=Offset.zero&size;
+    canvas.drawRect(bounds,Paint()..shader=const RadialGradient(
+      colors:[Color(0xFF1E2B38),Color(0xFF080D14),Color(0xFF070B11)]).createShader(bounds));
+    for(var band=0;band<4;band++){
+      final path=Path();
+      for(var j=0;j<=70;j++){
+        final x=size.width*j/70;
+        final y=size.height*(.2+band*.19)+graph_math.sin(j*.10+t+band)*size.height*.07;
+        if(j==0){path.moveTo(x,y);}else{path.lineTo(x,y);}
+      }
+      canvas.drawPath(path,Paint()..color=const Color(0x164C9AC8)..style=PaintingStyle.stroke..strokeWidth=10..maskFilter=const MaskFilter.blur(BlurStyle.normal,7));
+      canvas.drawPath(path,Paint()..color=const Color(0x335E879C)..style=PaintingStyle.stroke..strokeWidth=.65);
+    }
+    for(var i=0;i<points.length;i++){
+      final p=points[i];
+      final bend=Offset((p.dx+center.dx)/2+graph_math.sin(t+i)*18,(p.dy+center.dy)/2+graph_math.cos(t+i)*13);
+      final path=Path()..moveTo(p.dx,p.dy)..quadraticBezierTo(bend.dx,bend.dy,center.dx,center.dy);
+      canvas.drawPath(path,Paint()..color=const Color(0x4464A8D1)..style=PaintingStyle.stroke..strokeWidth=4..maskFilter=const MaskFilter.blur(BlurStyle.normal,3));
+      canvas.drawPath(path,Paint()..color=const Color(0x99C4E2F2)..style=PaintingStyle.stroke..strokeWidth=.8);
+      final metric=path.computeMetrics().first;
+      final pos=metric.getTangentForOffset(metric.length*((flow.value+i*.17)%1))!.position;
+      canvas.drawCircle(pos,4,Paint()..color=const Color(0x99F7D89B)..maskFilter=const MaskFilter.blur(BlurStyle.normal,3));
+      canvas.drawCircle(pos,1.6,Paint()..color=const Color(0xFFFFE5B7));
+    }
+    canvas.drawCircle(center,55,Paint()..shader=const RadialGradient(colors:[Color(0xFF243849),Color(0xFF0B121A),Color(0x001A2634)]).createShader(Rect.fromCircle(center:center,radius:55)));
+    canvas.drawCircle(center,49,Paint()..color=const Color(0x88C1D8E5)..style=PaintingStyle.stroke..strokeWidth=.8);
+    canvas.drawArc(Rect.fromCircle(center:center,radius:55),t,graph_math.pi*.65,false,Paint()..color=const Color(0xFFD7C18E)..style=PaintingStyle.stroke..strokeWidth=1.5);
+  }
+  @override
+  bool shouldRepaint(covariant _BacyConstellationPainter old)=>old.points!=points||old.center!=center;
+}
+'''
     memory.write_text(s,encoding="utf-8")
     orb=mobile/"lib/widgets/bacy_live_orb.dart"
     s=orb.read_text(encoding="utf-8")
@@ -871,7 +989,7 @@ float liquidHeight(vec2 q){
   float t=uPhase*6.2831853;
   float energy=clamp(uEnergy,0.0,1.8);
   float speech=clamp(uSpeaking*energy,0.0,1.0);
-  float reveal=0.92+0.16*sin(t)+0.12*speech;
+  float reveal=1.12+0.10*sin(t)+0.12*speech;
   vec2 p=facePosition(q,t);
   
   float skull=bell(p,vec2(0.0,0.10),vec2(0.64,0.86));
@@ -903,11 +1021,11 @@ float liquidHeight(vec2 q){
   float ripple=sin(23.0*length(q-vec2(0.18*sin(t),-0.2))-t*4.0);
   float face= reveal*relief+0.023*flow*(1.0-0.85*skull)+0.003*flow+0.007*ripple*(1.0-0.9*skull);
   float dome=0.46*sqrt(max(0.008,1.0-dot(q,q)/0.81))+0.012*flow;
-  return mix(dome,face,smoothstep(0.0,1.0,uMode));
+  return mix(dome,face,smoothstep(0.32,0.82,uMode));
 }
 vec3 liquidWall(vec2 uv){
   float t=uPhase*6.2831853;
-  vec2 q=uv*1.76;
+  vec2 q=uv*mix(1.76,1.36,smoothstep(0.18,0.79,uMode));
   float z=liquidHeight(q);
   float delta=0.003;
   float dx=(liquidHeight(q+vec2(delta,0.0))-liquidHeight(q-vec2(delta,0.0)))/(2.0*delta);
@@ -920,8 +1038,11 @@ vec3 liquidWall(vec2 uv){
   chrome+=vec3(0.22,0.25,0.28)*smoothstep(0.70,0.99,bands);
   float diffuse=max(0.0,dot(n,normalize(vec3(-0.6,0.8,0.8))));
   float fresnel=pow(1.0-max(0.0,dot(n,view)),3.0);
-  float shade=0.68+0.32*diffuse+0.13*fresnel;
-  vec3 col=chrome*shade+vec3(0.025,0.028,0.032);
+  float shade=0.48+0.52*diffuse+0.35*fresnel;
+  float sideLight=exp(-7.0*abs(reflected.x+0.55))*max(0.0,reflected.z);
+  float coolLight=exp(-7.0*abs(reflected.x-0.55))*max(0.0,reflected.z);
+  vec3 col=chrome*shade*0.83+vec3(0.008,0.01,0.015);
+  col+=smoothstep(0.40,0.94,uMode)*(vec3(0.45,0.015,0.009)*sideLight+vec3(0.012,0.10,0.55)*coolLight);
   col*=0.88+0.20*smoothstep(-0.03,0.28,z);
   vec2 p=facePosition(q,t);
   float blink=pow(max(0.0,cos(t*2.0)),65.0);
@@ -929,8 +1050,8 @@ vec3 liquidWall(vec2 uv){
   float eyeR=bell(p,vec2(0.245,0.13),vec2(0.055,0.029));
   float pupilL=bell(p,vec2(-0.245,0.13),vec2(0.014,0.020));
   float pupilR=bell(p,vec2(0.245,0.13),vec2(0.014,0.020));
-  col*=1.0-0.50*smoothstep(0.45,0.98,uMode)*max(eyeL,eyeR)*(1.0-blink);
-  col+=1.25*smoothstep(0.52,0.98,uMode)*(1.0-blink)*(vec3(1.0,0.035,0.018)*max(0.0,eyeL-pupilL*0.8)+vec3(0.018,0.25,1.0)*max(0.0,eyeR-pupilR*0.8));
+  col*=1.0-0.50*smoothstep(0.74,0.98,uMode)*max(eyeL,eyeR)*(1.0-blink);
+  col+=1.25*smoothstep(0.78,0.98,uMode)*(1.0-blink)*(vec3(1.0,0.035,0.018)*max(0.0,eyeL-pupilL*0.8)+vec3(0.018,0.25,1.0)*max(0.0,eyeR-pupilR*0.8));
   return pow(col/(col+vec3(0.54)),vec3(0.4545));
 }
 void main() {
@@ -938,8 +1059,8 @@ void main() {
   uv.y=-uv.y;
   float a=atan(uv.y,uv.x);
   float t=uPhase*6.2831853;
-  float morph=smoothstep(0.0,1.0,uMode);
-  float edge=0.475+0.016*morph+0.004*sin(a*5.0+t);
+  float morph=smoothstep(0.18,0.72,uMode);
+  float edge=0.475+0.017*morph+0.004*sin(a*5.0+t);
   float alpha=1.0-smoothstep(edge-0.008,edge,length(uv));
   if(alpha<0.001){fragColor=vec4(0.0);return;}
   fragColor=vec4(liquidWall(uv)*alpha,alpha);
@@ -1021,8 +1142,8 @@ class _BacyVolumeState extends State<_BacyVolume> {
     if(active==null)return widget.fallback;
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0.0, end: widget.humanoid ? 1.0 : 0.0),
-      duration: const Duration(milliseconds: 3600),
-      curve: Curves.easeInOutCubic,
+      duration: const Duration(seconds: 15),
+      curve: Curves.linear,
       builder: (context, morph, _) => CustomPaint(
         painter: _BacyVolumePainter(active,widget.phase,widget.energy,morph,widget.speaking)),
     );
@@ -1056,13 +1177,13 @@ class _BacyModeDots extends StatelessWidget {
   final String mode;
   @override
   Widget build(BuildContext context) {
-    final word=mode=='humanoid' ? 'FACE' : mode=='liquid' ? 'ORB' : 'BACY';
+    final word=mode=='humanoid' ? 'BACY' : mode=='liquid' ? 'ORB' : 'BACY';
     return Semantics(label: word, child: Center(child: TweenAnimationBuilder<double>(
       key: ValueKey(word), tween: Tween<double>(begin: 0,end: 1),
-      duration: const Duration(milliseconds: 3200),
+      duration: const Duration(seconds: 15),
       builder: (context,progress,_) => CustomPaint(
         size: Size(word.length*18.0,24),
-        painter: _BacyDotPainter(word,progress)),
+        painter: _BacyDotPainter(word,((progress-.76)/.24).clamp(0.0,1.0).toDouble())),
     )));
   }
 }
