@@ -1,0 +1,75 @@
+name: BACY 10 V4.5 isolated voice reliability candidate
+on:
+  push:
+    branches: [recovery/bacy10-v45-voice-reliability]
+    paths: ['tools/bacy10_v45_voice_reliability.py','tools/bacy10_build_livekit_package.py','.github/workflows/bacy10-v45-voice-candidate.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - run: python tools/bacy10_build_livekit_package.py --output source
+      - name: Validate separate provider paths and constructor compatibility without secrets
+        working-directory: source/agent
+        run: |
+          set -euo pipefail
+          uv lock --python 3.12
+          uv sync --python 3.12 --locked
+          uv run --locked python -m compileall -q src
+          uv run --locked python - <<'PY'
+          from livekit.plugins import elevenlabs, google, silero
+          from livekit.agents import AgentSession
+          from pathlib import Path
+          s=Path('src/agent.py').read_text()
+          assert 'if not eleven_config:' in s and 'google.beta.realtime.RealtimeModel(' in s
+          assert 'elevenlabs.STT(' in s and 'elevenlabs.TTS(' in s and 'google.LLM(' in s
+          dummy='placeholder-constructor-only'
+          stt=elevenlabs.STT(model='scribe_v2_realtime',api_key=dummy,language_code='en')
+          tts=elevenlabs.TTS(model='eleven_flash_v2_5',api_key=dummy,voice_id='AAAAAAAAAAAAAAAAAAAA')
+          llm=google.LLM(model='gemini-3-flash-preview',api_key=dummy)
+          assert AgentSession(stt=stt,tts=tts,llm=llm,vad=silero.VAD.load())
+          print('Separate audio pipeline constructors passed. No live provider calls.')
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.2'
+          cache: true
+      - name: Validate Android connection and settings source
+        working-directory: source/mobile
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter analyze --no-fatal-infos
+      - name: Compile separately installable test artifact only
+        working-directory: source/mobile
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('android/app/build.gradle')
+          s=p.read_text()
+          assert s.count('applicationId = "za.co.bacy10.personalassistant"')==1
+          p.write_text(s.replace('applicationId = "za.co.bacy10.personalassistant"','applicationId = "za.co.bacy10.personalassistant.preview45"'))
+          p=Path('pubspec.yaml')
+          s=p.read_text()
+          assert s.count('version: 4.3.0+45')==1
+          p.write_text(s.replace('version: 4.3.0+45','version: 4.5.0+47'))
+          PY
+          flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BACY10-V4.5-candidate-APK
+          path: source/mobile/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 7
+          if-no-files-found: error
