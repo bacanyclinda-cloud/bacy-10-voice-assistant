@@ -129,7 +129,34 @@ def apply(root: Path):
     if len(starts) != 1:
         raise RuntimeError("Expected one actual AgentSession.start call")
     lines = source.splitlines(keepends=True)
-    lines.insert(starts[0].end_lineno,
+    # Record the actual provider boundary, not only a second RTC subscription.
+    # This observer is installed before start, only in synthetic rooms.
+    lines.insert(starts[0].lineno - 1, '''    if __import__("os").environ.get("BACY10_SYNTHETIC_RTC_DIAGNOSTICS") == "1" and ctx.room.name.startswith("bacy-v44-test-"):
+        diag_model_type = type(assistant.llm)
+        diag_original_session = diag_model_type.session
+        def diag_provider_session(model, *args, **kwargs):
+            live = diag_original_session(model, *args, **kwargs)
+            print("BACY10_V44_INGRESS provider_session_created", flush=True)
+            original_push = live.push_audio
+            total = voiced = 0
+            def observed_push(frame):
+                nonlocal total, voiced
+                result = original_push(frame)
+                total += len(frame.data)
+                voiced += sum(1 for x in frame.data if abs(x) > 200)
+                if total >= frame.sample_rate:
+                    print("BACY10_V44_INGRESS provider_samples=" + str(total) + " provider_voiced=" + str(voiced), flush=True)
+                    total = voiced = 0
+                return result
+            live.push_audio = observed_push
+            return live
+        diag_model_type.session = diag_provider_session
+        @session.on("error")
+        def diag_session_error(event):
+            print("BACY10_V44_INGRESS session_error=" + type(event.error).__name__ + " source=" + type(event.source).__name__, flush=True)
+''')
+    # Account for the additional list element, not its embedded line count.
+    lines.insert(starts[0].end_lineno + 1,
         '    print("BACY10_V44_SESSION_STARTED state=" + str(session.agent_state), flush=True)\n')
     source = "".join(lines)
     # In an explicitly isolated test room only, independently count received
