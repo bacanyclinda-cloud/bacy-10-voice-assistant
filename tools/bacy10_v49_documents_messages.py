@@ -456,7 +456,11 @@ class DocumentMessageTest(unittest.TestCase):
   }
 
   late final AnimationController _motion''')
-    s=once(s,"        final energy = userSpeaking","        _processingFeedback(thinking && !userSpeaking && !agentSpeaking);\n        final energy = userSpeaking")
+    s=once(s,"        final thinking =","        final thinking =")
+    # Insert after the complete thinking assignment, independent of later energy formatting.
+    import re
+    s, count = re.subn(r"(final thinking\s*=\s*connected\s*&&\s*session\.agent\.agentState\s*==\s*sdk\.AgentState\.thinking\s*;)", r"\1\n        _processingFeedback(thinking && !userSpeaking && !agentSpeaking);", s)
+    if count != 1: raise RuntimeError("Processing state anchor missing")
     s=once(s,"              Positioned(\n                left: 0, right: 0, bottom: 0,",r'''              Positioned(top: 0, right: 0, child: IconButton(
                 tooltip: _cuesEnabled ? 'Mute processing cues' : 'Enable processing cues',
                 onPressed: () => setState(() => _cuesEnabled = !_cuesEnabled),
