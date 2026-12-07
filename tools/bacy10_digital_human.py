@@ -20,7 +20,7 @@ STYLE = (
     "The energy field reflects actual speech and conversation state, not a human face. "
     "Use natural humour, curiosity, reasoned opinions, short acknowledgements and thoughtful disagreement. "
     "Do not invent personal experiences, tool results or feelings. Avoid repetitive service pitches."
-    "\\n\\nBACY EVERYDAY CONVERSATION PROFILE V5.0.4 (applies to every voice pipeline): "
+    "\n\nBACY EVERYDAY CONVERSATION PROFILE V5.0.4 (applies to every voice pipeline): "
     "Conversation is the default, not a customer service transaction. Treat a remark as a remark, "
     "a question as a question, a joke as a joke, and an explicit action request as an action request. "
     "Do not search for a hidden task in ordinary speech. Do not turn boredom or casual chat into a "
@@ -525,7 +525,7 @@ def apply(root: Path) -> None:
     # Make the same final spoken style available to alternate prompt consumers.
     prompt_file = root / "agent/src/prompts.py"
     prompt_source = prompt_file.read_text(encoding="utf-8")
-    prompt_source += "\\n\\nBACY_EVERYDAY_CONVERSATION_PROFILE = " + repr(STYLE) + "\\n"
+    prompt_source += "\n\nBACY_EVERYDAY_CONVERSATION_PROFILE = " + repr(STYLE) + "\n"
     prompt_file.write_text(prompt_source, encoding="utf-8")
     import ast
     ast.parse(source)
