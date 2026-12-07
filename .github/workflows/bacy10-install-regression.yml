@@ -1,0 +1,63 @@
+name: BACY Android 16 installation regression
+on:
+  push:
+    branches: [work/bacy-interface-refresh]
+    paths: ['.github/workflows/bacy10-install-regression.yml']
+permissions:
+  contents: read
+jobs:
+  inspect-released-apks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download the actual published APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p old new previous
+          gh release download bacy10-v4.3.1-preview-47586063247 -p '*.apk' -D old
+          gh release download bacy10-v5-energy-preview-47858936982 -p '*.apk' -D previous
+          gh release download bacy10-v501-universal-preview-47867899968 -p '*.apk' -p 'SHA256.txt' -D new
+          (cd new && sha256sum -c SHA256.txt)
+      - name: Compare actual manifest identities and signing
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)"
+          for apk in old/*.apk previous/*.apk new/*.apk; do
+            echo "==== $apk ===="
+            "$tools/apksigner" verify --verbose --print-certs "$apk"
+            "$tools/aapt" dump badging "$apk" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:)'
+            "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -E 'E: (provider|permission|uses-sdk)|A: android:(authorities|name|sharedUserId|extractNativeLibs)' > "$apk.manifest.txt"
+            grep -A 4 -E 'E: (provider|permission)' "$apk.manifest.txt" || true
+            "$tools/zipalign" -c -P 16 4 "$apk" || echo "16 KiB ZIP alignment check needs attention: $apk"
+          done
+          python - <<'PY'
+          import glob,re
+          for older in glob.glob("old/*.manifest.txt")+glob.glob("previous/*.manifest.txt"):
+              for newer in glob.glob("new/*.manifest.txt"):
+                  def authorities(path):
+                      return set(re.findall(r'android:authorities[^=]*="([^"]+)"',open(path).read()))
+                  print("Shared provider authorities",older,newer,sorted(authorities(older)&authorities(newer)))
+          PY
+      - run: sudo chmod a+rw /dev/kvm
+      - name: Install previous versions then reproduce exact V5.0.1 installation on Android 16
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash -c 'set -e; adb install old/*.apk; adb install previous/*.apk; adb install new/*.apk; adb shell pm path za.co.bacy10.personalassistant.preview501; adb shell monkey -p za.co.bacy10.personalassistant.preview501 -c android.intent.category.LAUNCHER 1'
+      - name: Preserve manifest comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-manifest-comparison
+          path: |
+            old/*.manifest.txt
+            previous/*.manifest.txt
+            new/*.manifest.txt
+          if-no-files-found: warn
