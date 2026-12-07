@@ -1,16 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'bacy_nuance_bridge.dart';
 
 class BacyPhoneCommand {
   static Future<bool> Function()? openMemoryPanel;
   static const phone = MethodChannel('bacy10/phone');
   static const assistant = MethodChannel('bacy10/assistant');
-  static Future<void> nuance() async {
-    BacyNuanceBridge.install();
-    await assistant.invokeMethod<String>('pauseWake');
-    await phone.invokeMethod<String>('deviceAction', {'action':'nuance_live'});
-  }
   static Future<String> device(String action, [Map<String,Object> args=const {}]) async =>
     await phone.invokeMethod<String>('deviceAction', {'action':action,...args}) ?? 'No Android result.';
   static Future<String> run(String input) async {
