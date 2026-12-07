@@ -345,7 +345,7 @@ def apply(root: Path) -> None:
     code = native.read_text(encoding="utf-8")
     code = once(code, '    private fun bacyFiles(query: String): List<BacyFile> {', '''    private fun bacyAllFilesAllowed(): Boolean =
         android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()
-    private fun bacySharedFiles(query: String): List<BacyFile> {
+    private fun bacySharedFiles(query: String, mimePrefix: String = ""): List<BacyFile> {
         val roots = android.os.Environment.getExternalStorageDirectory().let { arrayListOf(it) }
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             val manager = getSystemService(android.os.storage.StorageManager::class.java)
@@ -376,6 +376,7 @@ def apply(root: Path) -> None:
                 } else if (f.isFile && f.canRead() && f.name.contains(query, ignoreCase=true)) {
                     val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(
                         f.extension.lowercase(java.util.Locale.ROOT)) ?: "application/octet-stream"
+                    if (mimePrefix.isNotEmpty() && !mime.startsWith(mimePrefix)) continue
                     val item = BacyFile(f.name, mime, android.net.Uri.fromFile(f))
                     if (f.name.equals(query, ignoreCase=true) && exact.size < 30) exact.add(item)
                     else if (partial.size < 30) partial.add(item)
@@ -634,7 +635,7 @@ def apply(root: Path) -> None:
  <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
  <meta-data android:name="android.accessibilityservice" android:resource="@xml/bacy_local_navigation" />
  </service>
- <activity android:name="{package_name}.BacyScreenVoiceActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Translucent" android:excludeFromRecents="true" />
+ <activity android:name="{package_name}.BacyScreenVoiceActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" />
  </application>''')
     manifest.write_text(xml,encoding="utf-8")
     code=native.read_text(encoding="utf-8")
@@ -646,7 +647,7 @@ def apply(root: Path) -> None:
                                 "find_videos" -> {
                                     if (!bacyAllFilesAllowed() && bacyFolder()==null) "File access is not granted."
                                     else {
-                                        val files=bacyFiles("").filter{it.mime.startsWith("video/")}
+                                        val files=if(bacyAllFilesAllowed()) bacySharedFiles("", "video/") else bacyFiles("").filter{it.mime.startsWith("video/")}
                                         if(files.isEmpty()) "No videos in this bounded scan."
                                         else "Video files: "+files.joinToString(", "){it.name}
                                     }
@@ -671,6 +672,46 @@ def apply(root: Path) -> None:
                                     service?.screenAction(action,value) ?: "Enable BACY screen voice control in Accessibility first."
                                 }
                                 "local_navigation" -> {''')
+    code=once(code,'                            val message: String = when (action) {','''                            if (action == "edit_shared_file" || action == "delete_shared_file") {
+                                val name=call.argument<String>("query").orEmpty().trim()
+                                if(name.isEmpty() || name.length>180 || name.contains("/") || name=="*" || name.equals("everything",true) || name.equals("all files",true)) {
+                                    result.error("EXACT_FILE_REQUIRED","Choose one exact filename.",null)
+                                    return@setMethodCallHandler
+                                }
+                                Thread {
+                                    try {
+                                        if(!bacyAllFilesAllowed()) throw SecurityException("Grant shared file access first.")
+                                        val matches=bacyFiles(name).filter{it.name.equals(name,true)&&it.uri.scheme=="file"}
+                                        runOnUiThread {
+                                            if(matches.size!=1) result.error("FILE_MATCH","Choose one uniquely matching shared file.",null)
+                                            else {
+                                                val item=matches.single()
+                                                val f=java.io.File(item.uri.path!!)
+                                                if(action=="edit_shared_file") {
+                                                    try {
+                                                        val uri=androidx.core.content.FileProvider.getUriForFile(this,packageName+".bacy.sharedfiles",f)
+                                                        val edit=android.content.Intent(android.content.Intent.ACTION_EDIT).setDataAndType(uri,item.mime)
+                                                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                                        startActivity(android.content.Intent.createChooser(edit,"Edit "+item.name))
+                                                        result.success("Opened editor selection. Save your changes in the editor.")
+                                                    }catch(_:Exception){result.error("EDIT_FAILED","No compatible editor for this file.",null)}
+                                                } else {
+                                                    android.app.AlertDialog.Builder(this).setTitle("Delete this file permanently?")
+                                                        .setMessage(f.absolutePath)
+                                                        .setNegativeButton("Cancel"){_,_->result.success("Deletion cancelled.")}
+                                                        .setOnCancelListener{result.success("Deletion cancelled.")}
+                                                        .setPositiveButton("Delete"){_,_->
+                                                            if(bacyAllFilesAllowed() && f.isFile && f.delete())result.success("Deleted "+item.name)
+                                                            else result.error("DELETE_FAILED","The file could not be deleted.",null)
+                                                        }.show()
+                                                }
+                                            }
+                                        }
+                                    }catch(_:Exception){runOnUiThread{result.error("FILE_ACCESS","Shared file permission missing or file inaccessible.",null)}}
+                                }.start()
+                                return@setMethodCallHandler
+                            }
+                            val message: String = when (action) {''')
     code=code.replace("Enable BACY local navigation if desired. It does not read screen contents.","Enable BACY screen voice control, then assign its Android accessibility shortcut. Screen actions run locally after your command.")
     code=code.replace('val on = call.argument<Boolean>("enabled") == true','val on = call.argument<Boolean>("enabled") ?: throw IllegalArgumentException("Specify flashlight on or off.")')
     code=code.replace('camera.setTorchMode(flash, on)','''try { camera.setTorchMode(flash, on) }
