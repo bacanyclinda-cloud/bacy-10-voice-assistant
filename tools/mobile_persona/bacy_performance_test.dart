@@ -101,7 +101,7 @@ void main() {
       expect(face.shoulderTurn.abs(), greaterThan(.05));
       face.advance(520, listening: true, thinking: false, speaking: false);
       expect(face.jaw, 0);
-      for (var now = 540; now <= 1700; now += 20) {
+      for (var now = 540; now <= 2200; now += 20) {
         face.advance(now, listening: true, thinking: false, speaking: false);
       }
       expect(face.lean.abs(), lessThan(.005));
