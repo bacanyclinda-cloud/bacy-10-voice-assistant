@@ -1,7 +1,7 @@
 name: BACY 10 V4.5 isolated voice reliability candidate
 on:
   push:
-    branches: [recovery/bacy10-v45-voice-reliability, recovery/bacy10-pairing-and-digital-human]
+    branches: [work/bacy-live-performance]
     paths: ['tools/bacy10_digital_human.py','tools/mobile_persona/**','tools/bacy10_pairing_recovery.py','tools/bacy10_v35_provider_settings_upgrade.py','tools/bacy10_v45_voice_reliability.py','tools/bacy10_v46_action_guard.py','tools/bacy10_v47_interface.py','tools/bacy10_v48_phone_workspace.py','tools/bacy10_v49_documents_messages.py','tools/bacy10_build_livekit_package.py','.github/workflows/bacy10-v45-voice-candidate.yml','src/lib/bacy-web-search.server.ts','src/lib/bacy.functions.ts','src/test/bacy-web-search.test.ts']
 permissions:
   contents: read
@@ -65,16 +65,16 @@ jobs:
           p=Path('android/app/build.gradle')
           s=p.read_text()
           assert s.count('applicationId = "za.co.bacy10.personalassistant"')==1
-          p.write_text(s.replace('applicationId = "za.co.bacy10.personalassistant"','applicationId = "za.co.bacy10.personalassistant.preview494"'))
+          p.write_text(s.replace('applicationId = "za.co.bacy10.personalassistant"','applicationId = "za.co.bacy10.personalassistant.preview495"'))
           p=Path('pubspec.yaml')
           s=p.read_text()
           assert s.count('version: 4.3.0+45')==1
-          p.write_text(s.replace('version: 4.3.0+45','version: 4.9.4+53'))
+          p.write_text(s.replace('version: 4.3.0+45','version: 4.9.5+54'))
           PY
           flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
-          name: BACY10-V4.9.4-candidate-APK
+          name: BACY10-V4.9.5-portrait-preview-APK
           path: source/mobile/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 7
           if-no-files-found: error
