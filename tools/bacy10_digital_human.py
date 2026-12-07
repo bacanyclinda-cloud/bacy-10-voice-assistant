@@ -160,10 +160,12 @@ def apply(root: Path) -> None:
             rows.append(bytes(row))
         def chunk(kind, data):
             return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
-        return b"\\x89PNG\\r\\n\\x1a\\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",n,n,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(b"".join(rows)))+chunk(b"IEND",b"")
+        return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",n,n,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(b"".join(rows)))+chunk(b"IEND",b"")
     for density, n in {"mdpi":48,"hdpi":72,"xhdpi":96,"xxhdpi":144,"xxxhdpi":192}.items():
         icon = mobile / "android/app/src/main/res" / f"mipmap-{density}" / "ic_launcher.png"
-        icon.write_bytes(pulse_png(n))
+        png = pulse_png(n)
+        assert png.startswith(bytes.fromhex("89504e470d0a1a0a")), "Invalid generated launcher PNG"
+        icon.write_bytes(png)
     for name, destination in (
         ("bacy_live_portrait.dart", lib / "widgets"),
         ("bacy_performance.dart", lib / "support"),
