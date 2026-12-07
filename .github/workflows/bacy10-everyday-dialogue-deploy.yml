@@ -1,4 +1,4 @@
-name: BACY 10 everyday dialogue - existing agent deployment
+name: BACY 10 live Android tool awareness repair
 on:
   push:
     branches: [work/bacy-interface-refresh]
@@ -24,11 +24,12 @@ jobs:
         run: |
           set -euo pipefail
           python tools/bacy10_build_livekit_package.py --output source
+          python tools/bacy10_live_control_repair.py source
           cd source/agent
           uv lock --python 3.12
           uv sync --python 3.12 --locked
           uv run --locked python -m compileall -q src
-          for test in test_phone_action_gate.py test_v47_interface.py test_v48_workspace.py test_v49_documents_messages.py; do
+          for test in test_phone_action_gate.py test_v47_interface.py test_v48_workspace.py test_v49_documents_messages.py test_v50_orb_switch.py test_live_control_repair.py; do
             test -f tests/$test
             PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p "$test"
           done
@@ -45,6 +46,9 @@ jobs:
           assert "This profile governs delivery, not permissions" in agent
           assert "instructions=session_instructions" in agent
           assert "action_gate" in agent
+          assert "BACY LIVE PHONE CAPABILITIES V5.0.6" in agent
+          phone = Path("src/phone_tools.py").read_text()
+          assert all(name in phone for name in ("open_my_memory_panel", "navigate_phone", "check_phone_file_access", "list_phone_photo_names", "scroll_phone_screen", "select_phone_screen_item", "type_phone_screen_text"))
           ast.parse(agent)
           ast.parse(prompts)
           print("Everyday style is wired into session instructions; prompt and consent checks passed.")
