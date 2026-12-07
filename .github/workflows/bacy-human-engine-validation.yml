@@ -1,0 +1,62 @@
+name: BACY human engine validation
+on:
+  push:
+    branches: [work/bacy-nuance-research]
+    paths: [.github/workflows/bacy-human-engine-validation.yml, tools/bacy-nuance-lab.mjs, tools/bacy-nuance-lab.test.mjs, tools/mobile_persona/bacy_performance.dart, tools/mobile_persona/bacy_performance_test.dart]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test tools/bacy-nuance-lab.test.mjs
+  token-configuration:
+    if: github.ref == 'refs/heads/work/bacy-nuance-research'
+    runs-on: ubuntu-latest
+    environment: bacy-nuance-lab
+    timeout-minutes: 2
+    steps:
+      - name: Validate token configuration without starting a call
+        env:
+          NUANCE_API_KEY: ${{ secrets.NUANCE_API_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          const key = process.env.NUANCE_API_KEY;
+          if (!key?.startsWith("nk_")) process.exit(1);
+          const headers = {Authorization:"Bearer "+key,"Content-Type":"application/json"};
+          const call = async (path, body) => {
+            const r = await fetch("https://api.nuancelabs.ai"+path,{headers,method:body?"POST":"GET",...(body?{body:JSON.stringify(body)}:{}),redirect:"error",signal:AbortSignal.timeout(15000)});
+            if (!r.ok) throw Error("HTTP "+r.status);
+            return r.json();
+          };
+          try {
+            const u = await call("/usage");
+            if (!(u.available_credits>0 && u.active_sessions===0)) throw Error("No capacity or active conversation");
+            const t = await call("/session-tokens",{end_user_id:"bacy-local-lab",interface_setup:{video:{input:{camera:false}}}});
+            if (typeof t.token!=="string" || !t.token.startsWith("st_")) throw Error("Unexpected token response");
+            if (Array.isArray(t.warnings) && t.warnings.length) throw Error("Provider returned configuration warnings");
+            console.log("Camera-disabled session token accepted. Token not logged or used; no conversation created.");
+          } catch(e) { console.log(e.message);process.exit(1); }
+          JS
+  android-performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.2'
+          cache: true
+      - run: python tools/bacy10_build_livekit_package.py --output source
+      - working-directory: source/mobile
+        run: |
+          flutter pub get
+          flutter test test/bacy_performance_test.dart test/bacy_face_surface_test.dart
