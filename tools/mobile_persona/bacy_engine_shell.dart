@@ -11,8 +11,20 @@ class BacyEngineShell extends StatefulWidget {
   State<BacyEngineShell> createState()=>_BacyEngineShellState();
 }
 
-class _BacyEngineShellState extends State<BacyEngineShell> {
+class _BacyEngineShellState extends State<BacyEngineShell> with WidgetsBindingObserver {
   bool memoryOpen=false;
+  bool? filesGranted;
+  Future<void> refreshAccess() async {
+    if(defaultTargetPlatform!=TargetPlatform.android)return;
+    try{
+      final value=await BacyPhoneCommand.phone.invokeMethod<bool>('workspaceAllFilesStatus');
+      if(mounted)setState(()=>filesGranted=value);
+    }catch(_){if(mounted)setState(()=>filesGranted=null);}
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed)refreshAccess();
+  }
   late final Future<bool> Function() openMemory = _openMemory;
 
   Future<bool> _openMemory() async {
@@ -29,6 +41,8 @@ class _BacyEngineShellState extends State<BacyEngineShell> {
   @override
   void initState(){
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    refreshAccess();
     bacyOpenMemoryPanel=openMemory;
     BacyPhoneCommand.openMemoryPanel=openMemory;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -44,6 +58,7 @@ class _BacyEngineShellState extends State<BacyEngineShell> {
   void dispose(){
     if(identical(bacyOpenMemoryPanel,openMemory))bacyOpenMemoryPanel=null;
     if(identical(BacyPhoneCommand.openMemoryPanel,openMemory))BacyPhoneCommand.openMemoryPanel=null;
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -66,6 +81,14 @@ class _BacyEngineShellState extends State<BacyEngineShell> {
     color:const Color(0xff111418),
     child:Column(children:[
       Expanded(child:widget.child),
+      if(defaultTargetPlatform==TargetPlatform.android) InkWell(
+        onTap:() async {await BacyPhoneCommand.permissions(context);await refreshAccess();},
+        child:Padding(padding:const EdgeInsets.symmetric(vertical:5,horizontal:14),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+          Icon(filesGranted==true?Icons.check_circle_outline:Icons.info_outline,size:13,color:filesGranted==true?const Color(0xff9fc9ae):const Color(0xffd8b68a)),
+          const SizedBox(width:6),
+          Flexible(child:Text(filesGranted==true?'Shared files connected':filesGranted==false?'All-files access not enabled':'File access not checked',style:const TextStyle(fontSize:11,color:Color(0xffb9c2cc)))),
+        ])),
+      ),
       SafeArea(top:false,child:Container(
         decoration:const BoxDecoration(
           color:Color(0xff1b2026),
