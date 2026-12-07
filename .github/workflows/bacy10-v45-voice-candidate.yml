@@ -65,7 +65,7 @@ jobs:
           p=Path('android/app/build.gradle')
           s=p.read_text()
           assert s.count('applicationId = "za.co.bacy10.personalassistant"')==1
-          p.write_text(s.replace('applicationId = "za.co.bacy10.personalassistant"','applicationId = "za.co.bacy10.personalassistant.preview45"'))
+          p.write_text(s.replace('applicationId = "za.co.bacy10.personalassistant"','applicationId = "za.co.bacy10.personalassistant.preview492"'))
           p=Path('pubspec.yaml')
           s=p.read_text()
           assert s.count('version: 4.3.0+45')==1
