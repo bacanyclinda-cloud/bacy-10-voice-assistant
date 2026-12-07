@@ -10,7 +10,7 @@ def install_agent(root):
         # not by screen content, tool output or a model-generated plan.
         original=self.text
         parts=re.split(r"\s+(?:and then|then|and)\s+", original)
-        if len(parts)==1:
+        if len(parts)==1 or not re.match(r"^(?:set (?:my |the )?(?:media|notifications?|ring|alarm) volume|(?:turn|set) (?:my |the )?(?:media|notifications?|ring|alarm) volume|set (?:screen )?brightness|set screen timeout|(?:turn|switch) (?:on|off) (?:my |the )?(?:torch|flashlight)|(?:turn|switch) (?:my |the )?(?:torch|flashlight) (?:on|off)|check (?:my |the )?(?:battery|device status|storage|headphones|audio|brightness|screen timeout|connectivity|volume))\b",parts[0]):
             return self._allow_single(args)
         if len(parts)>3 or any(not p.strip() for p in parts):
             return False
