@@ -1,4 +1,4 @@
-name: BACY 10 noise resilience and live phone repair
+name: BACY 10 live accessibility and noise resilience
 on:
   push:
     branches: [work/bacy-interface-refresh]
@@ -26,11 +26,12 @@ jobs:
           python tools/bacy10_build_livekit_package.py --output source
           python tools/bacy10_live_control_repair.py source
           python tools/bacy10_noise_repair.py source
+          python tools/bacy10_screen_access_upgrade.py source agent
           cd source/agent
           uv lock --python 3.12
           uv sync --python 3.12 --locked
           uv run --locked python -m compileall -q src
-          for test in test_phone_action_gate.py test_v47_interface.py test_v48_workspace.py test_v49_documents_messages.py test_v50_orb_switch.py test_live_control_repair.py test_noise_repair_config.py; do
+          for test in test_phone_action_gate.py test_v47_interface.py test_v48_workspace.py test_v49_documents_messages.py test_v50_orb_switch.py test_live_control_repair.py test_noise_repair_config.py test_screen_access_upgrade.py; do
             test -f tests/$test
             PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p "$test"
           done
