@@ -274,6 +274,20 @@ def apply(root: Path) -> None:
 
     apply_bacy_visual_theme(lib)
     apply_workspace_ui(lib)
+    # Replace the portrait at its two real app call sites, after workspace assembly.
+    copyfile(FILES / "bacy_energy.dart", lib / "widgets" / "bacy_energy.dart")
+    for screen in ("agent_screen.dart", "welcome_screen.dart"):
+        path = lib / "screens" / screen
+        source = path.read_text(encoding="utf-8")
+        source = source.replace("../widgets/bacy_live_portrait.dart", "../widgets/bacy_energy.dart")
+        source = source.replace("BacyLivePortrait(", "BacyEnergy(")
+        path.write_text(source, encoding="utf-8")
+    controls = lib / "widgets/control_bar.dart"
+    controls.write_text(controls.read_text(encoding="utf-8").replace("'Avatar' : 'Text'", "'Energy' : 'Text'"), encoding="utf-8")
+    ctrl = lib / "controllers/app_ctrl.dart"
+    ctrl.write_text(ctrl.read_text(encoding="utf-8").replace(
+        "BACY displays the built-in avatar automatically.",
+        "BACY uses its live energy field; no portrait is displayed."), encoding="utf-8")
 
     for name in ("agent.py", "prompts.py"):
         path = root / "agent/src" / name
