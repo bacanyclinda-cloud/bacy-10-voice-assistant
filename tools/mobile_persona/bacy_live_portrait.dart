@@ -48,6 +48,7 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   Future<void> _audioUpdates = Future<void>.value();
   bool _picking = false, _memoryOpen = false, _speaking = false;
   bool _reduceMotion = false;
+  bool _initialPortraitRead = false;
 
   @override
   void initState() {
@@ -109,6 +110,9 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
       }
     } finally {
       _picking = false;
+      if (!choose && mounted && !_initialPortraitRead) {
+        setState(() => _initialPortraitRead = true);
+      }
     }
   }
 
@@ -295,7 +299,14 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (photo == null)
+          if (photo == null && !_initialPortraitRead)
+            const Center(
+              child: CircularProgressIndicator(
+                color: Colors.white60,
+                strokeWidth: 1.6,
+              ),
+            )
+          else if (photo == null)
             Center(
               child: TextButton.icon(
                 onPressed: () => _readPortrait(choose: true),
