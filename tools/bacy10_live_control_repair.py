@@ -13,6 +13,9 @@ PROFILE = (
     "For exact document text use read_my_phone_text_file; for videos list_phone_videos or open_phone_video. "
     "For a photo inventory use list_phone_photo_names, which on V5.0.6 searches JPEG filenames only, not pixels. "
     "For scroll, select or type requests use the dedicated screen tools; Android accessibility and an eligible foreground screen are required. "
+    "For Bluetooth, Wi-Fi, internet, brightness, sound, location, GPS, battery saver, NFC, airplane mode, apps and accessibility, "
+    "call open_device_settings with the corresponding supported section. For turn on/off Bluetooth or other protected toggles, "
+    "open the exact settings page and explain the owner must change the switch; never say the radio changed. "
     "For torch, alarm, timer, media, volume, settings, drafts and memory use your registered phone tools. "
     "Do not answer that you cannot perform a supported explicit request before attempting the tool. "
     "Use actual returned result or error, never invent success or a disconnected state. "
@@ -53,7 +56,7 @@ def install(root):
     s = replace_once(s, 'memory(?: panel| screen| workspace| visuali[sz]ation| space| core)?',
         '(?:memory(?: panel| screen| workspace| visuali[sz]ation| space| core)?|memo(?:ry)? panel)')
     s = replace_once(s, '            if op == "find_files" and term == "*":',
-        '''            if op == "find_files" and term == ".jpg":
+        '''            if op == "find_files" and str(args.get("query", "")).strip().casefold() == ".jpg":
                 ok = bool(re.fullmatch(r"(?:photos[ ,]+)?(?:check|show|list|find|view|browse|search for|look at) (?:me )?(?:my |the )?(?:photos(?: images)?|images|pictures)(?: in (?:my |the )?files)?", q))
             if op == "find_files" and term == "*":''')
     s = replace_once(s, '        elif op == "open_memory_panel":', '''        elif op == "screen_scroll":
@@ -68,6 +71,30 @@ def install(root):
         elif op == "open_memory_panel":''')
     s = replace_once(s, '"alarm": r"^(?:set|create|add) (?:an? )?alarm\\b"',
         '"alarm": r"^(?:set(?: up)?|create|add) (?:an? )?alarm\\b"')
+    s = replace_once(s, '        elif op == "open_memory_panel":', r'''        elif op == "settings":
+            sections = {
+                "wifi": ("wifi", "wi-fi", "wireless", "internet"),
+                "bluetooth": ("bluetooth", "blue tooth"),
+                "sound": ("sound", "volume", "audio"),
+                "display": ("display", "brightness", "screen brightness"),
+                "location": ("location", "gps"),
+                "apps": ("apps", "applications", "app management"),
+                "battery": ("battery", "battery saver", "power saving", "power saving mode"),
+                "nfc": ("nfc",),
+                "airplane": ("airplane", "airplane mode", "flight mode", "aeroplane mode"),
+                "accessibility": ("accessibility",),
+                "": ("settings", "phone settings", "android settings", "system settings"),
+            }
+            section = normalized(args.get("section"))
+            aliases = {"wi-fi":"wifi", "internet":"wifi", "volume":"sound", "brightness":"display", "gps":"location"}
+            section = aliases.get(section, section)
+            names = sections.get(section, ())
+            phrase = re.sub(r"(?:,? (?:please|for me|now|on my phone))+$", "", q)
+            targets = "(?:" + "|".join(re.escape(name) for name in names) + ")"
+            open_pattern = r"(?:open|show|go to|take me to|bring up) (?:the |my )?" + targets + r"(?: settings)?"
+            toggle_pattern = r"(?:(?:turn|switch) (?:on|off) |(?:enable|disable) )" + targets + r"|(?:turn|switch) " + targets + r" (?:on|off)"
+            ok = bool(names and (re.fullmatch(open_pattern, phrase) or (section in ("wifi", "bluetooth", "location", "battery", "nfc", "airplane") and re.fullmatch(toggle_pattern, phrase))))
+        elif op == "open_memory_panel":''')
     save_python(gate, s)
     phone = src / "phone_tools.py"
     s = phone.read_text(encoding="utf-8")
@@ -76,6 +103,7 @@ def install(root):
             self.scroll_phone_screen,
             self.select_phone_screen_item,
             self.type_phone_screen_text,""")
+    s = replace_once(s, 'Open system settings for WiFi, Bluetooth, sound, display, location, apps, battery, NFC and more. Protected toggles need owner confirmation.', 'Open the exact system settings page. Supported sections: wifi, bluetooth, sound, display, location, apps, battery, nfc, airplane, accessibility or empty for general settings. For explicit turn on/off Bluetooth, WiFi, GPS, battery saver, NFC or airplane mode, open the matching page; the owner must toggle the switch. Do not claim it changed.')
     s += '''
     @function_tool()
     async def list_phone_photo_names(self, context: RunContext) -> str:
@@ -122,6 +150,14 @@ class LiveControlRepairTest(unittest.TestCase):
             ("Select Facebook", {"operation":"screen_select","label":"Facebook"}),
             ("Type hello", {"operation":"screen_type","text":"hello"}),
             ("Set up an alarm", {"operation":"alarm","hour":7,"minute":0}),
+            ("Open Bluetooth", {"operation":"settings","section":"bluetooth"}),
+            ("Turn on Bluetooth", {"operation":"settings","section":"bluetooth"}),
+            ("Turn Bluetooth off", {"operation":"settings","section":"bluetooth"}),
+            ("Open Wi-Fi settings", {"operation":"settings","section":"wifi"}),
+            ("Open brightness settings", {"operation":"settings","section":"display"}),
+            ("Enable battery saver", {"operation":"settings","section":"battery"}),
+            ("Open accessibility", {"operation":"settings","section":"accessibility"}),
+            ("Go to settings", {"operation":"settings","section":""}),
         ]
         for phrase, args in cases:
             with self.subTest(phrase=phrase):
@@ -142,6 +178,15 @@ class LiveControlRepairTest(unittest.TestCase):
         g.clear()
         g.note("Select Facebook")
         self.assertFalse(g.allow({"action":"device","operation":"screen_select","label":"Send"}))
+        g.clear()
+        g.note("Turn on Bluetooth")
+        self.assertFalse(g.allow({"action":"device","operation":"settings","section":"wifi"}))
+        g.clear()
+        g.note("Do not turn on Bluetooth")
+        self.assertFalse(g.allow({"action":"device","operation":"settings","section":"bluetooth"}))
+        g.clear()
+        g.note("What is Bluetooth?")
+        self.assertFalse(g.allow({"action":"device","operation":"settings","section":"bluetooth"}))
 ''')
 
 if __name__ == "__main__":
