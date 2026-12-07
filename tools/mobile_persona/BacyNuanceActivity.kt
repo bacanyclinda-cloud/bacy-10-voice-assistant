@@ -65,11 +65,15 @@ class BacyNuanceActivity : Activity() {
             .setNegativeButton("Deny") { _,_->decline(id,"Owner declined.");reviewing=false}
             .setPositiveButton("Approve") { _,_->
                 if(!active || !trustedPage()){decline(id,"App is not active.");reviewing=false}
-                else channel.invokeMethod("ownerApprovedTool",mapOf("name" to name,"args" to map),object:MethodChannel.Result {
-                    override fun success(result:Any?){sendResult(id,result);reviewing=false}
-                    override fun error(code:String,message:String?,details:Any?){decline(id,"BACY tool failed.");reviewing=false}
-                    override fun notImplemented(){decline(id,"BACY bridge unavailable.");reviewing=false}
-                })
+                else web.evaluateJavascript("window.bacyToolPending?.("+JSONObject.quote(id)+") === true"){ pending ->
+                    if(pending!="true" || !active || !trustedPage()){
+                        decline(id,"The request expired.");reviewing=false
+                    }else channel.invokeMethod("ownerApprovedTool",mapOf("name" to name,"args" to map),object:MethodChannel.Result {
+                        override fun success(result:Any?){sendResult(id,result);reviewing=false}
+                        override fun error(code:String,message:String?,details:Any?){decline(id,"BACY tool failed.");reviewing=false}
+                        override fun notImplemented(){decline(id,"BACY bridge unavailable.");reviewing=false}
+                    })
+                }
             }.setOnCancelListener { decline(id,"Owner cancelled.");reviewing=false }.create()
         dialog?.show()
     }
