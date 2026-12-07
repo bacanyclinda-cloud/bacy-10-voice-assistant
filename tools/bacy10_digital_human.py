@@ -139,6 +139,31 @@ def apply(root: Path) -> None:
             raise ValueError("Invalid Android launcher artwork")
         icon = mobile / "android/app/src/main/res" / f"mipmap-{density}" / "ic_launcher.png"
         icon.write_bytes(raw)
+    # Render a new, original launcher mark: an angular sound pulse on graphite.
+    import math
+    import struct
+    import zlib
+    def pulse_png(n):
+        points = [(0.14,0.50),(0.29,0.50),(0.38,0.24),(0.50,0.76),
+                  (0.63,0.34),(0.72,0.50),(0.86,0.50)]
+        def distance(x,y,a,b):
+            dx,dy=b[0]-a[0],b[1]-a[1]
+            t=max(0,min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy)))
+            return math.hypot(x-a[0]-t*dx,y-a[1]-t*dy)
+        rows=[]
+        for y in range(n):
+            row=bytearray([0])
+            for x in range(n):
+                d=min(distance((x+.5)/n,(y+.5)/n,a,b) for a,b in zip(points,points[1:]))
+                mix=max(0,min(1,(.035-d)*n+.5))
+                row.extend(round(bg+(fg-bg)*mix) for bg,fg in zip((11,20,21),(129,236,210)))
+            rows.append(bytes(row))
+        def chunk(kind, data):
+            return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
+        return b"\\x89PNG\\r\\n\\x1a\\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",n,n,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(b"".join(rows)))+chunk(b"IEND",b"")
+    for density, n in {"mdpi":48,"hdpi":72,"xhdpi":96,"xxhdpi":144,"xxxhdpi":192}.items():
+        icon = mobile / "android/app/src/main/res" / f"mipmap-{density}" / "ic_launcher.png"
+        icon.write_bytes(pulse_png(n))
     for name, destination in (
         ("bacy_live_portrait.dart", lib / "widgets"),
         ("bacy_performance.dart", lib / "support"),
