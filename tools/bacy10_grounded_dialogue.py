@@ -48,10 +48,10 @@ def install(root):
                 print("BACY_PHONE_OUTCOME rpc_failed", flush=True)
                 return {"ok": False, "code": "PHONE_RPC_FAILED", "message": "The Android command did not return a valid result. Reconnect BACY and check that the installed app supports this command. No successful action was verified."}
             raise ToolError("The phone could not complete that action: " + str(exc)) from exc''')
-    s=replace_once(s,'                raise ValueError("Invalid phone response.")\n            return value','''                raise ValueError("Invalid phone response.")
-            if method == "bacy10.phone":
-                print("BACY_PHONE_OUTCOME android_result_received", flush=True)
-            return value''')
+    # Mark received results at the transport boundary rather than depend on
+    # the exact validation code introduced by earlier upgrades.
+    anchor="            value = json.loads(response)"
+    s=replace_once(s,anchor,anchor+'\n            if method == "bacy10.phone":\n                print("BACY_PHONE_OUTCOME android_result_received", flush=True)')
     save_python(phone,s)
 
     save_python(root/"agent/tests/test_grounded_dialogue.py",'''import ast
