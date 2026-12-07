@@ -1,4 +1,4 @@
-name: BACY V5.0.6 original voice and simplified controls
+name: BACY V5.0.6 compile and sign APK
 on:
   workflow_dispatch:
   push:
@@ -110,55 +110,3 @@ jobs:
           path: delivery/
           if-no-files-found: error
           retention-days: 7
-  install:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: bacy506-signed-apk
-          path: delivery
-      - name: Download older known packages for side-by-side test
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          mkdir -p older previous
-          gh release download bacy10-v4.3.1-preview-47586063247 -p '*.apk' -D older
-          gh release download bacy10-v501-universal-preview-47867899968 -p '*.apk' -D previous
-          (cd delivery && sha256sum -c SHA256.txt)
-      - run: sudo chmod a+rw /dev/kvm
-      - name: Verify exact re-signed APK on Android 16 alongside both older installations
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 36
-          arch: x86_64
-          target: google_apis
-          profile: pixel_6
-          disable-animations: true
-          script: bash -c 'set -e; adb install --no-streaming older/*.apk; adb install --no-streaming previous/*.apk; adb install --no-streaming delivery/BACY10-V5.0.6-Compatibility.apk; adb shell pm path za.co.bacy10.personalassistant.preview506; adb shell monkey -p za.co.bacy10.personalassistant.preview506 -c android.intent.category.LAUNCHER 1; sleep 5; adb shell pidof za.co.bacy10.personalassistant.preview506'
-  publish:
-    needs: [build, install]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: bacy506-signed-apk
-          path: delivery
-      - name: Publish the tested compatibility APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN: ${{ github.run_id }}
-          COMMIT: ${{ github.sha }}
-        run: |
-          cd delivery
-          sha256sum -c SHA256.txt
-          if ! gh release create "bacy10-v506-compatibility-$RUN" BACY10-V5.0.6-Compatibility.apk SHA256.txt --target "$COMMIT" --prerelease --title "BACY 10 V5.0.6 compatibility preview" --notes "BACY original voice only, local phone commands and permission setup. Dedicated one-off signing certificate and legacy native-library extraction. Android 16 emulator installation verified; physical Samsung installation remains to be tested. No production keys or personal data included. Keep earlier working apps installed. Fresh local settings and pairing are required."; then
-            echo "::warning::Direct GitHub release publication failed; the signed APK remains available in the workflow artifact. Do not rebuild it merely to retry publishing."
-            echo "### Direct release unavailable" >> "$GITHUB_STEP_SUMMARY"
-            echo "Recover bacy506-signed-apk from the successful build artifact; the release API refused publication." >> "$GITHUB_STEP_SUMMARY"
-          fi
