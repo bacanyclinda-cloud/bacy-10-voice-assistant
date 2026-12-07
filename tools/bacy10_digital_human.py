@@ -735,3 +735,50 @@ def apply(root: Path) -> None:
     code=code[:start]+code[end:]
     code=code.replace("import 'package:flutter/services.dart' as bacy_services;\nimport '../support/bacy_nuance_bridge.dart';\n","")
     home.write_text(code,encoding="utf-8")
+
+
+    # The original LiveKit agent must advertise the new device operations too.
+    phone_tools=root/"agent/src/phone_tools.py"
+    source=phone_tools.read_text(encoding="utf-8")
+    source=once(source,"            self.open_my_memory_panel,","            self.open_my_memory_panel,\n            self.navigate_phone,\n            self.check_phone_file_access,\n            self.list_phone_videos,\n            self.open_phone_video,")
+    source += '''
+    @function_tool()
+    async def navigate_phone(self, context: RunContext, direction: str) -> str:
+        """Navigate the owner's phone: home, back, recents, notifications or quick_settings. Only explicit commands."""
+        if direction not in ("home","back","recents","notifications","quick_settings"):
+            return "Unsupported navigation."
+        return str((await self._phone("bacy10.phone", {"action":"device","operation":"local_navigation","direction":direction})).get("message"))
+
+    @function_tool()
+    async def check_phone_file_access(self, context: RunContext) -> str:
+        """Check current Android file permission; never infer permission from old settings."""
+        return str((await self._phone("bacy10.phone", {"action":"device","operation":"workspace_status"})).get("message"))
+
+    @function_tool()
+    async def list_phone_videos(self, context: RunContext) -> str:
+        """List a bounded set of video filenames in owner-authorized storage."""
+        return str((await self._phone("bacy10.phone", {"action":"device","operation":"find_videos"})).get("message"))
+
+    @function_tool()
+    async def open_phone_video(self, context: RunContext, filename: str) -> str:
+        """Open one explicitly named accessible video in a local player."""
+        return str((await self._phone("bacy10.phone", {"action":"device","operation":"open_video","query":filename})).get("message"))
+'''
+    ast.parse(source)
+    phone_tools.write_text(source,encoding="utf-8")
+    gate=root/"agent/src/phone_action_gate.py"
+    source=gate.read_text(encoding="utf-8")
+    source=once(source,'        elif op == "open_memory_panel":',r'''        elif op == "local_navigation":
+            directions={"home":r"home(?: screen)?","back":r"back","recents":r"(?:recent apps|recents)","notifications":r"notifications(?: panel)?","quick_settings":r"quick settings"}
+            pattern=directions.get(str(args.get("direction","")))
+            ok=bool(pattern and re.fullmatch(r"(?:open |go (?:to )?|show |return to |press (?:the )?)?"+pattern+r"(?: please| for me)?",q))
+        elif op == "workspace_status":
+            ok=bool(re.fullmatch(r"(?:check|show|verify) (?:my |the )?(?:file access|file permissions?|storage access)(?: please| for me)?",q))
+        elif op == "find_videos":
+            ok=bool(re.fullmatch(r"(?:show|list|find|view) (?:me )?(?:my |the )?videos(?: please| for me)?",q))
+        elif op == "open_video":
+            term=normalized(args.get("query"))
+            ok=bool(term and re.fullmatch(r"(?:open|play|view) (?:the )?video "+re.escape(term)+r"(?: please| for me)?",q))
+        elif op == "open_memory_panel":''')
+    ast.parse(source)
+    gate.write_text(source,encoding="utf-8")
