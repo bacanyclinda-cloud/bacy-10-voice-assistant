@@ -81,6 +81,14 @@ class _BacyEngineShellState extends State<BacyEngineShell> with WidgetsBindingOb
     color:const Color(0xff111418),
     child:Column(children:[
       Expanded(child:widget.child),
+      ValueListenableBuilder<String>(valueListenable:BacyPhoneCommand.lastAction,builder:(_,result,__) {
+        if(result=='No phone command yet.')return const SizedBox.shrink();
+        return Padding(padding:const EdgeInsets.fromLTRB(14,4,14,2),child:Row(children:[
+          const Icon(Icons.receipt_long_outlined,size:14,color:Color(0xffb9c2cc)),
+          const SizedBox(width:8),
+          Expanded(child:Text(result,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:11,color:Color(0xffb9c2cc)))),
+        ]));
+      }),
       if(defaultTargetPlatform==TargetPlatform.android) InkWell(
         onTap:() async {await BacyPhoneCommand.permissions(context);await refreshAccess();},
         child:Padding(padding:const EdgeInsets.symmetric(vertical:5,horizontal:14),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
