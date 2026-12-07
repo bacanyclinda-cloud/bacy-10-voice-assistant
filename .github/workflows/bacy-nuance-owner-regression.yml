@@ -1,12 +1,12 @@
-name: BACY Nuance owner bridge regression
+name: BACY disabled Nuance endpoint check
 on:
   push:
     branches: [work/bacy-interface-refresh]
-    paths: ['cloud/bacy-nuance-owner.mjs', 'tools/bacy-nuance-owner.test.mjs', '.github/workflows/bacy-nuance-owner-regression.yml']
+    paths: ['cloud/bacy-nuance-owner.mjs', '.github/workflows/bacy-nuance-owner-regression.yml']
 permissions:
   contents: read
 jobs:
-  owner-bridge:
+  disabled-provider:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -14,4 +14,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tools/bacy-nuance-owner.test.mjs
+      - name: Assert that disabled provider cannot start paid sessions
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import worker from './cloud/bacy-nuance-owner.mjs';
+          const url='https://bacy.test';
+          const health=await worker.fetch(new Request(url+'/health'),{});
+          assert.equal((await health.json()).enabled,false);
+          for(const path of ['/token','/usage','/login','/memory-note']){
+            const r=await worker.fetch(new Request(url+path,{method:'POST'}),{});
+            assert.equal(r.status,410,path);
+          }
+          console.log('Disabled provider rejects session and login requests.');
+          JS
