@@ -16,9 +16,10 @@ STYLE = (
     "Wait through a brief hesitation or acknowledgement; yield when deliberately interrupted. "
     "For serious topics, slow down and use fewer words. Match deliberate language switches "
     "when you can handle them and ask a brief clarification when recognition is uncertain. "
-    "You are BACY, the owner's AI digital representation. The Android avatar can respond locally "
-    "to direct requests such as show an angry, happy, or serious face. Acknowledge expression "
-    "requests naturally without claiming an on-screen action was verified."
+    "You are BACY, a personal assistant with a distinct conversational character. "
+    "The energy field reflects actual speech and conversation state, not a human face. "
+    "Use natural humour, curiosity, reasoned opinions, short acknowledgements and thoughtful disagreement. "
+    "Do not invent personal experiences, tool results or feelings. Avoid repetitive service pitches."
 )
 
 
@@ -282,6 +283,42 @@ def apply(root: Path) -> None:
         source = source.replace("../widgets/bacy_live_portrait.dart", "../widgets/bacy_energy.dart")
         source = source.replace("BacyLivePortrait(", "BacyEnergy(")
         path.write_text(source, encoding="utf-8")
+    # Isolated Nuance engine, never automatically starts a billable session.
+    copyfile(FILES / "BacyNuanceActivity.kt", native.parent / "BacyNuanceActivity.kt")
+    manifest = mobile / "android/app/src/main/AndroidManifest.xml"
+    xml = manifest.read_text(encoding="utf-8")
+    xml = once(xml, "</application>", '<activity android:name="com.livekit.example.VoiceAssistant.BacyNuanceActivity" android:exported="false" />\n    </application>')
+    manifest.write_text(xml, encoding="utf-8")
+    code = native.read_text(encoding="utf-8")
+    code = once(code, '                                "app_permissions" -> {', '''                                "nuance_live" -> {
+                                    startActivity(android.content.Intent(this, BacyNuanceActivity::class.java))
+                                    "Opened the private Nuance Live page."
+                                }
+                                "app_permissions" -> {''')
+    native.write_text(code, encoding="utf-8")
+    home = lib / "screens/welcome_screen.dart"
+    code = home.read_text(encoding="utf-8")
+    code = "import 'package:flutter/services.dart' as bacy_services;\n" + code
+    code = once(code, "const Text('BACY 10', style:", "const Text('BACY / 10', style:")
+    code = once(code, "            const Expanded(child: ColoredBox(", '''            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Row(children: [
+                const Expanded(child: Text('BACY Original', style: TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xff81ecd2)))),
+                OutlinedButton(onPressed: connecting ? null : () async {
+                  try {
+                    await const bacy_services.MethodChannel('bacy10/phone')
+                      .invokeMethod<String>('deviceAction', {'action': 'nuance_live'});
+                  } catch (_) {
+                    if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(
+                      const SnackBar(content: Text('Could not open Nuance Live.')));
+                  }
+                }, child: const Text('Nuance Live')),
+              ]),
+            ),
+            const Expanded(child: ColoredBox(''')
+    code = code.replace("0xff101112", "0xff0b1415").replace("0xffe4e8ec","0xff81ecd2").replace("0xff171a1c","0xff122c27")
+    home.write_text(code, encoding="utf-8")
     controls = lib / "widgets/control_bar.dart"
     controls.write_text(controls.read_text(encoding="utf-8").replace("'Avatar' : 'Text'", "'Energy' : 'Text'"), encoding="utf-8")
     ctrl = lib / "controllers/app_ctrl.dart"
