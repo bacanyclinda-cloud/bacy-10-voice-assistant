@@ -38,6 +38,10 @@ final class BacyPerformance {
   double blinkLeft = 0, blinkRight = 0, gazeX = 0, brow = 0, cheek = 0;
   double tilt = 0, nod = 0, breath = 0;
   double yaw = 0, pitch = 0, neck = 0, sway = 0, gazeY = 0;
+  double lean = 0, shoulderTurn = 0;
+  int _phraseStart = -5000;
+  int _lastVoicedFrame = -5000;
+  double _phraseDirection = 1;
   double smile = 0, squint = 0, anger = 0;
   int _requestedUntil = 0;
   BacyDelivery _requested = BacyDelivery.neutral;
@@ -51,6 +55,8 @@ final class BacyPerformance {
     neck: neck,
     sway: sway,
     breath: breath,
+    lean: lean,
+    shoulderTurn: shoulderTurn,
     jaw: jaw,
     round: round,
     stretch: stretch,
@@ -136,6 +142,11 @@ final class BacyPerformance {
       return;
     }
 
+    if (_readAtMs - _lastVoicedFrame >= 230) {
+      _phraseStart = _readAtMs;
+      _phraseDirection *= -1;
+    }
+    _lastVoicedFrame = _readAtMs;
     _measurePitch();
 
     // The spectral envelope distinguishes broad articulation families.
@@ -230,6 +241,7 @@ final class BacyPerformance {
     speechPitchHz = _pitchBaselineHz = null;
     _pitchLift = 0;
     _accentStart = -1000;
+    _phraseStart = _lastVoicedFrame = -5000;
     _targetJaw = _targetRound = _targetStretch = 0;
     jaw = round = stretch = 0;
   }
@@ -259,7 +271,8 @@ final class BacyPerformance {
     if (reduceMotion) {
       blinkLeft = blinkRight = gazeX = gazeY = brow = cheek = tilt = nod =
           breath = 0;
-      yaw = pitch = neck = sway = smile = squint = anger = 0;
+      yaw = pitch = neck = sway = smile = squint = anger = lean = shoulderTurn =
+          0;
       return;
     }
 
@@ -294,7 +307,22 @@ final class BacyPerformance {
     final look = !speaking && !listening
         ? _pulse((nowMs - _lookStart) / 760)
         : 0.0;
-    final emphasis = speaking ? _pulse((nowMs - _accentStart) / 420) : 0.0;
+    final emphasis = speaking ? _pulse((nowMs - _accentStart) / 520) : 0.0;
+    final phrase = speaking ? _pulse((nowMs - _phraseStart + 95) / 1050) : 0.0;
+    final weightShift = 1 - math.exp(-dt / 240.0);
+    lean = _mix(
+      lean,
+      (acknowledge * .042 + phrase * .033 + look * .016) * energy,
+      weightShift,
+    );
+    shoulderTurn = _mix(
+      shoulderTurn,
+      (_tiltDirection * acknowledge * .095 +
+              _phraseDirection * phrase * .115 -
+              _lookDirection * look * .040) *
+          energy,
+      weightShift,
+    );
     final delivery = nowMs < _requestedUntil
         ? _requested
         : speaking && nowMs < _expressionUntil
@@ -316,8 +344,9 @@ final class BacyPerformance {
     yaw = _mix(
       yaw,
       (_tiltDirection * acknowledge * .082 +
-              _lookDirection * look * .11 -
-              _tiltDirection * emphasis * .033) *
+              _lookDirection * look * .15 -
+              _tiltDirection * emphasis * .055 +
+              _phraseDirection * phrase * .079) *
           energy,
       response,
     );
@@ -325,8 +354,9 @@ final class BacyPerformance {
       pitch,
       (acknowledge * .092 -
               look * .052 +
-              emphasis * .061 -
-              voicedLift * .036 +
+              emphasis * .079 +
+              phrase * .037 -
+              voicedLift * .047 +
               angerTarget * .041) *
           energy,
       response,
@@ -339,7 +369,9 @@ final class BacyPerformance {
     );
     sway = _mix(
       sway,
-      (_tiltDirection * acknowledge * .023 + _lookDirection * look * .014) *
+      (_tiltDirection * acknowledge * .032 +
+              _lookDirection * look * .021 +
+              _phraseDirection * phrase * .026) *
           energy,
       response,
     );
@@ -355,8 +387,18 @@ final class BacyPerformance {
           energy,
       response,
     );
-    cheek = _mix(cheek, (acknowledge * .17 + amused * .41) * energy, response);
-    tilt = _mix(tilt, _tiltDirection * acknowledge * .022 * energy, response);
+    cheek = _mix(
+      cheek,
+      (acknowledge * .17 + amused * .41 + stretch * .12 + phrase * .10) *
+          energy,
+      response,
+    );
+    tilt = _mix(
+      tilt,
+      (_tiltDirection * acknowledge * .045 - _phraseDirection * phrase * .033) *
+          energy,
+      response,
+    );
     nod = _mix(nod, (acknowledge * .009 + emphasis * .006) * energy, response);
     final breathing = math.sin(nowMs / 780.0 + math.sin(nowMs / 2600.0) * .4);
     // Let the collar/shoulders settle into a voiced phrase, without bouncing.
