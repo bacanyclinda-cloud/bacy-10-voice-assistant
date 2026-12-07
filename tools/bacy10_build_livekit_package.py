@@ -39,6 +39,7 @@ from bacy10_v45_voice_reliability import apply as apply_voice_reliability
 from bacy10_v47_interface import apply as apply_premium_interface
 from bacy10_v48_phone_workspace import apply as apply_phone_workspace
 from bacy10_v49_documents_messages import apply as apply_documents_messages
+from bacy10_pairing_recovery import apply as apply_pairing_recovery
 from bacy10_gmail_tools import apply as apply_gmail_tools
 from bacy10_v41_agent_presence_fix import apply as apply_agent_presence_fix
 from bacy10_v35_provider_settings_upgrade import apply as apply_provider_settings
@@ -668,6 +669,7 @@ def main() -> None:
     apply_premium_interface(output)
     apply_phone_workspace(output)
     apply_documents_messages(output)
+    apply_pairing_recovery(output)
     # V4 package identity: do not ship an APK still labelled as V3.8.
     pubspec = output / "mobile" / "pubspec.yaml"
     pubspec_text = pubspec.read_text(encoding="utf-8")

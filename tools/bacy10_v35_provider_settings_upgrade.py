@@ -347,10 +347,12 @@ def apply(root:Path)->None:
       // token only to this HTTPS server, never to a third-party API provider.
       final bytes = await request.finalize().toBytes();
       final relay = http.Request(request.method, Uri.parse(custom));
+      relay.followRedirects = false;
       relay.headers.addAll(request.headers);
       relay.bodyBytes = bytes;
       return _delegate.send(relay);
     }
+    request.followRedirects = false;
     return _delegate.send(request);""")
 
     ctrl=mobile/'lib/controllers/app_ctrl.dart'
