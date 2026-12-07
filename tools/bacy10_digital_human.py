@@ -32,6 +32,7 @@ def apply(root: Path) -> None:
     for name, destination in (
         ("bacy_live_portrait.dart", lib / "widgets"),
         ("bacy_performance.dart", lib / "support"),
+        ("bacy_performance_atlas.dart", lib / "support"),
         ("bacy_agent_video.dart", lib / "support"),
         ("bacy_agent_video_test.dart", mobile / "test"),
         ("bacy_face_surface.dart", lib / "support"),

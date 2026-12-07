@@ -111,6 +111,7 @@ jobs:
           mkdir -p android/app/src/main/assets/bacy_private integration_test
           ffmpeg -loglevel error -f lavfi -i color=c=gray:s=64x64 -frames:v 1 -threads 1 android/app/src/main/assets/bacy_private/portrait.png
           ffmpeg -loglevel error -f lavfi -i "flite=text=Meet me by the blue window before the meeting begins:voice=slt" -ar 16000 -ac 1 -f s16le assets/qa-line.pcm
+          python ../../tools/mobile_persona/bacy_android_fixture.py android/app/src/main/assets/bacy_private/portrait.png assets/bacy_performance.atlas
           cp ../../tools/mobile_persona/bacy_android_avatar_test.dart integration_test/
           flutter pub add 'dev:integration_test:{"sdk":"flutter"}'
           # Only the test APK receives these synthetic fixtures.

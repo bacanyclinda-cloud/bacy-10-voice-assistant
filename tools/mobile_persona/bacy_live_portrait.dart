@@ -16,6 +16,7 @@ import 'package:uuid/uuid.dart';
 import '../controllers/app_ctrl.dart';
 import '../screens/bacy10_memory_screen.dart';
 import '../support/bacy_performance.dart';
+import '../support/bacy_performance_atlas.dart';
 import '../support/bacy_agent_video.dart';
 import '../support/bacy_face_surface.dart';
 
@@ -39,6 +40,7 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   late final sdk.Room _room = context.read<AppCtrl>().room;
   late final _memoryCallback = _openMemory;
   ui.Image? _portrait, _mouth;
+  BacyPerformanceAtlas? _atlas;
   BacyFaceRig _rig = BacyFaceRig.generic;
   String? _lastDelivery, _lastExpressionMessage;
   sdk.ReceivedMessage? _checkedUserMessage;
@@ -70,6 +72,20 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
 
   Future<void> _readPortrait() async {
     try {
+      try {
+        final data = await rootBundle.load('assets/bacy_performance.atlas');
+        final atlas = await BacyPerformanceAtlas.decode(data);
+        if (!mounted) {
+          atlas.dispose();
+          return;
+        }
+        setState(() => _atlas = atlas);
+        if (!_ticker.isActive) _ticker.start();
+        if (widget.inCall) _updateAudioTrack();
+        return;
+      } catch (_) {
+        // Older private installations still have a single fitted portrait.
+      }
       final bytes = await _phone.invokeMethod<Uint8List>('faceRead');
       if (bytes == null || bytes.isEmpty || !mounted) return;
       final rig = BacyFaceRig.fromPng(bytes) ?? BacyFaceRig.generic;
@@ -145,7 +161,7 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   }
 
   void _updateAudioTrack() {
-    if (_portrait == null) return;
+    if (_atlas == null && _portrait == null) return;
     final connected = _session.connectionState == sdk.ConnectionState.connected;
     final agent = connected ? _room.agentParticipant : null;
     _speaking =
@@ -270,6 +286,7 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
     _requestedTrack = null;
     unawaited(_audioUpdates.then((_) => _stopAudio()));
     _ticker.dispose();
+    _atlas?.dispose();
     _portrait?.dispose();
     _mouth?.dispose();
     _repaint.dispose();
@@ -279,7 +296,18 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   @override
   Widget build(BuildContext context) {
     final photo = _portrait;
-    final localFace = photo != null
+    final atlas = _atlas;
+    final localFace = atlas != null
+        ? Semantics(
+            image: true,
+            label: 'BACY performance avatar',
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: BacyAtlasPainter(atlas, _performance, _repaint),
+              ),
+            ),
+          )
+        : photo != null
         ? Semantics(
             image: true,
             label: 'BACY avatar',

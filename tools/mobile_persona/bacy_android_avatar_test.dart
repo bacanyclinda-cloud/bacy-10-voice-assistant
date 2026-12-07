@@ -15,7 +15,7 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: BacyLivePortrait())),
     );
-    final avatar = find.bySemanticsLabel('BACY avatar');
+    final avatar = find.bySemanticsLabel('BACY performance avatar');
     for (var i = 0; i < 60 && avatar.evaluate().isEmpty; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
