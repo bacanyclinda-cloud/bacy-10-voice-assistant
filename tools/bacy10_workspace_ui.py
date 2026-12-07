@@ -343,3 +343,150 @@ class _BacyWorkspace extends StatelessWidget {
       backgroundColor: const Color(0xfff8f4e8),""")
     code = code.replace("    ),\n  );\n}", "      ),\n    ),\n  );\n}")
     app.write_text(code)
+
+    # Keep everyday controls on the call screen and move setup behind the gear.
+    app = lib / "app.dart"
+    code = app.read_text()
+    code = code[:code.index("\nclass _BacyWorkspace")]
+    code = code.replace("import 'screens/bacy10_memory_screen.dart';\n", "")
+    code = code.replace("import 'screens/bacy10_provider_settings_screen.dart';\n", "")
+    code = code.replace("home: _BacyWorkspace(voice: Builder(", "home: Builder(")
+    code = code.replace("            )),\n          ),\n        ),\n      );", "            ),\n          ),\n        ),\n      );")
+    colors = {"101d30":"101112","1a2b44":"171819","bfeaff":"d8ddff","80c9ed":"a5b5ff",
+              "102737":"171c34","eef7ff":"f4f4f5","8299b4":"73747a"}
+    for old, new in colors.items():
+        code = code.replace(f"0xff{old}", f"0xff{new}")
+    app.write_text(code)
+
+    home = lib / "screens/welcome_screen.dart"
+    code = home.read_text().replace("import '../widgets/bacy_live_portrait.dart';",
+      "import '../widgets/bacy_live_portrait.dart';\nimport 'bacy10_provider_settings_screen.dart';")
+    at = code.index("  @override\n  Widget build(BuildContext context) => Material(")
+    home.write_text(code[:at] + """  @override
+  Widget build(BuildContext context) => Material(
+    color: const Color(0xff101112),
+    child: SafeArea(
+      child: Consumer2<app.AppCtrl, sdk.Session>(
+        builder: (ctx, controller, session, _) {
+          final connecting = loading || controller.isSessionStarting;
+          final error = controller.connectionError ??
+            (status == 'Restore your secure voice connection after reinstalling.' ? null : status);
+          return Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(21, 6, 10, 8),
+              child: Row(children: [
+                const Text('BACY 10', style: TextStyle(color: Colors.white, fontSize: 18,
+                  fontWeight: FontWeight.w600)),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Settings',
+                  icon: const Icon(Icons.settings_outlined, color: Color(0xffe2e2e5)),
+                  onPressed: () => Navigator.of(ctx).push(MaterialPageRoute(
+                    builder: (_) => BacyProviderSettingsScreen(
+                      onHandsFree: _handsFreePermissions,
+                      onDefaultAssistant: _requestAssistantRole,
+                    ),
+                  )),
+                ),
+              ]),
+            ),
+            const Expanded(child: ColoredBox(
+              color: Color(0xff090a0b),
+              child: SizedBox.expand(child: BacyLivePortrait()),
+            )),
+            if (error != null && error.isNotEmpty && !connecting)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 9, 20, 0),
+                child: Text(error, maxLines: 2, overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center, style: const TextStyle(color: Color(0xffc0c1c6))),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 17),
+              child: SizedBox(width: double.infinity, child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(48, 52),
+                  backgroundColor: const Color(0xffbbc6ff), foregroundColor: const Color(0xff13182d),
+                  textStyle: const TextStyle(fontFamily: 'Roboto', fontWeight: FontWeight.w600),
+                ),
+                onPressed: connecting ? null : (authorised ? _openVoice : _activate),
+                icon: connecting ? const SizedBox.square(
+                  dimension: 17, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.mic_none_rounded, size: 21),
+                label: Text(connecting ? 'Connecting…' :
+                  authorised ? 'Talk' : 'Set up voice'),
+              )),
+            ),
+          ]);
+        },
+      ),
+    ),
+  );
+}
+""")
+
+    settings = lib / "screens/bacy10_provider_settings_screen.dart"
+    code = settings.read_text()
+    code = code.replace("import 'bacy10_connections_catalog_screen.dart';",
+      "import 'bacy10_connections_catalog_screen.dart';\nimport 'bacy10_memory_screen.dart';")
+    code = code.replace("  const BacyProviderSettingsScreen({super.key});", """  const BacyProviderSettingsScreen({super.key, this.onHandsFree, this.onDefaultAssistant});
+  final VoidCallback? onHandsFree;
+  final VoidCallback? onDefaultAssistant;""")
+    code = code.replace("  int section = 0;", "  int section = 0;\n  bool advanced = false;")
+    begin = code.index("  Widget _indexRow(")
+    end = code.index("  @override\n  Widget build", begin)
+    code = code[:begin] + """  Widget _indexRow(String label, VoidCallback open) =>
+    ListTile(contentPadding: EdgeInsets.zero, title: Text(label), onTap: open,
+      trailing: const Icon(Icons.chevron_right_rounded, size: 19));
+
+""" + code[end:]
+    begin = code.index("          Text(section == 0 ? 'Make it yours.'")
+    end = code.index("          if (section != 0) const SizedBox", begin)
+    code = code[:begin] + """          if (section != 0) _note(sections[section].$2),
+          if (result.isNotEmpty) Semantics(liveRegion: true, child: _note(result)),
+          if (section == 0) ...[
+            _indexRow('Voice', () => showSection(5)),
+            _indexRow('Files', () => showSection(2)),
+            _indexRow('Memory', () => Navigator.push(context, MaterialPageRoute(
+              builder: (_) => const BacyMemoryScreen()))),
+            const Divider(height: 16),
+            ListTile(contentPadding: EdgeInsets.zero, title: const Text('Advanced'),
+              trailing: Icon(advanced ? Icons.expand_less_rounded : Icons.expand_more_rounded),
+              onTap: () => setState(() => advanced = !advanced)),
+            if (advanced) ...[
+              for (final i in [1, 3, 4, 6])
+                _indexRow(sections[i].$1, () => showSection(i)),
+              if (widget.onHandsFree != null) _indexRow('Hands-free', () {
+                final open = widget.onHandsFree!;
+                Navigator.pop(context);
+                open();
+              }),
+              if (widget.onDefaultAssistant != null) _indexRow('Default Android assistant', () {
+                final open = widget.onDefaultAssistant!;
+                Navigator.pop(context);
+                open();
+              }),
+              _indexRow('Personal instructions', () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => const BacyOwnerInstructionsScreen()))),
+              _indexRow('Setup guides', () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => const BacyConnectionsCatalogScreen()))),
+            ],
+          ],
+""" + code[end:]
+    code = code.replace("title: Text(section == 0 ? 'BACY / PERSONAL' : 'SETUP / ${section.toString().padLeft(2, '0')}',\n            style: const TextStyle(fontSize: 12, letterSpacing: 2, fontFamily: 'monospace')),",
+      "title: Text(section == 0 ? 'Settings' : sections[section].$1),")
+    code = code.replace("ColorScheme.light(", "ColorScheme.dark(")
+    colors = {"f8f4e8":"101112", "264330":"bbc6ff", "1d2920":"f4f4f5", "758175":"73747a",
+              "c8cfc0":"292a2d", "445449":"c0c1c6"}
+    for old, new in colors.items():
+        code = code.replace(f"0xff{old}", f"0xff{new}")
+    code = code.replace("primary: Color(0xffbbc6ff), onPrimary: Colors.white",
+                        "primary: Color(0xffbbc6ff), onPrimary: Color(0xff13182d)")
+    settings.write_text(code)
+    for rel in ("screens/agent_screen.dart", "screens/bacy10_memory_screen.dart",
+                "screens/bacy10_owner_instructions_screen.dart", "screens/bacy10_connections_catalog_screen.dart"):
+        path = lib / rel
+        code = path.read_text()
+        for old, new in {"0b1729":"090a0b", "101d30":"101112", "1a2b44":"171819",
+                         "80c9ed":"a5b5ff", "bfeaff":"d8ddff", "b9cbe0":"c0c1c6"}.items():
+            code = re.sub(f"0xff{old}", f"0xff{new}", code, flags=re.I)
+        path.write_text(code)
