@@ -9,10 +9,81 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.os.Handler
+import android.os.Looper
+import android.app.AlertDialog
+import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
+import org.json.JSONTokener
 
 /** Isolated web-based Nuance conversation surface; bounded foreground navigation actions with explicit native approval; no private file access. */
 class BacyNuanceActivity : Activity() {
+    companion object {
+        var ownerBridge: MethodChannel? = null
+    }
     private lateinit var web: WebView
+    private val handler = Handler(Looper.getMainLooper())
+    private var active = false
+    private var reviewing = false
+    private var dialog: AlertDialog? = null
+    private val allowedTools = setOf("open_android_app","android_control","recall_bacy_memory","remember_bacy_fact")
+    private fun trustedPage(): Boolean = ::web.isInitialized && web.url?.let { trusted(android.net.Uri.parse(it)) } == true
+    private fun sendResult(id: String, output: Any?) {
+        if (!trustedPage() || isDestroyed || isFinishing) return
+        val data = if (output is Map<*, *>) JSONObject(output).toString()
+            else JSONObject(mapOf("ok" to false,"message" to "BACY returned no valid result.")).toString()
+        web.evaluateJavascript("window.bacyFinishTool?.("+JSONObject.quote(id)+","+data+")", null)
+    }
+    private fun decline(id: String, message: String) {
+        sendResult(id,mapOf("ok" to false,"message" to message))
+    }
+    private fun review(raw: String) {
+        if (!active || reviewing || !trustedPage() || raw.length>4000) return
+        val payload = try { JSONObject(JSONTokener(raw).nextValue() as String) } catch (_: Exception) { return }
+        val id=payload.optString("id")
+        val name=payload.optString("name")
+        val args=payload.optJSONObject("args")
+        if (!id.matches(Regex("[A-Za-z0-9_.:-]{1,160}")) || name !in allowedTools || args==null) return
+        if (args.toString().length>1600) { decline(id,"Arguments too long."); return }
+        val map=mutableMapOf<String,Any?>()
+        for (key in args.keys()) {
+            val v=args.opt(key)
+            if (v is String || v is Number || v is Boolean) map[key]=v
+            else { decline(id,"Invalid arguments.");return }
+        }
+        val channel=ownerBridge
+        if(channel==null){decline(id,"BACY device bridge is unavailable.");return}
+        reviewing=true
+        val label=when(name) {
+            "recall_bacy_memory" -> "Share one saved memory with Nuance"
+            "remember_bacy_fact" -> "Save a fact in BACY memory"
+            "open_android_app" -> "Open an Android app"
+            else -> "Run Android control"
+        }
+        dialog=AlertDialog.Builder(this).setTitle(label)
+            .setMessage("Nuance requested:\n"+args.toString(2)+"\n\nApprove only if you requested this action.")
+            .setNegativeButton("Deny") { _,_->decline(id,"Owner declined.");reviewing=false}
+            .setPositiveButton("Approve") { _,_->
+                if(!active || !trustedPage()){decline(id,"App is not active.");reviewing=false}
+                else channel.invokeMethod("ownerApprovedTool",mapOf("name" to name,"args" to map),object:MethodChannel.Result {
+                    override fun success(result:Any?){sendResult(id,result);reviewing=false}
+                    override fun error(code:String,message:String?,details:Any?){decline(id,"BACY tool failed.");reviewing=false}
+                    override fun notImplemented(){decline(id,"BACY bridge unavailable.");reviewing=false}
+                })
+            }.setOnCancelListener { decline(id,"Owner cancelled.");reviewing=false }.create()
+        dialog?.show()
+    }
+    private val poll=object:Runnable {
+        override fun run(){
+            if(!active || isDestroyed || isFinishing)return
+            if(trustedPage() && !reviewing)web.evaluateJavascript("window.__bacyAndroid=true; window.bacyTakeTool?.() ?? null"){ raw ->
+                if(raw!="null" && raw!=null)review(raw)
+            }
+            handler.postDelayed(this,600)
+        }
+    }
+    override fun onResume(){super.onResume();active=true;handler.removeCallbacks(poll);handler.post(poll)}
+    override fun onPause(){active=false;handler.removeCallbacks(poll);dialog?.cancel();dialog=null;super.onPause()}
     private val host = "bacy10-nuance-owner.loopsecure-bacanyclinda.workers.dev"
     private var pending: PermissionRequest? = null
     private fun trusted(uri: android.net.Uri): Boolean =
@@ -140,6 +211,7 @@ class BacyNuanceActivity : Activity() {
         }
     }
     override fun onDestroy() {
+        handler.removeCallbacks(poll);dialog?.cancel();dialog=null
         pending?.deny();pending=null
         if (::web.isInitialized) {
             web.stopLoading()
