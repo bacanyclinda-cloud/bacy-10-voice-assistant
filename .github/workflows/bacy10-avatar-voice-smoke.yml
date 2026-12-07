@@ -1,0 +1,27 @@
+name: BACY 10 candidate Gemini voice smoke
+on:
+  push:
+    branches: [recovery/bacy10-pairing-and-digital-human]
+    paths: ['.github/workflows/bacy10-avatar-voice-smoke.yml', 'tools/bacy10_avatar_voice_probe.py']
+permissions:
+  contents: read
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: livekit-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - run: python tools/bacy10_build_livekit_package.py --output source
+      - name: Request one short synthetic audio turn using the existing Gemini configuration
+        working-directory: source/agent
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: |
+          uv lock --python 3.12
+          uv sync --python 3.12 --locked
+          uv run --locked python ../../tools/bacy10_avatar_voice_probe.py
