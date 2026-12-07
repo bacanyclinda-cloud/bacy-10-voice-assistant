@@ -180,6 +180,7 @@ def install_agent(root):
     src=root/"agent/src"
     gate=src/"phone_action_gate.py"
     s=gate.read_text()
+    s=replace_once(s,'        q = self.text','        q = self.text\n        if op in ("dnd_status","dnd_settings"):\n            q = q.replace("do not disturb", "dnd")')
     s=replace_once(s,'        elif op == "screen_read":',r'''        elif op == "audio_status":
             ok=bool(re.fullmatch(r"(?:check|show|tell me) (?:my |the )?(?:headphones|audio|audio devices|audio status|(?:media|notification|notifications|ring|alarm) volume)",q))
         elif op == "audio_adjust":
@@ -244,6 +245,8 @@ class AdvancedDeviceTest(unittest.TestCase):
             ("Set screen timeout to 120 seconds",{"operation":"display_adjust","kind":"timeout","value":"120"}),
             ("Check connectivity",{"operation":"connectivity_status"}),
             ("Check dnd",{"operation":"dnd_status"}),
+            ("Check do not disturb",{"operation":"dnd_status"}),
+            ("Turn on do not disturb",{"operation":"dnd_settings"}),
             ("Turn on dnd",{"operation":"dnd_settings"}),
             ("Show timers",{"operation":"clock_timers"}),
             ("Take a screenshot",{"operation":"screenshot_local"}),
