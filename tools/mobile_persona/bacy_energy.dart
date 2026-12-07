@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:livekit_client/livekit_client.dart' as sdk;
@@ -28,10 +29,10 @@ class _BacyEnergyState extends State<BacyEnergy> with SingleTickerProviderStateM
     if (!mounted || _memoryOpen || ModalRoute.of(context)?.isCurrent != true) return false;
     _memoryOpen = true;
     try {
-      await Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => const BacyMemoryScreen()));
+      unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => const BacyMemoryScreen())).whenComplete(() => _memoryOpen = false));
       return true;
-    } finally { _memoryOpen = false; }
+    } catch (_) { _memoryOpen = false; return false; }
   }
   @override
   void dispose() {
@@ -41,14 +42,14 @@ class _BacyEnergyState extends State<BacyEnergy> with SingleTickerProviderStateM
   }
   @override
   Widget build(BuildContext context) {
-    final room = context.read<AppCtrl>().room;
-    final session = context.read<sdk.Session>();
+    final room = widget.inCall ? context.read<AppCtrl>().room : null;
+    final session = widget.inCall ? context.read<sdk.Session>() : null;
     final reduced = MediaQuery.disableAnimationsOf(context);
     return AnimatedBuilder(animation: _motion, builder: (context, _) {
-      final agent = room.agentParticipant;
-      final ready = widget.inCall && session.connectionState == sdk.ConnectionState.connected && agent != null;
-      final user = ready && (room.localParticipant?.isSpeaking ?? false);
-      final speaking = ready && session.agent.agentState == sdk.AgentState.speaking;
+      final agent = room?.agentParticipant;
+      final ready = widget.inCall && session?.connectionState == sdk.ConnectionState.connected && agent != null;
+      final user = ready && (room?.localParticipant?.isSpeaking ?? false);
+      final speaking = ready && session?.agent.agentState == sdk.AgentState.speaking;
       final thinking = ready && session.agent.agentState == sdk.AgentState.thinking;
       final actual = user ? (room.localParticipant?.audioLevel ?? 0.0) :
         speaking ? (agent?.audioLevel ?? 0.0) : 0.0;
