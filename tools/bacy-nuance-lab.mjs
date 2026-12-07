@@ -54,7 +54,7 @@ export function createLab({ key, fetcher = fetch } = {}) {
         const u = await callNuance("/usage", key, undefined, fetcher);
         if (!hasCapacity(u)) return json(res, 409, { error: "No credits or another session is active" });
         lastToken = Date.now();
-        const t = await callNuance("/session-tokens", key, { end_user_id: "bacy-local-lab" }, fetcher);
+        const t = await callNuance("/session-tokens", key, { end_user_id: "bacy-local-lab", interface_setup: { video: { input: { camera: false } } } }, fetcher);
         if (typeof t.token !== "string" || !t.token.startsWith("st_")) throw new Error("Invalid session token");
         return json(res, 200, { token: t.token });
       } finally { pending = false; }
