@@ -50,6 +50,58 @@ def fit_geometry(points, aspect):
             "depth": depth}
 
 
+def oral_texture(image, lip):
+    """Warp only the visible inner mouth. No rest-of-face pixels are used."""
+    target = np.float32([[0, 15], [55, 0], [111, 15], [55, 32]])
+    warp = cv2.getPerspectiveTransform(lip.astype(np.float32), target)
+    crop = cv2.warpPerspective(image, warp, (112, 33))
+    mask = np.zeros(crop.shape[:2], np.uint8)
+    cv2.fillConvexPoly(mask, target.astype(np.int32), 255)
+    # Feather inward so pixels beyond the inner mouth cannot leak into the rig.
+    crop = cv2.cvtColor(crop, cv2.COLOR_BGR2BGRA)
+    crop[:, :, 3] = cv2.bitwise_and(
+        cv2.GaussianBlur(mask, (5, 5), .95), mask)
+    crop[crop[:, :, 3] == 0, :3] = 0
+    return crop
+
+
+def teeth_from_reference(file, base):
+    photo = cv2.imread(str(file))
+    if photo is None:
+        raise ValueError("Could not open the teeth reference")
+    with vision.FaceLandmarker.create_from_options(
+            vision.FaceLandmarkerOptions(base_options=base)) as tracker:
+        result = tracker.detect(rgb_frame(photo))
+    if len(result.face_landmarks) != 1:
+        raise ValueError("The teeth reference must contain one clear face")
+    landmarks = np.array([(p.x, p.y) for p in result.face_landmarks[0]])
+    lip = landmarks[[78, 13, 308, 14]] * (photo.shape[1], photo.shape[0])
+    if np.linalg.norm(lip[2] - lip[0]) < 25 or np.linalg.norm(lip[3] - lip[1]) < 8:
+        raise ValueError("The teeth reference must clearly show an open smile")
+    return oral_texture(photo, lip)
+
+
+def isolate_portrait(frame, model):
+    opts = vision.ImageSegmenterOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(model)),
+        output_confidence_masks=True, output_category_mask=False)
+    with vision.ImageSegmenter.create_from_options(opts) as segmenter:
+        masks = segmenter.segment(rgb_frame(frame)).confidence_masks
+        if len(masks) not in (1, 2):
+            raise ValueError("Expected a binary selfie segmentation model")
+        confidence = masks[-1].numpy_view().copy()
+    # Keep original RGB pixels. The background is composited by Android.
+    alpha = np.clip((confidence - .15) / .70, 0, 1)
+    if alpha.shape != frame.shape[:2]:
+        alpha = cv2.resize(alpha, (frame.shape[1], frame.shape[0]))
+    if not .15 < float(np.mean(alpha > .7)) < .9:
+        raise ValueError("The portrait foreground could not be isolated reliably")
+    portrait = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
+    portrait[:, :, 3] = (alpha * 255).astype(np.uint8)
+    portrait[portrait[:, :, 3] == 0, :3] = 0
+    return portrait
+
+
 def read_motion(video, options, mouth_frame=None):
     capture = cv2.VideoCapture(str(video))
     fps = capture.get(cv2.CAP_PROP_FPS)
@@ -141,12 +193,20 @@ def main():
     parser.add_argument("--video", type=Path)
     parser.add_argument("--motion", type=Path)
     parser.add_argument("--mouth-frame", type=int)
-    parser.add_argument("--remove-black-background", action="store_true")
+    parser.add_argument("--teeth-reference", type=Path)
+    background = parser.add_mutually_exclusive_group()
+    background.add_argument("--remove-black-background", action="store_true")
+    background.add_argument("--selfie-segmenter", type=Path)
     args = parser.parse_args()
     image = cv2.imread(str(args.portrait))
     if image is None:
         raise ValueError("Could not open portrait")
     h, w = image.shape[:2]
+    if max(h, w) > 1280:
+        scale = 1280 / max(h, w)
+        image = cv2.resize(image, (round(w * scale), round(h * scale)),
+                           interpolation=cv2.INTER_AREA)
+        h, w = image.shape[:2]
     base = mp.tasks.BaseOptions(model_asset_path=str(args.model))
     with vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
             base_options=base)) as tracker:
@@ -155,19 +215,27 @@ def main():
         raise ValueError("The frontal portrait must contain one visible face")
     points = np.array([(p.x, p.y, p.z) for p in result.face_landmarks[0]])
     profile = fit_geometry(points, w/h)
+    mouth = None
     if args.video:
         data, mouth = read_motion(args.video, vision.FaceLandmarkerOptions(
             base_options=base, running_mode=vision.RunningMode.VIDEO,
             output_face_blendshapes=True, output_facial_transformation_matrixes=True), args.mouth_frame)
-        if mouth is not None:
-            ok, encoded = cv2.imencode(".png", cv2.resize(mouth, (96, 28), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_PNG_COMPRESSION, 9])
-            if ok:
-                profile["mouth"] = base64.b64encode(encoded).decode()
         if args.motion:
             args.motion.write_text(json.dumps(data, separators=(",", ":")))
             args.motion.chmod(0o600)
-        print(f"Tracked motion in {len(data)} frames. Mouth texture selected: {mouth is not None}.")
-    if args.remove_black_background:
+        print(f"Tracked motion in {len(data)} frames.")
+    if args.teeth_reference:
+        mouth = teeth_from_reference(args.teeth_reference, base)
+    if mouth is not None:
+        ok, encoded = cv2.imencode(".png", cv2.resize(
+            mouth, (96, 28), interpolation=cv2.INTER_AREA),
+            [cv2.IMWRITE_PNG_COMPRESSION, 9])
+        if ok:
+            profile["mouth"] = base64.b64encode(encoded).decode()
+            print("Oral texture fitted from the supplied reference.")
+    if args.selfie_segmenter:
+        image = isolate_portrait(image, args.selfie_segmenter)
+    elif args.remove_black_background:
         image = cut_black_background(image)
     write_png(args.output, image, profile)
     print(f"Private depth-fitted PNG written with {len(profile['depth'])} surface vertices.")
