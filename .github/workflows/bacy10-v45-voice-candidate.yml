@@ -1,9 +1,9 @@
-name: BACY V5.0.6 compile and sign APK
+name: BACY V5.0.7 screen access validation
 on:
   workflow_dispatch:
   push:
     branches: [work/bacy-interface-refresh]
-    paths: ['tools/bacy10_digital_human.py','tools/mobile_persona/**','.github/workflows/bacy10-v45-voice-candidate.yml']
+    paths: ['tools/bacy10_digital_human.py','tools/mobile_persona/**','tools/bacy10_screen_access_upgrade.py','.github/workflows/bacy10-v45-voice-candidate.yml']
 concurrency:
   group: bacy-embedded-preview-build
   cancel-in-progress: true
@@ -38,7 +38,9 @@ jobs:
           assert 'BacyNuanceBridge' not in s
           print('Command source integrity passed.')
           PY
-      - run: python tools/bacy10_build_livekit_package.py --output source
+      - run: |
+          python tools/bacy10_build_livekit_package.py --output source
+          python tools/bacy10_screen_access_upgrade.py source
       - name: Retain all V5 features and use isolated install identity with extracted native libraries
         working-directory: source/mobile
         run: |
@@ -49,18 +51,18 @@ jobs:
           s=p.read_text()
           old='applicationId = "za.co.bacy10.personalassistant"'
           assert s.count(old)==1
-          s=s.replace(old,'applicationId = "za.co.bacy10.personalassistant.preview506"')
+          s=s.replace(old,'applicationId = "za.co.bacy10.personalassistant.preview507"')
           s+='\nandroid { packagingOptions { jniLibs { useLegacyPackaging = true } } }\n'
           p.write_text(s)
           p=Path('pubspec.yaml')
           s=p.read_text()
           assert s.count('version: 4.3.0+45')==1
-          p.write_text(s.replace('version: 4.3.0+45','version: 5.0.6+65'))
+          p.write_text(s.replace('version: 4.3.0+45','version: 5.0.7+66'))
           p=Path('android/app/src/main/AndroidManifest.xml')
           s=p.read_text()
           assert 'MANAGE_EXTERNAL_STORAGE' in s and 'BacyNuanceActivity' not in s and 'BacyLocalNavigation' in s
           assert s.count('android:label="BACY-10"')==1
-          p.write_text(s.replace('android:label="BACY-10"','android:label="BACY 10 V5.0.6"'))
+          p.write_text(s.replace('android:label="BACY-10"','android:label="BACY 10 V5.0.7"'))
           PY
           flutter pub get
           flutter analyze --no-fatal-infos
@@ -72,7 +74,7 @@ jobs:
           set -euo pipefail
           umask 077
           signer_dir="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)"
-          key="$RUNNER_TEMP/bacy-preview506.p12"
+          key="$RUNNER_TEMP/bacy-preview507.p12"
           # A unique throwaway signing identity for this separately installed preview.
           # Do not expose the private key, publish it or claim in-place update continuity.
           password="$(openssl rand -hex 24)"
@@ -80,15 +82,15 @@ jobs:
           trap 'rm -f "$key"' EXIT
           keytool -genkeypair -alias bacy-preview -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=BACY 10 Preview,O=BACY" -storetype PKCS12 -keystore "$key" -storepass "$password" -keypass "$password" -noprompt
           mkdir -p "$GITHUB_WORKSPACE/delivery"
-          output="$GITHUB_WORKSPACE/delivery/BACY10-V5.0.6-Compatibility.apk"
+          output="$GITHUB_WORKSPACE/delivery/BACY10-V5.0.7-Compatibility.apk"
           "$signer_dir/apksigner" sign --ks "$key" --ks-key-alias bacy-preview --ks-pass "pass:$password" --key-pass "pass:$password" --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "$output" build/app/outputs/flutter-apk/app-release.apk
           "$signer_dir/apksigner" verify --verbose --print-certs "$output" | tee "$RUNNER_TEMP/verify.txt"
           grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/verify.txt"
           grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/verify.txt"
           "$signer_dir/zipalign" -c -P 16 4 "$output"
           "$signer_dir/aapt" dump badging "$output" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='za.co.bacy10.personalassistant.preview506'" "$RUNNER_TEMP/badging.txt"
-          grep -F "versionName='5.0.6'" "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='za.co.bacy10.personalassistant.preview507'" "$RUNNER_TEMP/badging.txt"
+          grep -F "versionName='5.0.7'" "$RUNNER_TEMP/badging.txt"
           grep -F "armeabi-v7a" "$RUNNER_TEMP/badging.txt"
           grep -F "arm64-v8a" "$RUNNER_TEMP/badging.txt"
           grep -F "x86_64" "$RUNNER_TEMP/badging.txt"
@@ -103,10 +105,10 @@ jobs:
               assert z.testzip() is None
           PY
           cd "$GITHUB_WORKSPACE/delivery"
-          sha256sum BACY10-V5.0.6-Compatibility.apk > SHA256.txt
+          sha256sum BACY10-V5.0.7-Compatibility.apk > SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: bacy506-signed-apk
+          name: bacy507-signed-apk
           path: delivery/
           if-no-files-found: error
           retention-days: 7
