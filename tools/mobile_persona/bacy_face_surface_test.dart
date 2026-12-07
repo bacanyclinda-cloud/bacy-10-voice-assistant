@@ -53,6 +53,23 @@ void main() {
     expect(deep.vertices.last, closeTo(1, .000001));
   });
 
+  test('breath moves the shirt but leaves the eyes and frame anchored', () {
+    final renderer = BacyFaceSurface(BacyFaceRig.generic, .8);
+    final face = BacyPerformance();
+    renderer.project(face.pose);
+    final neutral = Float32List.fromList(renderer.vertices);
+    face.breath = .006;
+    renderer.project(face.pose);
+    final eyeY = (15 * (BacyFaceRig.columns + 1) + 11) * 2 + 1;
+    final shoulderY = (34 * (BacyFaceRig.columns + 1) + 8) * 2 + 1;
+    expect(renderer.vertices[eyeY], closeTo(neutral[eyeY], .000001));
+    expect(
+      neutral[shoulderY] - renderer.vertices[shoulderY],
+      greaterThan(.0007),
+    );
+    expect(renderer.vertices.last, closeTo(neutral.last, .000001));
+  });
+
   test('mouth aperture follows jaw independently of brow and eye closure', () {
     final engine = BacyPerformance();
     final renderer = BacyFaceSurface(BacyFaceRig.generic, .8);
