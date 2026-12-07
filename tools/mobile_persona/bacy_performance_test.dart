@@ -89,6 +89,26 @@ void main() {
     },
   );
 
+  test(
+    'a phrase moves the shoulders and chest, then settles on interruption',
+    () {
+      final face = BacyPerformance();
+      for (var now = 20; now <= 500; now += 20) {
+        face.acceptAudio(tone(1450), now);
+        face.advance(now, listening: false, thinking: false, speaking: true);
+      }
+      expect(face.lean, greaterThan(.015));
+      expect(face.shoulderTurn.abs(), greaterThan(.05));
+      face.advance(520, listening: true, thinking: false, speaking: false);
+      expect(face.jaw, 0);
+      for (var now = 540; now <= 1700; now += 20) {
+        face.advance(now, listening: true, thinking: false, speaking: false);
+      }
+      expect(face.lean.abs(), lessThan(.005));
+      expect(face.shoulderTurn.abs(), lessThan(.01));
+    },
+  );
+
   test('partial or empty PCM chunks cannot keep stale articulation alive', () {
     final face = BacyPerformance();
     face.acceptAudio(tone(1450), 20);
