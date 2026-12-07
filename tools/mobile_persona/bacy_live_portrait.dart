@@ -39,7 +39,8 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   late final _memoryCallback = _openMemory;
   ui.Image? _portrait, _mouth;
   BacyFaceRig _rig = BacyFaceRig.generic;
-  String? _lastDelivery;
+  String? _lastDelivery, _lastExpressionMessage;
+  sdk.ReceivedMessage? _checkedUserMessage;
   DateTime? _speakingSince;
   sdk.RemoteAudioTrack? _requestedTrack;
   capture.AudioFrameCapture? _audio;
@@ -214,14 +215,33 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
     } catch (_) {}
   }
 
+  void _checkRequestedExpression(int nowMs) {
+    for (final message in _session.messages.reversed) {
+      final content = message.content;
+      if (content is! sdk.UserTranscript) continue;
+      if (_lastExpressionMessage == message.id ||
+          identical(_checkedUserMessage, message))
+        return;
+      _checkedUserMessage = message;
+      if (DateTime.now().difference(message.timestamp).inSeconds < 5 &&
+          _performance.requestExpression(content.text, nowMs)) {
+        _lastExpressionMessage = message.id;
+      }
+      return;
+    }
+  }
+
   void _tick(Duration elapsed) {
     final ready =
         widget.inCall &&
         _session.connectionState == sdk.ConnectionState.connected &&
         _room.agentParticipant != null;
+    final nowMs = _clock.elapsedMilliseconds;
+    final listening = ready && (_room.localParticipant?.isSpeaking ?? false);
+    if (ready && !listening) _checkRequestedExpression(nowMs);
     _performance.advance(
-      _clock.elapsedMilliseconds,
-      listening: ready && (_room.localParticipant?.isSpeaking ?? false),
+      nowMs,
+      listening: listening,
       thinking: ready && _session.agent.agentState == sdk.AgentState.thinking,
       speaking: ready && _speaking,
       reduceMotion: _reduceMotion,
@@ -264,7 +284,7 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   Widget build(BuildContext context) {
     final photo = _portrait;
     return ColoredBox(
-      color: Colors.black,
+      color: const Color(0xff2b1b15),
       child: Stack(
         fit: StackFit.expand,
         children: [

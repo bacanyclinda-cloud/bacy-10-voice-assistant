@@ -32,7 +32,9 @@ final class BacyPerformance {
   double blinkLeft = 0, blinkRight = 0, gazeX = 0, brow = 0, cheek = 0;
   double tilt = 0, nod = 0, breath = 0;
   double yaw = 0, pitch = 0, neck = 0, sway = 0, gazeY = 0;
-  double smile = 0, squint = 0;
+  double smile = 0, squint = 0, anger = 0;
+  int _requestedUntil = 0;
+  BacyDelivery _requested = BacyDelivery.neutral;
   int _expressionUntil = 0;
   BacyDelivery _delivery = BacyDelivery.neutral;
 
@@ -47,6 +49,7 @@ final class BacyPerformance {
     round: round,
     stretch: stretch,
     smile: smile,
+    anger: anger,
     squint: squint,
     cheek: cheek,
     brow: brow,
@@ -59,6 +62,29 @@ final class BacyPerformance {
   void setDelivery(String transcript, int nowMs) {
     _delivery = BacyDelivery.fromTranscript(transcript);
     _expressionUntil = nowMs + 2100;
+  }
+
+  static final _request = RegExp(
+    r"^(?:bacy\s+)?(?:(?:can|could|would) you )?(?:please )?"
+    r"(?:show(?: me)? (?:an? |your )?|make (?:an? |your )?|give me (?:an? )?)"
+    r"(angry|happy|serious) face(?: please)?$",
+  );
+
+  bool requestExpression(String transcript, int nowMs) {
+    final line = transcript
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z ]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final request = _request.firstMatch(line);
+    if (request == null) return false;
+    _requested = switch (request.group(1)) {
+      'angry' => BacyDelivery.angry,
+      'happy' => BacyDelivery.amused,
+      _ => BacyDelivery.serious,
+    };
+    _requestedUntil = nowMs + 1850;
+    return true;
   }
 
   void clearDelivery() {
@@ -165,7 +191,7 @@ final class BacyPerformance {
     if (reduceMotion) {
       blinkLeft = blinkRight = gazeX = gazeY = brow = cheek = tilt = nod =
           breath = 0;
-      yaw = pitch = neck = sway = smile = squint = 0;
+      yaw = pitch = neck = sway = smile = squint = anger = 0;
       return;
     }
 
@@ -201,9 +227,13 @@ final class BacyPerformance {
         ? _pulse((nowMs - _lookStart) / 760)
         : 0.0;
     final emphasis = speaking ? _pulse((nowMs - _accentStart) / 420) : 0.0;
-    final delivery = speaking && nowMs < _expressionUntil
+    final delivery = nowMs < _requestedUntil
+        ? _requested
+        : speaking && nowMs < _expressionUntil
         ? _delivery
         : BacyDelivery.neutral;
+    final angerTarget = delivery == BacyDelivery.angry ? .9 : 0.0;
+    anger = _mix(anger, angerTarget * energy, response);
     final amused = delivery == BacyDelivery.amused ? .63 : 0.0;
     final serious = delivery == BacyDelivery.serious;
     final concern = delivery == BacyDelivery.concerned ? .37 : 0.0;
@@ -211,7 +241,7 @@ final class BacyPerformance {
     smile = _mix(smile, (amused + acknowledge * .12) * energy, response);
     squint = _mix(
       squint,
-      (amused * .42 + (serious ? .26 : 0)) * energy,
+      (amused * .42 + (serious ? .26 : 0) + angerTarget * .6) * energy,
       response,
     );
     gazeY = _mix(gazeY, -look * .46 * energy, response);
@@ -225,12 +255,17 @@ final class BacyPerformance {
     );
     pitch = _mix(
       pitch,
-      (acknowledge * .092 - look * .052 + emphasis * .061) * energy,
+      (acknowledge * .092 -
+              look * .052 +
+              emphasis * .061 +
+              angerTarget * .041) *
+          energy,
       response,
     );
     neck = _mix(
       neck,
-      (acknowledge * .52 + emphasis * .29 + jaw * .11) * energy,
+      (acknowledge * .52 + emphasis * .29 + jaw * .11 + angerTarget * .26) *
+          energy,
       response,
     );
     sway = _mix(
@@ -267,6 +302,7 @@ enum BacyDelivery {
   amused,
   serious,
   concerned,
+  angry,
   question;
 
   static final _laugh = RegExp(

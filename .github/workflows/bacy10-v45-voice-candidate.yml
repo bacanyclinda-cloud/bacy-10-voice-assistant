@@ -65,16 +65,16 @@ jobs:
           p=Path('android/app/build.gradle')
           s=p.read_text()
           assert s.count('applicationId = "za.co.bacy10.personalassistant"')==1
-          p.write_text(s.replace('applicationId = "za.co.bacy10.personalassistant"','applicationId = "za.co.bacy10.personalassistant.preview493"'))
+          p.write_text(s.replace('applicationId = "za.co.bacy10.personalassistant"','applicationId = "za.co.bacy10.personalassistant.preview494"'))
           p=Path('pubspec.yaml')
           s=p.read_text()
           assert s.count('version: 4.3.0+45')==1
-          p.write_text(s.replace('version: 4.3.0+45','version: 4.9.3+52'))
+          p.write_text(s.replace('version: 4.3.0+45','version: 4.9.4+53'))
           PY
           flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
-          name: BACY10-V4.9.3-candidate-APK
+          name: BACY10-V4.9.4-candidate-APK
           path: source/mobile/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 7
           if-no-files-found: error

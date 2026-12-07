@@ -15,6 +15,7 @@ typedef FacePose = ({
   double round,
   double stretch,
   double smile,
+  double anger,
   double squint,
   double cheek,
   double brow,
@@ -183,6 +184,9 @@ final class BacyFaceSurface {
       x += (s.eyeL + s.eyeR) * pose.gazeX * .006;
       y += (s.eyeL + s.eyeR) * pose.gazeY * .005;
       y -= s.brows * pose.brow * .022;
+      x += (a[7].x - x) * s.innerBrow * pose.anger * .23;
+      y += s.innerBrow * pose.anger * .023 + s.corners * pose.anger * .009;
+      z += s.innerBrow * pose.anger * .012;
       z += s.neck * pose.neck * (.010 + s.tendons * .007);
       y -= s.torso * pose.breath;
       x += s.torso * pose.sway;
@@ -279,6 +283,7 @@ typedef _Support = ({
   double eyeL,
   double eyeR,
   double brows,
+  double innerBrow,
   double jaw,
   double mouth,
   double corners,
@@ -313,6 +318,8 @@ _Support _support(BacyFaceRig rig, int index) {
     eyeL: at(a[0], 0, 0, .098, .046),
     eyeR: at(a[1], 0, 0, .098, .046),
     brows: at(a[0], 0, -.054, .115, .052) + at(a[1], 0, -.054, .115, .052),
+    innerBrow:
+        at(a[0], .062, -.045, .082, .075) + at(a[1], -.065, -.045, .082, .075),
     jaw: _weight(x, y, center, lip + .064, .255, .15),
     mouth: _weight(x, y, center, lip + .013, .193, .095),
     corners: at(a[2], .014, 0, .088, .077) + at(a[3], -.014, 0, .088, .077),

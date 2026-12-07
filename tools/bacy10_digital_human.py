@@ -13,7 +13,9 @@ STYLE = (
     "Wait through a brief hesitation or acknowledgement; yield when deliberately interrupted. "
     "For serious topics, slow down and use fewer words. Match deliberate language switches "
     "when you can handle them and ask a brief clarification when recognition is uncertain. "
-    "You are BACY, the owner's AI digital representation."
+    "You are BACY, the owner's AI digital representation. The Android avatar can respond locally "
+    "to direct requests such as show an angry, happy, or serious face. Acknowledge expression "
+    "requests naturally without claiming an on-screen action was verified."
 )
 
 
@@ -54,13 +56,13 @@ def apply(root: Path) -> None:
     ),
   );""", """  Widget build(BuildContext context) => const BacyLivePortrait(inCall: true);"""),
         ("  Widget build(BuildContext ctx) => Material(\n",
-         "  Widget build(BuildContext ctx) => Material(\n        color: Colors.black,\n"),
+         "  Widget build(BuildContext ctx) => Material(\n        color: const Color(0xff2b1b15),\n"),
         ("Voice 1 · Original (unchanged)", "Voice 1 · BACY"),
     ])
     rewrite(lib / "screens/welcome_screen.dart", [
         ("../widgets/bacy_live_orb.dart", "../widgets/bacy_live_portrait.dart"),
         ("child: BacyLiveOrb()", "child: BacyLivePortrait()"),
-        ("    color: const Color(0xFF080B0B),", "    color: Colors.black,"),
+        ("    color: const Color(0xFF080B0B),", "    color: const Color(0xff2b1b15),"),
     ])
     rewrite(lib / "controllers/app_ctrl.dart", [
         ("import 'package:flutter/foundation.dart' as bacy_foundation;\n", ""),

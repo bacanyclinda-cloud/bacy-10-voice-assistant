@@ -81,4 +81,27 @@ void main() {
     expect(engine.smile, lessThan(.05));
     expect(engine.squint, greaterThan(.2));
   });
+  test(
+    'a direct expression request eases in and releases, even during silence',
+    () {
+      final engine = BacyPerformance();
+      expect(
+        engine.requestExpression('Do not show an angry face.', 0),
+        isFalse,
+      );
+      expect(
+        engine.requestExpression('Can you show an angry face?', 0),
+        isTrue,
+      );
+      for (var t = 20; t <= 660; t += 20) {
+        engine.advance(t, listening: false, thinking: false, speaking: false);
+      }
+      expect(engine.anger, greaterThan(.75));
+      expect(engine.squint, greaterThan(.4));
+      for (var t = 680; t <= 2750; t += 20) {
+        engine.advance(t, listening: false, thinking: false, speaking: false);
+      }
+      expect(engine.anger, lessThan(.02));
+    },
+  );
 }

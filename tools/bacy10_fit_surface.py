@@ -50,7 +50,7 @@ def fit_geometry(points, aspect):
             "depth": depth}
 
 
-def read_motion(video, options):
+def read_motion(video, options, mouth_frame=None):
     capture = cv2.VideoCapture(str(video))
     fps = capture.get(cv2.CAP_PROP_FPS)
     if fps <= 0:
@@ -94,15 +94,27 @@ def read_motion(video, options):
             hsv = cv2.cvtColor(candidate[6:15, 40:72], cv2.COLOR_BGR2HSV)
             visible_upper_teeth = np.mean((hsv[:, :, 1] < 80) & (hsv[:, :, 2] > 133))
             score = min(height / width, .42) + visible_upper_teeth * .42 - abs(data[-1]["yaw"]) * .25
-            if score > best_mouth:
+            if (mouth_frame is None and score > best_mouth) or index - 1 == mouth_frame:
                 best_mouth = score
-                # The inside of the mouth grades into the aperture at its edges.
                 mask = np.zeros(candidate.shape[:2], np.uint8)
                 cv2.fillConvexPoly(mask, target.astype(np.int32), 255)
-                candidate[mask == 0] = (22, 17, 31)
+                candidate = cv2.cvtColor(candidate, cv2.COLOR_BGR2BGRA)
+                candidate[:, :, 3] = cv2.GaussianBlur(mask, (5, 5), .95)
                 mouth = candidate
     capture.release()
     return data, mouth
+
+
+def cut_black_background(frame):
+    # Only near-black components connected to the top belong to the backdrop.
+    dark = (np.max(frame, axis=2) < 16).astype(np.uint8)
+    _, labels = cv2.connectedComponents(dark)
+    border = np.unique(labels[0])
+    backdrop = np.isin(labels, border[border != 0])
+    alpha = cv2.GaussianBlur((~backdrop).astype(np.uint8) * 255, (3, 3), .63)
+    portrait = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
+    portrait[:, :, 3] = alpha
+    return portrait
 
 
 def write_png(output, frame, profile):
@@ -128,6 +140,8 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--video", type=Path)
     parser.add_argument("--motion", type=Path)
+    parser.add_argument("--mouth-frame", type=int)
+    parser.add_argument("--remove-black-background", action="store_true")
     args = parser.parse_args()
     image = cv2.imread(str(args.portrait))
     if image is None:
@@ -144,15 +158,17 @@ def main():
     if args.video:
         data, mouth = read_motion(args.video, vision.FaceLandmarkerOptions(
             base_options=base, running_mode=vision.RunningMode.VIDEO,
-            output_face_blendshapes=True, output_facial_transformation_matrixes=True))
+            output_face_blendshapes=True, output_facial_transformation_matrixes=True), args.mouth_frame)
         if mouth is not None:
-            ok, encoded = cv2.imencode(".jpg", mouth, [cv2.IMWRITE_JPEG_QUALITY, 91])
+            ok, encoded = cv2.imencode(".png", cv2.resize(mouth, (96, 28), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_PNG_COMPRESSION, 9])
             if ok:
                 profile["mouth"] = base64.b64encode(encoded).decode()
         if args.motion:
             args.motion.write_text(json.dumps(data, separators=(",", ":")))
             args.motion.chmod(0o600)
         print(f"Tracked motion in {len(data)} frames. Mouth texture selected: {mouth is not None}.")
+    if args.remove_black_background:
+        image = cut_black_background(image)
     write_png(args.output, image, profile)
     print(f"Private depth-fitted PNG written with {len(profile['depth'])} surface vertices.")
 
