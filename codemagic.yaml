@@ -1,0 +1,102 @@
+# Manual-only independent Android build; no billing, deployment or publishing changes.
+workflows:
+  bacy-android-preview:
+    name: BACY 10 V5.0.6 signed Android preview
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      flutter: 3.38.2
+      java: 17
+    scripts:
+      - name: Validate and generate original source
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('tools/mobile_persona/bacy_phone_command.dart').read_text()
+          assert len(s)<15000 and len(s.splitlines())<180, 'Unexpected command source expansion'
+          assert s.count('class BacyPhoneCommand')==1
+          assert s.count('static Future<void> show(')==1
+          assert 'BacyNuanceBridge' not in s
+          print('Command source integrity passed.')
+          PY
+          python3 tools/bacy10_build_livekit_package.py --output source
+      - name: Analyze, test and compile Android APK
+        script: |
+          cd "$CM_BUILD_DIR/source/mobile"
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('android/app/build.gradle')
+          s=p.read_text()
+          old='applicationId = "za.co.bacy10.personalassistant"'
+          assert s.count(old)==1
+          s=s.replace(old,'applicationId = "za.co.bacy10.personalassistant.preview506"')
+          s+='\nandroid { packagingOptions { jniLibs { useLegacyPackaging = true } } }\n'
+          p.write_text(s)
+          p=Path('pubspec.yaml')
+          s=p.read_text()
+          assert s.count('version: 4.3.0+45')==1
+          p.write_text(s.replace('version: 4.3.0+45','version: 5.0.6+65'))
+          p=Path('android/app/src/main/AndroidManifest.xml')
+          s=p.read_text()
+          assert 'MANAGE_EXTERNAL_STORAGE' in s and 'BacyNuanceActivity' not in s and 'BacyLocalNavigation' in s
+          assert s.count('android:label="BACY-10"')==1
+          p.write_text(s.replace('android:label="BACY-10"','android:label="BACY 10 V5.0.6"'))
+          PY
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test test/bacy10_session_start_test.dart test/bacy_performance_test.dart test/bacy_face_surface_test.dart test/bacy_agent_video_test.dart
+          flutter build apk --release --target-platform android-arm,android-arm64,android-x64
+      - name: Sign and verify APK
+        script: |
+          cd "$CM_BUILD_DIR/source/mobile"
+          set -euo pipefail
+          umask 077
+          signer_dir="$(python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p=Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])/"build-tools"
+          c=[d for d in p.iterdir() if (d/"apksigner").is_file() and (d/"zipalign").is_file() and (d/"aapt").is_file()]
+          assert c, "No Android build-tools"
+          def version(d):
+              import re
+              return tuple(map(int,re.findall(r"\d+",d.name)))
+          print(max(c,key=version))
+          PY
+          )"
+          key="$TMPDIR/bacy-preview506.p12"
+          # A unique throwaway signing identity for this separately installed preview.
+          # Do not expose the private key, publish it or claim in-place update continuity.
+          password="$(openssl rand -hex 24)"
+          trap 'rm -f "$key"' EXIT
+          keytool -genkeypair -alias bacy-preview -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=BACY 10 Preview,O=BACY" -storetype PKCS12 -keystore "$key" -storepass "$password" -keypass "$password" -noprompt
+          mkdir -p "$CM_BUILD_DIR/delivery"
+          output="$CM_BUILD_DIR/delivery/BACY10-V5.0.6-Compatibility.apk"
+          "$signer_dir/apksigner" sign --ks "$key" --ks-key-alias bacy-preview --ks-pass "pass:$password" --key-pass "pass:$password" --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "$output" build/app/outputs/flutter-apk/app-release.apk
+          "$signer_dir/apksigner" verify --verbose --print-certs "$output" | tee "$TMPDIR/verify.txt"
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$TMPDIR/verify.txt"
+          grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' "$TMPDIR/verify.txt"
+          "$signer_dir/zipalign" -c -P 16 4 "$output"
+          "$signer_dir/aapt" dump badging "$output" > "$TMPDIR/badging.txt"
+          grep -F "package: name='za.co.bacy10.personalassistant.preview506'" "$TMPDIR/badging.txt"
+          grep -F "versionName='5.0.6'" "$TMPDIR/badging.txt"
+          grep -F "armeabi-v7a" "$TMPDIR/badging.txt"
+          grep -F "arm64-v8a" "$TMPDIR/badging.txt"
+          grep -F "x86_64" "$TMPDIR/badging.txt"
+          grep -F "android.permission.MANAGE_EXTERNAL_STORAGE" "$TMPDIR/badging.txt"
+          "$signer_dir/aapt" dump xmltree "$output" AndroidManifest.xml > "$TMPDIR/manifest.txt"
+          grep 'android:extractNativeLibs' "$TMPDIR/manifest.txt"
+          python3 - "$output" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              libs=[i for i in z.infolist() if i.filename.startswith('lib/') and i.filename.endswith('.so')]
+              assert libs and all(i.compress_type==zipfile.ZIP_DEFLATED for i in libs), 'Expected legacy compressed native libraries'
+              assert z.testzip() is None
+          PY
+          cd "$CM_BUILD_DIR/delivery"
+          shasum -a 256 BACY10-V5.0.6-Compatibility.apk > SHA256.txt
+    artifacts:
+      - delivery/BACY10-V5.0.6-Compatibility.apk
+      - delivery/SHA256.txt
