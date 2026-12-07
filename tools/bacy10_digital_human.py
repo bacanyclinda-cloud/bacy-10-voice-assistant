@@ -311,11 +311,20 @@ def apply(root: Path) -> None:
         source = source.replace("BacyLivePortrait(", "BacyEnergy(")
         path.write_text(source, encoding="utf-8")
     # Isolated Nuance engine, never automatically starts a billable session.
-    copyfile(FILES / "BacyNuanceActivity.kt", native.parent / "BacyNuanceActivity.kt")
+    # The upstream Kotlin source directory does not match its declared package.
+    # Derive the Activity namespace from the actual MainActivity declaration.
+    import re
+    native_package = re.search(r"^package\s+([\w.]+)\s*$", native.read_text(encoding="utf-8"), re.M)
+    if native_package is None:
+        raise RuntimeError("MainActivity package declaration missing")
+    package_name = native_package.group(1)
+    nuance_source = (FILES / "BacyNuanceActivity.kt").read_text(encoding="utf-8")
+    nuance_source = re.sub(r"^package\s+[\w.]+\s*$", "package " + package_name, nuance_source, count=1, flags=re.M)
+    (native.parent / "BacyNuanceActivity.kt").write_text(nuance_source, encoding="utf-8")
     copyfile(FILES / "bacy_nuance_bridge.dart", lib / "support" / "bacy_nuance_bridge.dart")
     manifest = mobile / "android/app/src/main/AndroidManifest.xml"
     xml = manifest.read_text(encoding="utf-8")
-    xml = once(xml, "</application>", '<activity android:name="com.livekit.example.VoiceAssistant.BacyNuanceActivity" android:exported="false" />\n    </application>')
+    xml = once(xml, "</application>", f'<activity android:name="{package_name}.BacyNuanceActivity" android:exported="false" />\n    </application>')
     manifest.write_text(xml, encoding="utf-8")
     code = native.read_text(encoding="utf-8")
     code = once(code, "        super.configureFlutterEngine(flutterEngine)\n", "        super.configureFlutterEngine(flutterEngine)\n        BacyNuanceActivity.ownerBridge = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, \"bacy10/nuance_owner\")\n")
