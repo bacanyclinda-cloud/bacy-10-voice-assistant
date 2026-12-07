@@ -573,7 +573,7 @@ def apply(root: Path) -> None:
                         }
                         "navigationPermission" -> {
                             startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                            result.success("Enable BACY local Back and Home if desired. It does not read screen contents.")
+                            result.success("Enable BACY local navigation if desired. It does not read screen contents.")
                         }
                         "permissionSummary" -> {
                             val mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -604,9 +604,15 @@ def apply(root: Path) -> None:
                                     val actionId = when (direction) {
                                         "home" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
                                         "back" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+                                        "recents" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
+                                        "notifications" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+                                        "quick_settings" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
                                         else -> -1
                                     }
-                                    if (service == null) "Enable BACY Back/Home accessibility in Permissions first."
+                                    if (direction == "home") {
+                                        startActivity(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        "Opened Android home."
+                                    } else if (service == null) "Enable BACY navigation accessibility in Permissions first. On some Samsung devices sideloaded apps require Allow restricted settings in the app info screen."
                                     else if (actionId < 0) "Unsupported navigation."
                                     else if (service.performGlobalAction(actionId)) "Android accepted the navigation action."
                                     else "Android could not navigate."
