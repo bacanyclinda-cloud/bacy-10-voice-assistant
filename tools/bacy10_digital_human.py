@@ -5,6 +5,7 @@ from pathlib import Path
 from shutil import copyfile
 
 from bacy10_v49_documents_messages import once
+from bacy10_workspace_ui import apply_workspace_ui
 
 FILES = Path(__file__).with_name("mobile_persona")
 STYLE = (
@@ -272,6 +273,7 @@ def apply(root: Path) -> None:
     ])
 
     apply_bacy_visual_theme(lib)
+    apply_workspace_ui(lib)
 
     for name in ("agent.py", "prompts.py"):
         path = root / "agent/src" / name
