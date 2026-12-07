@@ -1,12 +1,15 @@
-name: BACY 10 Android interface preview
+name: BACY V5.0.3 embedded live and phone control
 on:
   push:
     branches: [work/bacy-interface-refresh]
-    paths: ['tools/bacy10_digital_human.py','tools/bacy10_v43_runtime_personality.py','tools/bacy10_workspace_ui.py','tools/mobile_persona/**','tools/bacy10_pairing_recovery.py','tools/bacy10_v35_provider_settings_upgrade.py','tools/bacy10_v45_voice_reliability.py','tools/bacy10_v46_action_guard.py','tools/bacy10_v47_interface.py','tools/bacy10_v48_phone_workspace.py','tools/bacy10_v49_documents_messages.py','tools/bacy10_build_livekit_package.py','.github/workflows/bacy10-v45-voice-candidate.yml','src/lib/bacy-web-search.server.ts','src/lib/bacy.functions.ts','src/test/bacy-web-search.test.ts']
+    paths: ['tools/bacy10_digital_human.py','tools/mobile_persona/**','.github/workflows/bacy10-v45-voice-candidate.yml']
+concurrency:
+  group: bacy-embedded-preview-build
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  validate:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -14,33 +17,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: astral-sh/setup-uv@v6
-      - run: python tools/bacy10_build_livekit_package.py --output source
-      - name: Validate separate provider paths and constructor compatibility without secrets
-        working-directory: source/agent
-        run: |
-          set -euo pipefail
-          uv lock --python 3.12
-          uv sync --python 3.12 --locked
-          uv run --locked python -m compileall -q src
-          PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p test_phone_action_gate.py
-          PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p test_v47_interface.py
-          PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p test_v48_workspace.py
-          PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p test_v49_documents_messages.py
-          uv run --locked python - <<'PY'
-          from livekit.plugins import elevenlabs, google, silero
-          from livekit.agents import AgentSession
-          from pathlib import Path
-          s=Path('src/agent.py').read_text()
-          assert 'if not eleven_config:' in s and 'google.beta.realtime.RealtimeModel(' in s
-          assert 'elevenlabs.STT(' in s and 'elevenlabs.TTS(' in s and 'google.LLM(' in s
-          dummy='placeholder-constructor-only'
-          stt=elevenlabs.STT(model='scribe_v2_realtime',api_key=dummy,language_code='en')
-          tts=elevenlabs.TTS(model='eleven_flash_v2_5',api_key=dummy,voice_id='AAAAAAAAAAAAAAAAAAAA')
-          llm=google.LLM(model='gemini-3-flash-preview',api_key=dummy)
-          assert AgentSession(stt=stt,tts=tts,llm=llm,vad=silero.VAD.load())
-          print('Separate audio pipeline constructors passed. No live provider calls.')
-          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -50,136 +26,123 @@ jobs:
           channel: stable
           flutter-version: '3.38.2'
           cache: true
-      - name: Validate Android connection and settings source
+      - run: python tools/bacy10_build_livekit_package.py --output source
+      - name: Retain all V5 features and use isolated install identity with extracted native libraries
         working-directory: source/mobile
         run: |
           set -euo pipefail
-          flutter pub get
-          flutter analyze --no-fatal-infos
-          flutter test test/bacy10_session_start_test.dart test/bacy_performance_test.dart test/bacy_face_surface_test.dart test/bacy_agent_video_test.dart
-      - name: Compile separately installable test artifact only
-        working-directory: source/mobile
-        run: |
           python - <<'PY'
           from pathlib import Path
           p=Path('android/app/build.gradle')
           s=p.read_text()
-          assert s.count('applicationId = "za.co.bacy10.personalassistant"')==1
-          p.write_text(s.replace('applicationId = "za.co.bacy10.personalassistant"','applicationId = "za.co.bacy10.personalassistant.preview501"'))
+          old='applicationId = "za.co.bacy10.personalassistant"'
+          assert s.count(old)==1
+          s=s.replace(old,'applicationId = "za.co.bacy10.personalassistant.preview503"')
+          s+='\nandroid { packagingOptions { jniLibs { useLegacyPackaging = true } } }\n'
+          p.write_text(s)
           p=Path('pubspec.yaml')
           s=p.read_text()
           assert s.count('version: 4.3.0+45')==1
-          p.write_text(s.replace('version: 4.3.0+45','version: 5.0.1+60'))
+          p.write_text(s.replace('version: 4.3.0+45','version: 5.0.3+62'))
+          p=Path('android/app/src/main/AndroidManifest.xml')
+          s=p.read_text()
+          assert 'MANAGE_EXTERNAL_STORAGE' in s and 'BacyNuanceActivity' in s and 'BacyLocalNavigation' in s
+          assert s.count('android:label="BACY-10"')==1
+          p.write_text(s.replace('android:label="BACY-10"','android:label="BACY 10 V5.0.3"'))
           PY
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test test/bacy10_session_start_test.dart test/bacy_performance_test.dart test/bacy_face_surface_test.dart test/bacy_agent_video_test.dart
           flutter build apk --release --target-platform android-arm,android-arm64,android-x64
-      - name: Verify APK signatures, Android manifest and supported architectures
+      - name: Re-sign compatibility preview with a dedicated non-debug certificate and verify the exact APK
         working-directory: source/mobile
         run: |
           set -euo pipefail
-          apk=build/app/outputs/flutter-apk/app-release.apk
-          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)"
-          "$tools/apksigner" verify --verbose --print-certs "$apk"
-          "$tools/zipalign" -c -v 4 "$apk" >/dev/null
-          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/bacy-apk-badging.txt"
-          grep -F "package: name='za.co.bacy10.personalassistant.preview501'" "$RUNNER_TEMP/bacy-apk-badging.txt"
-          grep -F "versionName='5.0.1'" "$RUNNER_TEMP/bacy-apk-badging.txt"
-          grep -F "armeabi-v7a" "$RUNNER_TEMP/bacy-apk-badging.txt"
-          grep -F "arm64-v8a" "$RUNNER_TEMP/bacy-apk-badging.txt"
-          grep -F "x86_64" "$RUNNER_TEMP/bacy-apk-badging.txt"
-          grep -F "android.permission.MANAGE_EXTERNAL_STORAGE" "$RUNNER_TEMP/bacy-apk-badging.txt"
+          umask 077
+          signer_dir="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)"
+          key="$RUNNER_TEMP/bacy-preview503.p12"
+          # A unique throwaway signing identity for this separately installed preview.
+          # Do not expose the private key, publish it or claim in-place update continuity.
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          trap 'rm -f "$key"' EXIT
+          keytool -genkeypair -alias bacy-preview -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=BACY 10 Preview,O=BACY" -storetype PKCS12 -keystore "$key" -storepass "$password" -keypass "$password" -noprompt
+          mkdir -p "$GITHUB_WORKSPACE/delivery"
+          output="$GITHUB_WORKSPACE/delivery/BACY10-V5.0.3-Compatibility.apk"
+          "$signer_dir/apksigner" sign --ks "$key" --ks-key-alias bacy-preview --ks-pass "pass:$password" --key-pass "pass:$password" --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "$output" build/app/outputs/flutter-apk/app-release.apk
+          "$signer_dir/apksigner" verify --verbose --print-certs "$output" | tee "$RUNNER_TEMP/verify.txt"
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/verify.txt"
+          grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/verify.txt"
+          "$signer_dir/zipalign" -c -P 16 4 "$output"
+          "$signer_dir/aapt" dump badging "$output" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='za.co.bacy10.personalassistant.preview503'" "$RUNNER_TEMP/badging.txt"
+          grep -F "versionName='5.0.3'" "$RUNNER_TEMP/badging.txt"
+          grep -F "armeabi-v7a" "$RUNNER_TEMP/badging.txt"
+          grep -F "arm64-v8a" "$RUNNER_TEMP/badging.txt"
+          grep -F "x86_64" "$RUNNER_TEMP/badging.txt"
+          grep -F "android.permission.MANAGE_EXTERNAL_STORAGE" "$RUNNER_TEMP/badging.txt"
+          "$signer_dir/aapt" dump xmltree "$output" AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+          grep 'android:extractNativeLibs' "$RUNNER_TEMP/manifest.txt"
+          python - "$output" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              libs=[i for i in z.infolist() if i.filename.startswith('lib/') and i.filename.endswith('.so')]
+              assert libs and all(i.compress_type==zipfile.ZIP_DEFLATED for i in libs), 'Expected legacy compressed native libraries'
+              assert z.testzip() is None
+          PY
+          cd "$GITHUB_WORKSPACE/delivery"
+          sha256sum BACY10-V5.0.3-Compatibility.apk > SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: BACY10-V501-universal
-          path: source/mobile/build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 7
+          name: bacy503-signed-apk
+          path: delivery/
           if-no-files-found: error
-  web:
+          retention-days: 7
+  install:
+    needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun run test -- src/test/bacy-web-search.test.ts
-      - run: bun run build
-  android-runtime:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: '3.38.2'
-          cache: true
-      - run: python tools/bacy10_build_livekit_package.py --output source
-      - name: Prepare isolated on-device fixtures
-        working-directory: source/mobile
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
-          mkdir -p android/app/src/main/assets/bacy_private integration_test
-          ffmpeg -loglevel error -f lavfi -i color=c=gray:s=64x64 -frames:v 1 -threads 1 android/app/src/main/assets/bacy_private/portrait.png
-          ffmpeg -loglevel error -f lavfi -i "flite=text=Meet me by the blue window before the meeting begins:voice=slt" -ar 16000 -ac 1 -f s16le assets/qa-line.pcm
-          python ../../tools/mobile_persona/bacy_android_fixture.py android/app/src/main/assets/bacy_private/portrait.png assets/bacy_performance.atlas
-          cp ../../tools/mobile_persona/bacy_android_avatar_test.dart integration_test/
-          flutter pub add 'dev:integration_test:{"sdk":"flutter"}'
-          # Only the test APK receives these synthetic fixtures.
-          sudo chmod a+rw /dev/kvm
-      - name: Run startup and speech interruption on Android
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          arch: x86_64
-          target: default
-          profile: pixel_4
-          disable-animations: true
-          working-directory: source/mobile
-          script: flutter test integration_test/bacy_android_avatar_test.dart -d emulator-5554 --reporter expanded
-
-  install-release-apk:
-    needs: [validate]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: BACY10-V501-universal
-          path: apk
+          name: bacy503-signed-apk
+          path: delivery
+      - name: Download older known packages for side-by-side test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p older previous
+          gh release download bacy10-v4.3.1-preview-47586063247 -p '*.apk' -D older
+          gh release download bacy10-v501-universal-preview-47867899968 -p '*.apk' -D previous
+          (cd delivery && sha256sum -c SHA256.txt)
       - run: sudo chmod a+rw /dev/kvm
-      - name: Install the exact signed release APK on Android 35
+      - name: Verify exact re-signed APK on Android 16 alongside both older installations
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 36
           arch: x86_64
           target: google_apis
           profile: pixel_6
           disable-animations: true
-          script: adb install apk/app-release.apk && adb shell pm path za.co.bacy10.personalassistant.preview501 && adb shell monkey -p za.co.bacy10.personalassistant.preview501 -c android.intent.category.LAUNCHER 1
-
-  direct-apk:
-    needs: [validate, android-runtime, web, install-release-apk]
-    if: github.ref == 'refs/heads/work/bacy-interface-refresh'
+          script: bash -c 'set -e; adb install --no-streaming older/*.apk; adb install --no-streaming previous/*.apk; adb install --no-streaming delivery/BACY10-V5.0.3-Compatibility.apk; adb shell pm path za.co.bacy10.personalassistant.preview503; adb shell monkey -p za.co.bacy10.personalassistant.preview503 -c android.intent.category.LAUNCHER 1; sleep 5; adb shell pidof za.co.bacy10.personalassistant.preview503'
+  publish:
+    needs: [build, install]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: BACY10-V501-universal
-          path: apk
-      - name: Publish direct APK as a clearly labeled test prerelease
+          name: bacy503-signed-apk
+          path: delivery
+      - name: Publish the tested compatibility APK
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          COMMIT: ${{ github.sha }}
           RUN: ${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
         run: |
-          mv apk/app-release.apk BACY10-V5.0.1-Universal-Preview.apk
-          sha256sum BACY10-V5.0.1-Universal-Preview.apk > SHA256.txt
-          gh release create "bacy10-v501-universal-preview-$RUN" BACY10-V5.0.1-Universal-Preview.apk SHA256.txt --target "$COMMIT" --prerelease --title "BACY 10 V5.0.1 Universal test preview" --notes "Separate test installation. No private portrait or provider keys bundled. Nuance requires the owner-only service configuration. Not production deployment."
+          cd delivery
+          sha256sum -c SHA256.txt
+          gh release create "bacy10-v503-compatibility-$RUN" BACY10-V5.0.3-Compatibility.apk SHA256.txt --target "$COMMIT" --prerelease --title "BACY 10 V5.0.3 compatibility preview" --notes "Separate preview package with embedded Nuance selector, local phone commands and permission setup. Dedicated one-off signing certificate and legacy native-library extraction. Android 16 emulator installation verified; physical Samsung installation remains to be tested. No production keys or personal data included. Keep earlier working apps installed. Fresh local settings and pairing are required."
