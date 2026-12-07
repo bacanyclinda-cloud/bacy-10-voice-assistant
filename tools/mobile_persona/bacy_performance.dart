@@ -26,7 +26,13 @@ final class BacyPerformance {
   ].map((hz) => 2 * math.cos(2 * math.pi * hz / 16000)).toList(growable: false);
 
   int _written = 0;
-  int _readAtMs = -1000;
+  int _readAtMs = -1000, _chunkAtMs = -1000;
+  double? _pitchBaselineHz;
+  double _pitchLift = 0;
+  int _pitchAtMs = -1000;
+
+  /// Detected fundamental frequency of recent voiced PCM, not a voice setting.
+  double? speechPitchHz;
   double _targetJaw = 0, _targetRound = 0, _targetStretch = 0;
   double jaw = 0, round = 0, stretch = 0;
   double blinkLeft = 0, blinkRight = 0, gazeX = 0, brow = 0, cheek = 0;
@@ -102,12 +108,14 @@ final class BacyPerformance {
 
   /// 16 kHz mono, signed little-endian PCM from the remote audio track.
   void acceptAudio(Uint8List bytes, int nowMs) {
-    if (nowMs - _readAtMs > 120) _written = 0;
-    _readAtMs = nowMs;
+    if (bytes.length < 2) return;
+    if (nowMs - _chunkAtMs > 120) _written = 0;
+    _chunkAtMs = nowMs;
     final data = ByteData.sublistView(bytes);
     for (var i = 0; i + 1 < data.lengthInBytes; i += 2) {
       _window[_written++] = data.getInt16(i, Endian.little) / 32768;
       if (_written == _window.length) {
+        _readAtMs = nowMs;
         _estimateMouth();
         _written = 0;
       }
@@ -122,8 +130,13 @@ final class BacyPerformance {
     final rms = math.sqrt(sum / _window.length);
     if (rms < .008) {
       _targetJaw = _targetRound = _targetStretch = 0;
+      speechPitchHz = null;
+      _pitchLift = 0;
+      if (_readAtMs - _pitchAtMs > 320) _pitchBaselineHz = null;
       return;
     }
+
+    _measurePitch();
 
     // The spectral envelope distinguishes broad articulation families.
     // These are acoustic estimates, with no transcript or forced alignment.
@@ -161,9 +174,61 @@ final class BacyPerformance {
     _targetStretch = _unit((stretched - .16) * 1.25);
   }
 
+  // Estimate voiced pitch from normalized autocorrelation at 8 kHz.
+  // This separate cue never changes lip shapes or the audio itself.
+  void _measurePitch() {
+    var mean = 0.0;
+    for (var i = 0; i < _window.length; i++) {
+      mean += _window[i];
+    }
+    mean /= _window.length;
+    const minLag = 25, maxLag = 114; // ~70–320 Hz
+    var older = -1.0, previous = -1.0;
+    var lag = 0;
+    for (var d = minLag - 1; d <= maxLag + 1; d++) {
+      var xy = 0.0, xx = 0.0, yy = 0.0;
+      for (var i = 0; i + 2 * d + 1 < _window.length; i += 2) {
+        final x = (_window[i] + _window[i + 1]) * .5 - mean;
+        final y = (_window[i + 2 * d] + _window[i + 2 * d + 1]) * .5 - mean;
+        xy += x * y;
+        xx += x * x;
+        yy += y * y;
+      }
+      final score = xy / math.sqrt(xx * yy + 1e-12);
+      if (d >= minLag + 1 &&
+          previous >= .82 &&
+          previous > older &&
+          previous >= score) {
+        lag = d - 1;
+        break;
+      }
+      older = previous;
+      previous = score;
+    }
+    if (lag == 0) {
+      speechPitchHz = null;
+      _pitchLift = 0;
+      if (_readAtMs - _pitchAtMs > 320) _pitchBaselineHz = null;
+      return;
+    }
+    final hz = 8000 / lag;
+    speechPitchHz = hz;
+    final baseline = _pitchBaselineHz;
+    _pitchAtMs = _readAtMs;
+    if (baseline == null || hz / baseline > 1.8 || hz / baseline < .56) {
+      _pitchBaselineHz = hz;
+      _pitchLift = 0;
+      return;
+    }
+    _pitchLift = (math.log(hz / baseline) * 2.8).clamp(-.65, 1.0);
+    _pitchBaselineHz = _mix(baseline, hz, .045);
+  }
+
   void clearSpeech() {
     _written = 0;
-    _readAtMs = -1000;
+    _readAtMs = _chunkAtMs = _pitchAtMs = -1000;
+    speechPitchHz = _pitchBaselineHz = null;
+    _pitchLift = 0;
     _accentStart = -1000;
     _targetJaw = _targetRound = _targetStretch = 0;
     jaw = round = stretch = 0;
@@ -187,6 +252,9 @@ final class BacyPerformance {
       round = _mix(round, hasFreshAudio ? _targetRound : 0, blend);
       stretch = _mix(stretch, hasFreshAudio ? _targetStretch : 0, blend);
     }
+
+    final voicedLift = speaking && nowMs - _pitchAtMs <= 85 ? _pitchLift : 0.0;
+    if (nowMs - _pitchAtMs > 85) speechPitchHz = null;
 
     if (reduceMotion) {
       blinkLeft = blinkRight = gazeX = gazeY = brow = cheek = tilt = nod =
@@ -257,7 +325,8 @@ final class BacyPerformance {
       pitch,
       (acknowledge * .092 -
               look * .052 +
-              emphasis * .061 +
+              emphasis * .061 -
+              voicedLift * .036 +
               angerTarget * .041) *
           energy,
       response,
@@ -277,14 +346,26 @@ final class BacyPerformance {
     gazeX = _mix(gazeX, _lookDirection * look * energy, response);
     brow = _mix(
       brow,
-      (acknowledge * .4 + look * .15 + emphasis * .14 + concern + question) *
+      (acknowledge * .4 +
+              look * .15 +
+              emphasis * .14 +
+              math.max(0.0, voicedLift) * .23 +
+              concern +
+              question) *
           energy,
       response,
     );
     cheek = _mix(cheek, (acknowledge * .17 + amused * .41) * energy, response);
     tilt = _mix(tilt, _tiltDirection * acknowledge * .022 * energy, response);
     nod = _mix(nod, (acknowledge * .009 + emphasis * .006) * energy, response);
-    breath = math.sin(nowMs / 780.0 + math.sin(nowMs / 2600.0) * .4) * .002;
+    final breathing = math.sin(nowMs / 780.0 + math.sin(nowMs / 2600.0) * .4);
+    // Let the collar/shoulders settle into a voiced phrase, without bouncing.
+    final collarLift =
+        (breathing * .0024 +
+            math.max(0.0, voicedLift) * .0025 +
+            emphasis * .0015) *
+        energy.clamp(0.0, 1.3);
+    breath = _mix(breath, collarLift, response);
   }
 
   static double _unit(double x) => x.clamp(0.0, 1.0);
