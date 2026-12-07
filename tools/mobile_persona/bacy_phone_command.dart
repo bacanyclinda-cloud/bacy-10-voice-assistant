@@ -53,7 +53,7 @@ class BacyPhoneCommand {
   }
   static Future<void> show(BuildContext context) async {
     final input=TextEditingController();
-    String output='Speak or type a command. Basic controls run locally.';
+    String output='Speak or type a command. Supported spoken commands run directly; messages remain drafts for review.';
     await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setState)=>AlertDialog(
       title:const Text('Phone control'),
       content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
@@ -63,7 +63,7 @@ class BacyPhoneCommand {
         OutlinedButton.icon(icon:const Icon(Icons.mic),label:const Text('Speak command'),onPressed:() async {
           try{
             final spoken=await phone.invokeMethod<String>('localVoiceInput');
-            if(ctx.mounted && spoken!=null && spoken.isNotEmpty){input.text=spoken;setState(()=>output='Command recognized. Tap Run.');}
+            if(ctx.mounted && spoken!=null && spoken.isNotEmpty){input.text=spoken;setState(()=>output='Running spoken command…');final result=await run(spoken);if(ctx.mounted)setState(()=>output=result);}
           }catch(e){if(ctx.mounted)setState(()=>output='Speech unavailable: $e');}
         }),
       ])),
