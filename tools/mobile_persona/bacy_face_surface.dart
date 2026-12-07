@@ -11,6 +11,8 @@ typedef FacePose = ({
   double neck,
   double sway,
   double breath,
+  double lean,
+  double shoulderTurn,
   double jaw,
   double round,
   double stretch,
@@ -190,7 +192,13 @@ final class BacyFaceSurface {
       z += s.neck * pose.neck * (.010 + s.tendons * .007);
       y -= s.torso * pose.breath;
       x += s.torso * pose.sway + s.torso * (x - a[7].x) * pose.breath * .48;
-      y += s.torso * pose.sway * (s.x - .5) * .66;
+      y +=
+          s.torso *
+          (pose.sway * .66 + pose.shoulderTurn * .48) *
+          (s.x - a[7].x);
+      // The collar follows the body with a different weight from the jaw.
+      x += s.torso * pose.shoulderTurn * .046;
+      z += s.torso * pose.shoulderTurn * (s.x - a[7].x) * .16;
 
       final point = _turned(x, y, z, s.head, s.neck, rotation, pose);
       vertices[i * 2] = point.x;
@@ -250,14 +258,14 @@ final class BacyFaceSurface {
     final z2 = py * r.sp + z1 * r.cp;
     final x3 = x1 * r.cr - y2 * r.sr;
     final y3 = x1 * r.sr + y2 * r.cr;
-    final perspective = 1 + (z2 - pz) * .62;
-    final coupling = math.max(head, neck * .26);
+    final coupling = math.max(head, neck * .43);
+    final perspective = 1 + (z2 - pz) * .62 + pose.lean * coupling;
     return (
       x:
           x +
           ((x3 * perspective - px) / aspect) * coupling +
-          pose.sway * head * .56,
-      y: y + (y3 * perspective - py) * coupling,
+          pose.sway * (head * .70 + neck * .22),
+      y: y + (y3 * perspective - py) * coupling + pose.lean * neck * .061,
     );
   }
 }
