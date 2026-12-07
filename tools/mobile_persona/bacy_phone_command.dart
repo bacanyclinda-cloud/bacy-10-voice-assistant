@@ -37,6 +37,10 @@ class BacyPhoneCommand {
     if(scroll!=null)return device('screen_scroll',{'direction':scroll[1]!});
     final select=RegExp(r'^(?:tap|click|select) (?:the )?(.{1,80})$').firstMatch(q);
     if(select!=null)return device('screen_select',{'label':select[1]!});
+    final type=RegExp(r'^(?:type|enter) (.{1,2000})$',caseSensitive:false).firstMatch(raw);
+    if(type!=null)return device('screen_type',{'text':type[1]!});
+    final fileAction=RegExp(r'^(edit|delete|remove) (?:the |my )?(?:file )?(.{1,180})$',caseSensitive:false).firstMatch(raw);
+    if(fileAction!=null)return device(fileAction[1]!.toLowerCase()=='edit'?'edit_shared_file':'delete_shared_file',{'query':fileAction[2]!});
     final navigation=RegExp(r'^(?:(?:go|open|return|take me|navigate) (?:to (?:the )?)?|press (?:the )?|show (?:the )?)?(home(?: screen)?|back|recent apps|recents|notifications|notification panel|quick settings)(?: button)?$').firstMatch(q);
     if(navigation!=null){
       final target=navigation[1]!;
