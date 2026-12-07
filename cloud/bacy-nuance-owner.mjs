@@ -54,7 +54,8 @@ function selectedFacts(x){
  return Object.entries(x.facts).filter(([k,v])=>/^(name|preferred_name|nickname|studies|education|projects?|preferences?|owner_voice_style|nuance_note_[a-f0-9-]+)$/i.test(k)&&safeNote(v)).slice(0,16).map(([k,v])=>({key:k,value:v})).map(x=>JSON.stringify(x)).join("\n").slice(0,1800);
 }
 async function provider(env,path,body){
- const r=await fetch(origin+path,{method:body?"POST":"GET",redirect:"error",signal:AbortSignal.timeout(15000),headers:{Authorization:"Bearer "+env.NUANCE_API_KEY,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
+ const r=await fetch(origin+path,{method:body?"POST":"GET",redirect:"manual",signal:AbortSignal.timeout(15000),headers:{Authorization:"Bearer "+env.NUANCE_API_KEY,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
+ if(r.status>=300&&r.status<400)return {status:r.status,code:"unexpected_redirect"};
  if(!r.ok){const err=await r.json().catch(()=>({}));const code=err.code??err.error?.code;return {status:r.status,code:typeof code==="string"&&/^[a-z0-9_]{1,64}$/i.test(code)?code:""};}return {status:r.status,data:await r.json()};
 }
 function login(message="",csrf=""){return '<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>BACY owner login</title><style>body{font:16px system-ui;background:#0b1415;color:#e2eee9;padding:24px}input,button{font:inherit;padding:12px;margin:8px 0;max-width:90%}</style><h1>BACY / Nuance Live</h1><p>Owner-only access. Enter your existing BACY pairing code.</p><form method="post" action="/login"><input type="hidden" name="csrf" value="'+csrf+'"><label>Pairing code <input name="code" type="password" required autocomplete="off" maxlength="200"></label><br><button>Continue</button></form><p>'+message+'</p></html>'}
