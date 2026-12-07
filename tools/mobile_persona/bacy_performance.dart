@@ -107,6 +107,7 @@ final class BacyPerformance {
   int _nextBlink = 2900, _blinkStart = -1000, _blinkLength = 170;
   int _lookStart = -1000, _nextLook = 0, _ackStart = -3000;
   int _accentStart = -1000;
+  int _nextListeningAck = 0;
   int _previousMs = 0;
   bool _listening = false, _thinking = false;
   double _lookDirection = 1, _tiltDirection = 1;
@@ -276,17 +277,27 @@ final class BacyPerformance {
       return;
     }
 
-    if (listening && !_listening && nowMs - _ackStart > 2400) {
-      _ackStart = nowMs + 350;
+    // A long listening turn gets occasional, irregular acknowledgements.
+    // Never schedule a listening gesture while the agent is speaking/thinking.
+    final attentive = listening && !speaking && !thinking;
+    if (attentive && !_listening) {
+      if (nowMs - _ackStart > 2400) {
+        _ackStart = nowMs + 350;
+        _tiltDirection *= -1;
+      }
+      _nextListeningAck = nowMs + 5200 + _random.nextInt(4200);
+    } else if (attentive && nowMs >= _nextListeningAck) {
+      _ackStart = nowMs + 120 + _random.nextInt(220);
       _tiltDirection *= -1;
+      _nextListeningAck = nowMs + 5200 + _random.nextInt(4200);
     }
-    if (!listening && _listening && nowMs < _ackStart) _ackStart = -3000;
+    if (!attentive && _listening) _ackStart = -3000;
     if (thinking && !_thinking && nowMs >= _nextLook) {
       _lookStart = nowMs;
       _nextLook = nowMs + 2300;
       _lookDirection *= -1;
     }
-    _listening = listening;
+    _listening = attentive;
     _thinking = thinking;
 
     if (nowMs >= _nextBlink) {
@@ -301,7 +312,7 @@ final class BacyPerformance {
 
     final energy = expressiveness.clamp(0.0, 2.0);
     final response = 1 - math.exp(-dt / 160.0);
-    final acknowledge = listening && !speaking
+    final acknowledge = attentive
         ? _pulse((nowMs - _ackStart) / 580)
         : 0.0;
     final look = !speaking && !listening
