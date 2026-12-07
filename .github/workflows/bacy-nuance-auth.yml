@@ -1,0 +1,35 @@
+name: BACY Nuance read-only authentication
+on:
+  push:
+    branches: [work/bacy-nuance-research]
+    paths: [.github/workflows/bacy-nuance-auth.yml]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  authenticate:
+    runs-on: ubuntu-latest
+    environment: bacy-nuance-lab
+    timeout-minutes: 2
+    steps:
+      - name: Verify API key without starting a session
+        env:
+          NUANCE_API_KEY: ${{ secrets.NUANCE_API_KEY }}
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          const key = process.env.NUANCE_API_KEY;
+          if (!key) { console.log("Secret not available to this environment."); process.exit(1); }
+          if (!key.startsWith("nk_")) { console.log("Unexpected key format."); process.exit(1); }
+          try {
+            const r = await fetch("https://api.nuancelabs.ai/usage", {
+              headers: { Authorization: "Bearer " + key },
+              redirect: "error", signal: AbortSignal.timeout(15000)
+            });
+            if (!r.ok) { console.log("Nuance HTTP status: " + r.status); process.exit(1); }
+            const u = await r.json();
+            if (!Number.isFinite(u.available_credits)) { console.log("Unexpected usage response."); process.exit(1); }
+            console.log("API authentication successful. No conversation started.");
+            console.log("Credits available: " + (u.available_credits > 0 ? "yes" : "no"));
+            console.log("Active sessions: " + (u.active_sessions > 0 ? "present" : "none"));
+          } catch { console.log("Usage check failed due to connection or response error."); process.exit(1); }
+          JS
