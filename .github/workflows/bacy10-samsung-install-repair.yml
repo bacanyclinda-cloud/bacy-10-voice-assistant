@@ -1,0 +1,144 @@
+name: BACY V5.0.2 Samsung-compatible install candidate
+on:
+  push:
+    branches: [work/bacy-interface-refresh]
+    paths: ['.github/workflows/bacy10-samsung-install-repair.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.2'
+          cache: true
+      - run: python tools/bacy10_build_livekit_package.py --output source
+      - name: Retain all V5 features and use isolated install identity with extracted native libraries
+        working-directory: source/mobile
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('android/app/build.gradle')
+          s=p.read_text()
+          old='applicationId = "za.co.bacy10.personalassistant"'
+          assert s.count(old)==1
+          s=s.replace(old,'applicationId = "za.co.bacy10.personalassistant.preview502"')
+          s+='\nandroid { packagingOptions { jniLibs { useLegacyPackaging = true } } }\n'
+          p.write_text(s)
+          p=Path('pubspec.yaml')
+          s=p.read_text()
+          assert s.count('version: 4.3.0+45')==1
+          p.write_text(s.replace('version: 4.3.0+45','version: 5.0.2+61'))
+          p=Path('android/app/src/main/AndroidManifest.xml')
+          s=p.read_text()
+          assert 'MANAGE_EXTERNAL_STORAGE' in s and 'BacyNuanceActivity' in s
+          assert s.count('android:label="BACY-10"')==1
+          p.write_text(s.replace('android:label="BACY-10"','android:label="BACY 10 V5.0.2"'))
+          PY
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter build apk --release --target-platform android-arm,android-arm64,android-x64
+      - name: Re-sign compatibility preview with a dedicated non-debug certificate and verify the exact APK
+        working-directory: source/mobile
+        run: |
+          set -euo pipefail
+          umask 077
+          signer_dir="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)"
+          key="$RUNNER_TEMP/bacy-preview502.p12"
+          # A unique throwaway signing identity for this separately installed preview.
+          # Do not expose the private key, publish it or claim in-place update continuity.
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          trap 'rm -f "$key"' EXIT
+          keytool -genkeypair -alias bacy-preview -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=BACY 10 Preview,O=BACY" -storetype PKCS12 -keystore "$key" -storepass "$password" -keypass "$password" -noprompt
+          mkdir -p "$GITHUB_WORKSPACE/delivery"
+          output="$GITHUB_WORKSPACE/delivery/BACY10-V5.0.2-Compatibility.apk"
+          "$signer_dir/apksigner" sign --ks "$key" --ks-key-alias bacy-preview --ks-pass "pass:$password" --key-pass "pass:$password" --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "$output" build/app/outputs/flutter-apk/app-release.apk
+          "$signer_dir/apksigner" verify --verbose --print-certs "$output" | tee "$RUNNER_TEMP/verify.txt"
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/verify.txt"
+          grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/verify.txt"
+          "$signer_dir/zipalign" -c -P 16 4 "$output"
+          "$signer_dir/aapt" dump badging "$output" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='za.co.bacy10.personalassistant.preview502'" "$RUNNER_TEMP/badging.txt"
+          grep -F "versionName='5.0.2'" "$RUNNER_TEMP/badging.txt"
+          grep -F "armeabi-v7a" "$RUNNER_TEMP/badging.txt"
+          grep -F "arm64-v8a" "$RUNNER_TEMP/badging.txt"
+          grep -F "x86_64" "$RUNNER_TEMP/badging.txt"
+          grep -F "android.permission.MANAGE_EXTERNAL_STORAGE" "$RUNNER_TEMP/badging.txt"
+          "$signer_dir/aapt" dump xmltree "$output" AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+          grep 'android:extractNativeLibs' "$RUNNER_TEMP/manifest.txt"
+          python - "$output" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              libs=[i for i in z.infolist() if i.filename.startswith('lib/') and i.filename.endswith('.so')]
+              assert libs and all(i.compress_type==zipfile.ZIP_DEFLATED for i in libs), 'Expected legacy compressed native libraries'
+              assert z.testzip() is None
+          PY
+          cd "$GITHUB_WORKSPACE/delivery"
+          sha256sum BACY10-V5.0.2-Compatibility.apk > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bacy502-signed-apk
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 7
+  install:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bacy502-signed-apk
+          path: delivery
+      - name: Download older known packages for side-by-side test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p older previous
+          gh release download bacy10-v4.3.1-preview-47586063247 -p '*.apk' -D older
+          gh release download bacy10-v501-universal-preview-47867899968 -p '*.apk' -D previous
+          (cd delivery && sha256sum -c SHA256.txt)
+      - run: sudo chmod a+rw /dev/kvm
+      - name: Verify exact re-signed APK on Android 16 alongside both older installations
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash -c 'set -e; adb install --no-streaming older/*.apk; adb install --no-streaming previous/*.apk; adb install --no-streaming delivery/BACY10-V5.0.2-Compatibility.apk; adb shell pm path za.co.bacy10.personalassistant.preview502; adb shell monkey -p za.co.bacy10.personalassistant.preview502 -c android.intent.category.LAUNCHER 1; sleep 5; adb shell pidof za.co.bacy10.personalassistant.preview502'
+  publish:
+    needs: [build, install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bacy502-signed-apk
+          path: delivery
+      - name: Publish the tested compatibility APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          cd delivery
+          sha256sum -c SHA256.txt
+          gh release create "bacy10-v502-compatibility-$RUN" BACY10-V5.0.2-Compatibility.apk SHA256.txt --target "$COMMIT" --prerelease --title "BACY 10 V5.0.2 compatibility preview" --notes "Separate preview package. Dedicated one-off signing certificate and legacy native-library extraction. Android 16 emulator installation verified; physical Samsung installation remains to be tested. No production keys or personal data included. Keep earlier working apps installed. Fresh local settings and pairing are required."
