@@ -133,7 +133,7 @@ def install(root):
     save_python(src/"adaptive_dialogue_state.py",RUNTIME)
     agent=src/"agent.py"
     s=agent.read_text()
-    s="from adaptive_dialogue_state import DialogueState, KEY as BACY_STYLE_KEY\n"+s
+    s=replace_once(s,"import textwrap\n","import textwrap\nfrom adaptive_dialogue_state import DialogueState, KEY as BACY_STYLE_KEY\n")
     s=replace_once(s,"    async def restore_cloud_memory():","    dialogue_state = DialogueState()\n    style_save_lock = asyncio.Lock()\n    async def restore_cloud_memory():")
     # Existing memory restore uses a facts dictionary and a bounded recent history.
     s=replace_once(s,'                    facts=result.get("facts",{})','''                    facts=result.get("facts",{})
