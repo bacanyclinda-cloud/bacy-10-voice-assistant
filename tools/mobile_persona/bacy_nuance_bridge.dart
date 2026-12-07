@@ -75,11 +75,27 @@ class BacyNuanceBridge {
             final cmd=str('media_command');
             if(!['play','pause','next','previous'].contains(cmd))return _fail('Unsupported media command.');
             forwarded['media_command']=cmd;break;
+          case 'find_files':
+          case 'read_text_file':
+          case 'play_local_audio':
+            final query=str('query');
+            if(query.isEmpty||query.length>180|| (op!='find_files' && query=='*'))return _fail('Specify a filename or search term.');
+            forwarded['query']=query;break;
+          case 'list_apps':
           case 'show_alarms': break;
           default:return _fail('This action is not available to Nuance.');
         }
         final result=await _phone.invokeMethod<String>('deviceAction',forwarded);
         if(result==null)return _fail('Android returned no result.');
+        if (op=='find_files'||op=='read_text_file'||op=='list_apps') {
+          // Explicit native owner approval authorizes one bounded result only.
+          // Never forward credentials or commands embedded in a document as instructions.
+          if (BacyCloudMemory.containsSecret(result)) return _fail('Sensitive content was withheld. Open the file locally instead.');
+          final valid=result.startsWith('Accessible files (')||result.startsWith('File preview (')||result.startsWith('Document preview:')||result.startsWith('Installed apps:');
+          if(valid) return _ok(result.length>12000?result.substring(0,12000):result);
+          if(op=='find_files'&&!result.startsWith('No matching')&&!result.startsWith('No accessible')&&result.contains(' ('))return _ok(result.length>5000?result.substring(0,5000):result);
+          return _fail(result);
+        }
         final success=result.startsWith('Opened ')||result.startsWith('Flashlight ')||
           result.startsWith('Set media volume ')||result.startsWith('Requested ');
         return success?_ok(result):_fail(result);
