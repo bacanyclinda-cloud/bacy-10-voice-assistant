@@ -5,6 +5,12 @@ KOTLIN_BRANCH = r'''
                         "deviceAction" -> {
                             val action = call.argument<String>("action")?.trim()?.lowercase(Locale.ROOT).orEmpty()
                             val message: String = when (action) {
+                                "app_permissions" -> {
+                                    val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        android.net.Uri.parse("package:" + packageName))
+                                    startActivity(intent)
+                                    "Opened this BACY installation's Android settings."
+                                }
                                 "list_apps" -> {
                                     val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                                     val apps = packageManager.queryIntentActivities(query, 0)
