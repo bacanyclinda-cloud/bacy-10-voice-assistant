@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+// Phone command changes are validated before APK generation.
 class BacyPhoneCommand {
   static Future<bool> Function()? openMemoryPanel;
   static final ValueNotifier<String> lastAction=ValueNotifier<String>('No phone command yet.');
