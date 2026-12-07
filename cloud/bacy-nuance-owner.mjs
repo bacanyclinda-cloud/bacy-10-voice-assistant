@@ -3,7 +3,7 @@ const client="\nlet sdk=null;\nconst el=id=>document.getElementById(id);\nconst 
 
 // Isolated owner surface. No private memory/device delegation or server transcript storage.
 const origin="https://api.nuancelabs.ai";
-const safe={"cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-frame-options":"DENY","permissions-policy":"microphone=(self), camera=(self)"};
+const safe={"cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"same-origin","x-frame-options":"DENY","permissions-policy":"microphone=(self), camera=(self)"};
 const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...safe,"content-type":"application/json"}});
 const html=(body,status=200)=>new Response(body,{status,headers:{...safe,"content-type":"text/html; charset=utf-8"}});
 const enc=new TextEncoder();
@@ -25,26 +25,36 @@ async function provider(env,path,body){
  const r=await fetch(origin+path,{method:body?"POST":"GET",redirect:"error",signal:AbortSignal.timeout(15000),headers:{Authorization:"Bearer "+env.NUANCE_API_KEY,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
  if(!r.ok){const err=await r.json().catch(()=>({}));const code=err.code??err.error?.code;return {status:r.status,code:typeof code==="string"&&/^[a-z0-9_]{1,64}$/i.test(code)?code:""};}return {status:r.status,data:await r.json()};
 }
-function login(message=""){return '<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>BACY owner login</title><style>body{font:16px system-ui;background:#0b1415;color:#e2eee9;padding:24px}input,button{font:inherit;padding:12px;margin:8px 0;max-width:90%}</style><h1>BACY / Nuance Live</h1><p>Owner-only access. Enter your existing BACY pairing code.</p><form method="post" action="/login"><label>Pairing code <input name="code" type="password" required autocomplete="off" maxlength="200"></label><br><button>Continue</button></form><p>'+message+'</p></html>'}
+function login(message="",csrf=""){return '<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>BACY owner login</title><style>body{font:16px system-ui;background:#0b1415;color:#e2eee9;padding:24px}input,button{font:inherit;padding:12px;margin:8px 0;max-width:90%}</style><h1>BACY / Nuance Live</h1><p>Owner-only access. Enter your existing BACY pairing code.</p><form method="post" action="/login"><input type="hidden" name="csrf" value="'+csrf+'"><label>Pairing code <input name="code" type="password" required autocomplete="off" maxlength="200"></label><br><button>Continue</button></form><p>'+message+'</p></html>'}
+function loginResponse(message="",status=200){
+ const csrf=crypto.randomUUID();
+ return new Response(login(message,csrf),{status,headers:{...safe,"content-type":"text/html; charset=utf-8","Set-Cookie":"__Host-bacy_login="+csrf+"; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=600"}});
+}
 export default {async fetch(req,env){
  try{
   const url=new URL(req.url),p=url.pathname;
   if(p==="/health"&&req.method==="GET")return reply({service:"BACY Nuance owner lab",configured:!!env.NUANCE_API_KEY?.startsWith("nk_")});
-  if(req.method==="POST"&&req.headers.get("Origin")!==url.origin)return reply({error:"Origin rejected"},403);
+  if(req.method==="POST"&&p!=="/login"&&req.headers.get("Origin")!==url.origin)return reply({error:"Origin rejected"},403);
   if(p==="/login"&&req.method==="POST"){
-    if(!env.NUANCE_API_KEY?.startsWith("nk_"))return html(login("Server API key not configured."),503);
+    const source=req.headers.get("Origin"),site=req.headers.get("Sec-Fetch-Site");
+    if((source&&source!=="null"&&source!==url.origin)||site==="cross-site"||site==="same-site")return loginResponse("Open this page directly and try again.",403);
+    if(!env.NUANCE_API_KEY?.startsWith("nk_"))return loginResponse("Server API key not configured.",503);
     const limited=await env.LOGIN_LIMIT.limit({key:req.headers.get("CF-Connecting-IP")||"unknown"});
-    if(!limited.success)return html(login("Too many login attempts."),429);
-    const code=String((await req.formData()).get("code")||"").trim();
-    if(!code||code.length>200)return html(login("Invalid code."),401);
+    if(!limited.success)return loginResponse("Too many login attempts.",429);
+    const form=await req.formData();
+    const cookie=(req.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-bacy_login=([a-f0-9-]{36})(?:;|$)/)?.[1]||"";
+    const csrf=String(form.get("csrf")||"");
+    if(!cookie||!eq(cookie,csrf))return loginResponse("Login expired. Please enter your pairing code again.",403);
+    const code=String(form.get("code")||"").trim();
+    if(!code||code.length>200)return loginResponse("Invalid code.",401);
     const auth=await env.BACY10_AUTH.fetch("https://auth.internal/token",{method:"POST",headers:{Authorization:"Bearer "+code}});
-    if(auth.status!==201)return html(login(auth.status===401?"Pairing code rejected.":"BACY pairing service unavailable (HTTP "+auth.status+")."),auth.status===401?401:503);
+    if(auth.status!==201)return loginResponse(auth.status===401?"Pairing code rejected.":"BACY pairing service unavailable (HTTP "+auth.status+").",auth.status===401?401:503);
     const value=Math.floor(Date.now()/1000+900)+"."+crypto.randomUUID();
     return new Response(null,{status:303,headers:{...safe,Location:"/","Set-Cookie":"bacy_lab="+value+"."+await sign(value,env.NUANCE_API_KEY)+"; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=900"}});
   }
   if(p==="/logout"&&req.method==="POST")return new Response(null,{status:303,headers:{...safe,Location:"/","Set-Cookie":"bacy_lab=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"}});
   const ok=await authenticated(req,env);
-  if(p==="/"&&req.method==="GET")return html(ok?page:login());
+  if(p==="/"&&req.method==="GET")return ok?html(page):loginResponse();
   if(!ok)return reply({error:"Owner login required"},401);
   if(p==="/client.js"&&req.method==="GET")return new Response(client,{headers:{...safe,"content-type":"text/javascript; charset=utf-8"}});
   if(p==="/usage"&&req.method==="GET"){
