@@ -1,5 +1,6 @@
 name: BACY V5.0.6 original voice and simplified controls
 on:
+  workflow_dispatch:
   push:
     branches: [work/bacy-interface-refresh]
     paths: ['tools/bacy10_digital_human.py','tools/mobile_persona/**','.github/workflows/bacy10-v45-voice-candidate.yml']
@@ -26,6 +27,17 @@ jobs:
           channel: stable
           flutter-version: '3.38.2'
           cache: true
+      - name: Check command source integrity before generation
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          s=Path('tools/mobile_persona/bacy_phone_command.dart').read_text()
+          assert len(s)<15000 and len(s.splitlines())<180, 'Unexpected command source expansion'
+          assert s.count('class BacyPhoneCommand')==1
+          assert s.count('static Future<void> show(')==1
+          assert 'BacyNuanceBridge' not in s
+          print('Command source integrity passed.')
+          PY
       - run: python tools/bacy10_build_livekit_package.py --output source
       - name: Retain all V5 features and use isolated install identity with extracted native libraries
         working-directory: source/mobile
