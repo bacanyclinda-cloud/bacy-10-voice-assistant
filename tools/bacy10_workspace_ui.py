@@ -173,3 +173,173 @@ class _BacyWorkspace extends StatelessWidget {
                          "e6d2bf":"bfeaff","514740":"3c5675"}.items():
             code = re.sub(f"0xff{old}", f"0xff{new}", code, flags=re.I)
         path.write_text(code)
+    # Settings uses a document-like index. Each destination has a focused page.
+    settings = lib / "screens/bacy10_provider_settings_screen.dart"
+    code = settings.read_text()
+    start = code.index('  static const sections')
+    stop = code.index('  bool geminiSaved', start)
+    code = code[:start] + """  static const sections = [
+    ('', ''),
+    ('Notification inbox', 'Choose what BACY can see from Android notifications.'),
+    ('File access', 'Give BACY a folder to search.'),
+    ('Google Gemini', 'Connect your own Google key.'),
+    ('ElevenLabs', 'Set up an optional speaking voice.'),
+    ('Voice connection', 'Pair this phone or change its endpoint.'),
+    ('Tool servers', 'Connect tools you’ve already authorised.'),
+  ];
+
+  void showSection(int next) {
+    if (section == next) return;
+    setState(() { section = next; result = ''; });
+    if (pageScroll.hasClients) pageScroll.jumpTo(0);
+  }
+""" + code[stop:]
+    a = code.index('  Widget _panel(')
+    b = code.index('  @override\n  Widget build', a)
+    code = code[:a] + """  Widget _panel(String title, List<Widget> contents) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: contents,
+  );
+
+  Widget _note(String value) => Padding(
+    padding: const EdgeInsets.only(bottom: 20),
+    child: Text(value, style: const TextStyle(color: Color(0xff445449), fontSize: 14, height: 1.5)),
+  );
+
+  Widget _indexRow(String number, String label, String detail, VoidCallback open) =>
+    InkWell(onTap: open, child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: 42, child: Text(number, style: const TextStyle(
+          color: Color(0xff526344), fontFamily: 'monospace', fontSize: 13))),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 3), Text(detail),
+        ])),
+        const SizedBox(width: 10), const Text('›', style: TextStyle(fontSize: 24, height: 1)),
+      ]),
+    ));
+""" + code[b:]
+    a = code.index('  @override\n  Widget build')
+    b = code.index("      _panel('Messages & permissions'", a)
+    code = code[:a] + """  @override
+  Widget build(BuildContext context) => Theme(
+    data: ThemeData(
+      useMaterial3: true,
+      colorScheme: const ColorScheme.light(
+        primary: Color(0xff264330), onPrimary: Colors.white,
+        surface: Color(0xfff8f4e8), onSurface: Color(0xff1d2920), outline: Color(0xff758175),
+      ),
+      scaffoldBackgroundColor: const Color(0xfff8f4e8),
+      dividerColor: const Color(0xffc8cfc0),
+      dividerTheme: const DividerThemeData(color: Color(0xffc8cfc0), thickness: 1),
+      appBarTheme: const AppBarTheme(backgroundColor: Color(0xfff8f4e8), elevation: 0),
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+        minimumSize: const Size(48, 50),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      )),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      )),
+      textTheme: const TextTheme(bodyMedium: TextStyle(
+        color: Color(0xff445449), fontSize: 14, height: 1.5)),
+    ),
+    child: PopScope(
+      canPop: section == 0,
+      onPopInvokedWithResult: (popped, _) { if (!popped && section != 0) showSection(0); },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: BackButton(onPressed: section == 0 ? null : () => showSection(0)),
+          title: Text(section == 0 ? 'BACY / PERSONAL' : 'SETUP / ${section.toString().padLeft(2, '0')}',
+            style: const TextStyle(fontSize: 12, letterSpacing: 2, fontFamily: 'monospace')),
+        ),
+        bottomNavigationBar: section < 3 ? null : SafeArea(
+          minimum: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+          child: FilledButton(onPressed: busy ? null : _save,
+            child: Text(busy ? 'Saving…' : 'Apply changes')),
+        ),
+        body: SafeArea(child: ListView(controller: pageScroll,
+          padding: const EdgeInsets.fromLTRB(24, 10, 24, 28), children: [
+          Text(section == 0 ? 'Make it yours.' : sections[section].$1,
+            style: const TextStyle(fontFamily: 'serif', fontSize: 42,
+              letterSpacing: -1.5, height: 1.06, color: Color(0xff1d2920))),
+          const SizedBox(height: 11),
+          _note(section == 0 ? 'Set up what BACY can use on this phone.' : sections[section].$2),
+          if (result.isNotEmpty) Semantics(liveRegion: true, child: _note(result)),
+          const Divider(height: 1),
+          if (section == 0) ...[
+            for (var i = 1; i < sections.length; i++) ...[
+              _indexRow(i.toString().padLeft(2, '0'), sections[i].$1, sections[i].$2, () => showSection(i)),
+              const Divider(height: 1),
+            ],
+            _indexRow('07', 'Personal instructions', 'Tell BACY how you like to work.',
+              () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BacyOwnerInstructionsScreen()))),
+            const Divider(height: 1),
+            _indexRow('08', 'Setup guides', 'See how to connect another service.',
+              () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BacyConnectionsCatalogScreen()))),
+          ],
+          if (section != 0) const SizedBox(height: 22),
+          if (section == 1)
+""" + code[b:]
+    code = code.replace("      _panel('Phone files & music',[","      if (section == 2) _panel('Phone files & music',[")
+    code = code.replace("      ],\n      if (section == 1) ...[\n      _note('Keys are encrypted on this phone, not uploaded to cloud memory.'),\n      _panel('Google Gemini',[","      if (section == 3) _panel('Google Gemini',[")
+    code = code.replace("      _panel('ElevenLabs',[","      if (section == 4) _panel('ElevenLabs',[")
+    code = code.replace("      _panel('LiveKit connection',[","      if (section == 5) _panel('LiveKit connection',[")
+    code = code.replace("      ],\n      if (section == 2) ...[\n      _panel('MCP tools · Gmail, Calendar and more',[","      if (section == 6) _panel('MCP tools · Gmail, Calendar and more',[")
+    end = code.rindex("      ],\n")
+    code = code[:end] + """        ])),
+      ),
+    ),
+  );
+}
+"""
+    code = code.replace("style:TextStyle(color:Colors.white)", "style:TextStyle(fontWeight: FontWeight.w600)")
+    code = code.replace("0xff101d30", "0xfff8f4e8").replace("0xffb9cbe0", "0xff445449").replace("0xff3c5675", "0xffc8cfc0")
+    code = code.replace("Manage Android notification access", "Open Android permissions")
+    code = code.replace("View WhatsApp messages and reply", "Open WhatsApp notification inbox")
+    code = code.replace("Choose accessible folder", "Allow a folder").replace("Remove folder access", "Revoke access")
+    code = code.replace("Test Gemini key", "Check connection").replace("Test & load voices", "Find available voices")
+    code = code.replace("Use default LiveKit endpoint", "Restore the default endpoint")
+    code = code.replace("New phone pairing code (optional)", "Phone pairing code")
+    code = code.replace("Grant folder access once. Android remembers that folder so BACY can search it again without asking you to select each file.", "Allow a folder once. BACY can search it again when you ask, without a new picker for each file.")
+    settings.write_text(code)
+    home = lib / "screens/welcome_screen.dart"
+    code = home.read_text()
+    at = code.index("  @override\n  Widget build(BuildContext context) => Material(")
+    layout = code[at:].replace("color: const Color(0xff101d30)", "color: const Color(0xfff8f4e8)")
+    layout = layout.replace("Text('BACY / 10', style: Theme.of(context).textTheme.titleLarge)", """const Text('BACY / PERSONAL', style: TextStyle(
+                fontFamily: 'monospace', fontSize: 12, letterSpacing: 1.9))""")
+    layout = layout.replace("            const SizedBox(height: 14),\n            ClipRRect(", """            const SizedBox(height: 13),
+            const Text('Talk with BACY.', style: TextStyle(
+              fontFamily: 'serif', fontSize: 40, height: 1.06, letterSpacing: -1.4)),
+            const SizedBox(height: 8),
+            const Text('Your voice assistant', style: TextStyle(color: Color(0xff445449))),
+            const SizedBox(height: 19),
+            ClipRRect(""")
+    layout = layout.replace("BorderRadius.circular(22)", "BorderRadius.circular(5)")
+    layout = layout.replace("color: const Color(0xff0a1524)", "color: const Color(0xff25342b)")
+    layout = layout.replace("            Text('Talk to BACY', style: Theme.of(context).textTheme.headlineMedium),\n            const SizedBox(height: 6),", """            const Text('VOICE STATUS', style: TextStyle(
+              fontFamily: 'monospace', fontSize: 11, letterSpacing: 1.6)),
+            const SizedBox(height: 7),""")
+    layout = layout.replace("    color: const Color(0xfff8f4e8),", """    color: const Color(0xfff8f4e8),
+    child: DefaultTextStyle.merge(
+      style: const TextStyle(color: Color(0xff1d2920)),
+      child: IconTheme(
+        data: const IconThemeData(color: Color(0xff264330)),""")
+    layout = layout.replace("    child: SafeArea", "        child: SafeArea")
+    layout = layout.replace("    )),\n  );", "    )),\n      ),\n    ),\n  );")
+    layout = layout.replace("                onPressed: _activate, icon:", "                style: FilledButton.styleFrom(backgroundColor: const Color(0xff264330), foregroundColor: Colors.white, textStyle: const TextStyle(fontFamily: 'Roboto', fontWeight: FontWeight.w600)),\n                onPressed: _activate, icon:")
+    layout = layout.replace("                onPressed: _openVoice, icon:", "                style: FilledButton.styleFrom(backgroundColor: const Color(0xff264330), foregroundColor: Colors.white, textStyle: const TextStyle(fontFamily: 'Roboto', fontWeight: FontWeight.w600)),\n                onPressed: _openVoice, icon:")
+    home.write_text(code[:at] + layout)
+
+    app = lib / "app.dart"
+    code = app.read_text()
+    code = code.replace("    bottomNavigationBar: NavigationBar(", """    bottomNavigationBar: Theme(
+      data: ThemeData(colorScheme: const ColorScheme.light(
+        primary: Color(0xff264330), secondaryContainer: Color(0xffdbe5d3),
+        surface: Color(0xfff8f4e8), onSurface: Color(0xff1d2920))),
+      child: NavigationBar(
+      backgroundColor: const Color(0xfff8f4e8),""")
+    code = code.replace("    ),\n  );\n}", "      ),\n    ),\n  );\n}")
+    app.write_text(code)
