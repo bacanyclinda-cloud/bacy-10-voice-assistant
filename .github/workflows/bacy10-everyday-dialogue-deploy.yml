@@ -1,0 +1,112 @@
+name: BACY 10 everyday dialogue - existing agent deployment
+on:
+  push:
+    branches: [work/bacy-interface-refresh]
+    paths: ['.github/workflows/bacy10-everyday-dialogue-deploy.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bacy10-livekit-production
+  cancel-in-progress: false
+jobs:
+  repair:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: livekit-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - name: Generate and validate current agent
+        run: |
+          set -euo pipefail
+          python tools/bacy10_build_livekit_package.py --output source
+          cd source/agent
+          uv lock --python 3.12
+          uv sync --python 3.12 --locked
+          uv run --locked python -m compileall -q src
+          for test in test_phone_action_gate.py test_v47_interface.py test_v48_workspace.py test_v49_documents_messages.py; do
+            test -f tests/$test
+            PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p "$test"
+          done
+          grep -q 'agent_name="bacy-10"' src/agent.py
+          grep -q 'restore_cloud_memory' src/agent.py
+          uv run --locked python - <<'PY'
+          import ast
+          from pathlib import Path
+          agent=Path("src/agent.py").read_text()
+          prompts=Path("src/prompts.py").read_text()
+          assert "BACY EVERYDAY CONVERSATION PROFILE V5.0.4" in agent
+          assert "BACY EVERYDAY CONVERSATION PROFILE V5.0.4" in prompts
+          assert "Simple language must remain accurate" in agent
+          assert "This profile governs delivery, not permissions" in agent
+          assert "instructions=session_instructions" in agent
+          assert "action_gate" in agent
+          ast.parse(agent)
+          ast.parse(prompts)
+          print("Everyday style is wired into session instructions; prompt and consent checks passed.")
+          PY
+          rm -rf .venv
+          find . -type d -name __pycache__ -prune -exec rm -rf {} +
+          rm -f livekit.toml
+      - name: Install official LiveKit CLI
+        run: curl -fsSL https://get.livekit.io/cli | bash
+      - name: Verify exact existing project and agent before updating
+        env:
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+          CI: 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$LIVEKIT_URL" = "wss://vgf-bg4iwvpa.livekit.cloud" || { echo "::error::Unexpected LiveKit project; no deployment."; exit 1; }
+          test -n "$LIVEKIT_API_KEY" && test -n "$LIVEKIT_API_SECRET"
+          lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10-replacement >"$RUNNER_TEMP/lk-project.out" 2>&1
+          lk --project bacy10-replacement room list --json >"$RUNNER_TEMP/lk-rooms.json" 2>"$RUNNER_TEMP/lk-rooms.err"
+          lk --project bacy10-replacement agent list --json >"$RUNNER_TEMP/lk-agents.json" 2>"$RUNNER_TEMP/lk-agents.err"
+          python - <<'PY'
+          import json, os, pathlib
+          data=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"lk-agents.json").read_text())
+          agents=data if isinstance(data,list) else data.get("agents") if isinstance(data,dict) else None
+          if not isinstance(agents,list) or len(agents)!=1 or not isinstance(agents[0],dict):
+              raise SystemExit("Expected exactly one existing agent; no deployment.")
+          if (agents[0].get("agentId") or agents[0].get("id"))!="CA_wS6rCnkzXSK3":
+              raise SystemExit("Agent ID mismatch; no deployment.")
+          print("Confirmed existing managed BACY-10 agent CA_wS6rCnkzXSK3.")
+          PY
+          lk --project bacy10-replacement agent status --id CA_wS6rCnkzXSK3 --json >"$RUNNER_TEMP/lk-before.json" 2>"$RUNNER_TEMP/lk-before.err"
+          echo "Existing agent status verified; no changes to pairing or database."
+      - name: Deploy validated voice command fixes to existing agent only
+        working-directory: source/agent
+        env:
+          CI: 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+          # Existing agent, no secret changes, new agent creation or plan changes.
+          if ! lk --project bacy10-replacement agent deploy --id CA_wS6rCnkzXSK3 >"$RUNNER_TEMP/lk-deploy.log" 2>&1; then
+            echo "::error::Existing agent deploy command failed; inspect status before another attempt."
+            if grep -Eqi 'quota|limit|billing|payment|plan' "$RUNNER_TEMP/lk-deploy.log"; then echo "Provider reported a possible usage or plan constraint."; fi
+            if grep -Eqi '401|403|unauthorized|forbidden' "$RUNNER_TEMP/lk-deploy.log"; then echo "Provider reported possible authentication or permission failure."; fi
+            if grep -Eqi 'unknown flag|unknown command' "$RUNNER_TEMP/lk-deploy.log"; then echo "Provider CLI option mismatch."; fi
+            exit 1
+          fi
+          echo "Existing agent deployment command succeeded."
+          lk --project bacy10-replacement agent status --id CA_wS6rCnkzXSK3 --json >"$RUNNER_TEMP/lk-after.json" 2>"$RUNNER_TEMP/lk-after.err"
+          python - <<'PY'
+          import json,os,pathlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])
+          before=json.loads((p/"lk-before.json").read_text())
+          after=json.loads((p/"lk-after.json").read_text())
+          def safe_status(x):
+              if isinstance(x,list): return [safe_status(v) for v in x]
+              if isinstance(x,dict): return {k:safe_status(v) for k,v in x.items() if k.lower() in {"agentid","id","name","version","versionid","deployment","deployments","status","state","replicas","region","agent","agents","activeversion","buildstatus","deploymentstatus","currentversion","targetversion","instances","healthy","desiredreplicas","readyreplicas","active","createdat","updatedat"}}
+              return x
+          print("Before:",json.dumps(safe_status(before)))
+          print("After:",json.dumps(safe_status(after)))
+          print("Status query passed; on-device voice and memory acceptance tests remain necessary.")
+          PY
