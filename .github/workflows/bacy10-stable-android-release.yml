@@ -1,0 +1,142 @@
+name: BACY stable Android release (permanent signing)
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Stable version, e.g. 5.0.8'
+        required: true
+        type: string
+      version_code:
+        description: 'Increasing Android version code, e.g. 67'
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: bacy-stable-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/work/bacy-interface-refresh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      VERSION_NAME: ${{ inputs.version_name }}
+      VERSION_CODE: ${{ inputs.version_code }}
+    steps:
+      - name: Require owner-provisioned permanent signing configuration
+        env:
+          BACY_ANDROID_KEYSTORE_B64: ${{ secrets.BACY_ANDROID_KEYSTORE_B64 }}
+          BACY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.BACY_ANDROID_KEYSTORE_PASSWORD }}
+          BACY_ANDROID_KEY_ALIAS: ${{ secrets.BACY_ANDROID_KEY_ALIAS }}
+          BACY_ANDROID_KEY_PASSWORD: ${{ secrets.BACY_ANDROID_KEY_PASSWORD }}
+          BACY_ANDROID_CERT_SHA256: ${{ secrets.BACY_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$VERSION_NAME" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
+          [[ "$VERSION_CODE" =~ ^[0-9]{1,9}$ ]]
+          test "$VERSION_CODE" -gt 0
+          test -n "$BACY_ANDROID_KEYSTORE_B64" && test -n "$BACY_ANDROID_KEYSTORE_PASSWORD" && test -n "$BACY_ANDROID_KEY_ALIAS" && test -n "$BACY_ANDROID_KEY_PASSWORD" && test -n "$BACY_ANDROID_CERT_SHA256" || { echo "::error::Permanent owner signing secrets are required. No replacement key will be generated."; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.2'
+          cache: true
+      - name: Check command source integrity before generation
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          s=Path('tools/mobile_persona/bacy_phone_command.dart').read_text()
+          assert len(s)<15000 and len(s.splitlines())<180, 'Unexpected command source expansion'
+          assert s.count('class BacyPhoneCommand')==1
+          assert s.count('static Future<void> show(')==1
+          assert 'BacyNuanceBridge' not in s
+          print('Command source integrity passed.')
+          PY
+      - run: |
+          python tools/bacy10_build_livekit_package.py --output source
+          python tools/bacy10_screen_access_upgrade.py source
+          python tools/bacy10_advanced_device_upgrade.py source
+          python tools/bacy10_secure_update.py source
+      - name: Build permanent-package Android app
+        working-directory: source/mobile
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          p=Path('android/app/build.gradle')
+          s=p.read_text()
+          old='applicationId = "za.co.bacy10.personalassistant"'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'applicationId = "za.co.bacy10.personalassistant.stable"')+'\nandroid { packagingOptions { jniLibs { useLegacyPackaging = true } } }\n')
+          p=Path('pubspec.yaml')
+          s=p.read_text()
+          assert s.count('version: 4.3.0+45')==1
+          p.write_text(s.replace('version: 4.3.0+45','version: '+os.environ['VERSION_NAME']+'+'+os.environ['VERSION_CODE']))
+          p=Path('android/app/src/main/AndroidManifest.xml')
+          s=p.read_text()
+          assert 'REQUEST_INSTALL_PACKAGES' in s and 'BacyLocalNavigation' in s and 'BacyNuanceActivity' not in s
+          PY
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test test/bacy10_session_start_test.dart test/bacy_performance_test.dart test/bacy_face_surface_test.dart test/bacy_agent_video_test.dart
+          flutter build apk --release --target-platform android-arm,android-arm64,android-x64
+      - name: Sign with permanent certificate and validate release
+        working-directory: source/mobile
+        env:
+          BACY_ANDROID_KEYSTORE_B64: ${{ secrets.BACY_ANDROID_KEYSTORE_B64 }}
+          BACY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.BACY_ANDROID_KEYSTORE_PASSWORD }}
+          BACY_ANDROID_KEY_ALIAS: ${{ secrets.BACY_ANDROID_KEY_ALIAS }}
+          BACY_ANDROID_KEY_PASSWORD: ${{ secrets.BACY_ANDROID_KEY_PASSWORD }}
+          BACY_ANDROID_CERT_SHA256: ${{ secrets.BACY_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/bacy-permanent.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$BACY_ANDROID_KEYSTORE_B64" | base64 --decode > "$key"
+          signer_dir="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)"
+          mkdir -p "$GITHUB_WORKSPACE/delivery"
+          output="$GITHUB_WORKSPACE/delivery/BACY10-Android.apk"
+          "$signer_dir/apksigner" sign --ks "$key" --ks-key-alias "$BACY_ANDROID_KEY_ALIAS" --ks-pass env:BACY_ANDROID_KEYSTORE_PASSWORD --key-pass env:BACY_ANDROID_KEY_PASSWORD --v2-signing-enabled true --v3-signing-enabled true --out "$output" build/app/outputs/flutter-apk/app-release.apk
+          "$signer_dir/apksigner" verify --verbose --print-certs "$output" > "$RUNNER_TEMP/bacy-cert.txt"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          text=(Path(os.environ['RUNNER_TEMP'])/'bacy-cert.txt').read_text()
+          expected=os.environ['BACY_ANDROID_CERT_SHA256'].replace(':','').strip().lower()
+          found=re.findall(r'certificate SHA-256 digest:\s*([0-9a-fA-F]{64})',text)
+          assert len(found)==1 and found[0].lower()==expected,'Signing identity does not match expected permanent certificate'
+          assert 'Verified using v2 scheme (APK Signature Scheme v2): true' in text
+          assert 'Verified using v3 scheme (APK Signature Scheme v3): true' in text
+          PY
+          "$signer_dir/zipalign" -c -P 16 4 "$output"
+          "$signer_dir/aapt" dump badging "$output" > "$RUNNER_TEMP/bacy-badging.txt"
+          grep -F "package: name='za.co.bacy10.personalassistant.stable'" "$RUNNER_TEMP/bacy-badging.txt"
+          grep -F "versionCode='$VERSION_CODE'" "$RUNNER_TEMP/bacy-badging.txt"
+          grep -F "versionName='$VERSION_NAME'" "$RUNNER_TEMP/bacy-badging.txt"
+          cd "$GITHUB_WORKSPACE/delivery"
+          sha256sum BACY10-Android.apk > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bacy-stable-signed
+          path: delivery/
+          if-no-files-found: error
+      - name: Publish verified stable update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="bacy10-stable-v$VERSION_NAME"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "::error::Release already exists; do not overwrite stable APK."; exit 1; fi
+          gh release create "$tag" delivery/BACY10-Android.apk delivery/SHA256.txt --target "$GITHUB_SHA" --title "BACY 10 $VERSION_NAME stable" --notes "Signed BACY stable Android release; Android installation approval required." --latest
