@@ -1,4 +1,4 @@
-name: BACY V5.0.9 command reliability and updater validation
+name: BACY V5.0.10 direct torch API and updater validation
 on:
   workflow_dispatch:
   push:
@@ -54,18 +54,18 @@ jobs:
           s=p.read_text()
           old='applicationId = "za.co.bacy10.personalassistant"'
           assert s.count(old)==1
-          s=s.replace(old,'applicationId = "za.co.bacy10.personalassistant.preview509"')
+          s=s.replace(old,'applicationId = "za.co.bacy10.personalassistant.preview510"')
           s+='\nandroid { packagingOptions { jniLibs { useLegacyPackaging = true } } }\n'
           p.write_text(s)
           p=Path('pubspec.yaml')
           s=p.read_text()
           assert s.count('version: 4.3.0+45')==1
-          p.write_text(s.replace('version: 4.3.0+45','version: 5.0.9+68'))
+          p.write_text(s.replace('version: 4.3.0+45','version: 5.0.10+69'))
           p=Path('android/app/src/main/AndroidManifest.xml')
           s=p.read_text()
           assert 'MANAGE_EXTERNAL_STORAGE' in s and 'BacyNuanceActivity' not in s and 'BacyLocalNavigation' in s
           assert s.count('android:label="BACY-10"')==1
-          p.write_text(s.replace('android:label="BACY-10"','android:label="BACY 10 V5.0.9"'))
+          p.write_text(s.replace('android:label="BACY-10"','android:label="BACY 10 V5.0.10"'))
           PY
           flutter pub get
           flutter analyze --no-fatal-infos
@@ -77,7 +77,7 @@ jobs:
           set -euo pipefail
           umask 077
           signer_dir="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)"
-          key="$RUNNER_TEMP/bacy-preview509.p12"
+          key="$RUNNER_TEMP/bacy-preview510.p12"
           # A unique throwaway signing identity for this separately installed preview.
           # Do not expose the private key, publish it or claim in-place update continuity.
           password="$(openssl rand -hex 24)"
@@ -85,15 +85,15 @@ jobs:
           trap 'rm -f "$key"' EXIT
           keytool -genkeypair -alias bacy-preview -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=BACY 10 Preview,O=BACY" -storetype PKCS12 -keystore "$key" -storepass "$password" -keypass "$password" -noprompt
           mkdir -p "$GITHUB_WORKSPACE/delivery"
-          output="$GITHUB_WORKSPACE/delivery/BACY10-V5.0.9-Compatibility.apk"
+          output="$GITHUB_WORKSPACE/delivery/BACY10-V5.0.10-Compatibility.apk"
           "$signer_dir/apksigner" sign --ks "$key" --ks-key-alias bacy-preview --ks-pass "pass:$password" --key-pass "pass:$password" --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "$output" build/app/outputs/flutter-apk/app-release.apk
           "$signer_dir/apksigner" verify --verbose --print-certs "$output" | tee "$RUNNER_TEMP/verify.txt"
           grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/verify.txt"
           grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/verify.txt"
           "$signer_dir/zipalign" -c -P 16 4 "$output"
           "$signer_dir/aapt" dump badging "$output" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='za.co.bacy10.personalassistant.preview509'" "$RUNNER_TEMP/badging.txt"
-          grep -F "versionName='5.0.9'" "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='za.co.bacy10.personalassistant.preview510'" "$RUNNER_TEMP/badging.txt"
+          grep -F "versionName='5.0.10'" "$RUNNER_TEMP/badging.txt"
           grep -F "armeabi-v7a" "$RUNNER_TEMP/badging.txt"
           grep -F "arm64-v8a" "$RUNNER_TEMP/badging.txt"
           grep -F "x86_64" "$RUNNER_TEMP/badging.txt"
@@ -108,10 +108,10 @@ jobs:
               assert z.testzip() is None
           PY
           cd "$GITHUB_WORKSPACE/delivery"
-          sha256sum BACY10-V5.0.9-Compatibility.apk > SHA256.txt
+          sha256sum BACY10-V5.0.10-Compatibility.apk > SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: bacy509-signed-apk
+          name: bacy510-signed-apk
           path: delivery/
           if-no-files-found: error
           retention-days: 7
