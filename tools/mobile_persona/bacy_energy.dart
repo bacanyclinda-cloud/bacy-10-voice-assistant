@@ -50,9 +50,9 @@ class _BacyEnergyState extends State<BacyEnergy> with SingleTickerProviderStateM
       final ready = widget.inCall && session?.connectionState == sdk.ConnectionState.connected && agent != null;
       final user = ready && (room?.localParticipant?.isSpeaking ?? false);
       final speaking = ready && session?.agent.agentState == sdk.AgentState.speaking;
-      final thinking = ready && session.agent.agentState == sdk.AgentState.thinking;
-      final actual = user ? (room.localParticipant?.audioLevel ?? 0.0) :
-        speaking ? (agent?.audioLevel ?? 0.0) : 0.0;
+      final thinking = ready && session?.agent.agentState == sdk.AgentState.thinking;
+      final actual = user ? (room?.localParticipant?.audioLevel ?? 0.0) :
+        speaking ? (agent.audioLevel) : 0.0;
       final target = actual.clamp(0.0, 1.0).toDouble();
       _level += (target - _level) * .18;
       final state = user ? 'Listening to you' : speaking ? 'Speaking' :
