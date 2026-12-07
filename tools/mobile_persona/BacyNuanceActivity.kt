@@ -66,15 +66,18 @@ class BacyNuanceActivity : Activity() {
         if (intent == null) { deliver(id,false,"That exact app or setting is not available.");return }
         val label = when(operation) {"open_app" -> value; "settings" -> "Android settings "+value; "camera" -> "Camera"; else -> "Clock alarms"}
         actionPending = true
-        android.app.AlertDialog.Builder(this).setTitle("BACY phone action")
+        val deadline = android.os.SystemClock.elapsedRealtime() + 20000L
+        val dialog = android.app.AlertDialog.Builder(this).setTitle("BACY phone action")
             .setMessage("Open "+label+"?")
             .setPositiveButton("Open") { _, _ ->
                 actionPending=false
+                if (android.os.SystemClock.elapsedRealtime() > deadline || isFinishing || isDestroyed) { deliver(id,false,"Approval expired."); return@setPositiveButton }
                 try { startActivity(intent);deliver(id,true,"Android accepted the request to open "+label+".") }
                 catch (_: Exception) { deliver(id,false,"Android could not open it.") }
             }
             .setNegativeButton("Cancel") { _, _ -> actionPending=false;deliver(id,false,"Cancelled by owner.") }
             .setOnCancelListener { actionPending=false;deliver(id,false,"Cancelled by owner.") }.show()
+        web.postDelayed({ if (dialog.isShowing) dialog.cancel() },20000L)
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
