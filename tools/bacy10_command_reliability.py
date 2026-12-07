@@ -35,9 +35,14 @@ def install_agent(root):
             if ok:
                 self.pending_alarm_at=0.0
         elif op == "torch":
+            q=re.sub(r"\b(?:tourch|turch|flash light)\b","torch",q)
             turn=re.fullmatch(r"(?:turn|switch) (on|off) (?:my |the )?(?:torch|flashlight)(?: please| for me| now)?",q)
             if not turn:
                 turn=re.fullmatch(r"(?:turn|switch) (?:my |the )?(?:torch|flashlight) (on|off)(?: please| for me| now)?",q)
+            if not turn:
+                turn=re.fullmatch(r"(?:my |the )?(?:torch|flashlight) (on|off)(?: please| now)?",q)
+            if not turn:
+                turn=re.fullmatch(r"(?:put|switch|turn) (?:my |the )?(?:torch|flashlight) (on|off)(?: please| now)?",q)
             ok=bool(turn and type(args.get("enabled")) is bool and args["enabled"]==(turn[1]=="on"))
         elif op == "open_app":''')
     # Correct the former test that allowed inventing an alarm time.
@@ -52,7 +57,7 @@ def install_agent(root):
     save_python(phone,s)
     agent=root/"agent/src/agent.py"
     s=agent.read_text()
-    s=replace_once(s,"        super().__init__(\n","        session_instructions += "+repr("\nBACY command reliability: An incomplete alarm request must be followed by a specific time. Ask what time, then use the actual time answer, never invent it. Acknowledge Android permission failures accurately; if the camera permission is missing for the torch, ask the owner to grant it for this BACY installation. A previous denial is not a permanent restriction: attempt a fresh tool call on a fresh request. For 'okay open memory' use open_my_memory_panel. Do not claim a permission is missing unless an actual tool response reports it. If the transcript is clearly garbled or a language fragment without a coherent request, do not answer a fabricated question or switch language automatically.")+"\n        super().__init__(\n")
+    s=replace_once(s,"        super().__init__(\n","        session_instructions += "+repr("\nBACY command reliability: An incomplete alarm request must be followed by a specific time. Ask what time, then use the actual time answer, never invent it. Acknowledge Android permission failures accurately; if the camera permission is missing for the torch, ask the owner to grant it for this BACY installation. A previous denial is not a permanent restriction: attempt a fresh tool call on a fresh request. For 'okay open memory' use open_my_memory_panel. Flashlight control is a supported ordinary Android operation, not a prohibited system modification. Use set_phone_torch for explicit on/off requests including torch, flashlight, tourch and flash light. Never invent a security restriction. Explain the actual tool result; if the command parser did not match, say that rather than blaming Android. Do not claim a permission is missing unless an actual tool response reports it. If the transcript is clearly garbled or a language fragment without a coherent request, do not answer a fabricated question or switch language automatically.")+"\n        super().__init__(\n")
     save_python(agent,s)
     save_python(root/"agent/tests/test_command_reliability.py",'''import unittest
 from phone_action_gate import PhoneActionGate
@@ -67,7 +72,7 @@ class CommandReliabilityTest(unittest.TestCase):
         self.assertFalse(g.allow(dict(alarm,hour=8)))
         self.assertTrue(g.allow(alarm))
         self.assertFalse(g.allow(alarm))
-        for q,enabled in [("Turn off my torch.",False),("Okay, switch off the torch.",False),("I said turn off the torch.",False),("Turn my flashlight on",True)]:
+        for q,enabled in [("Turn off my torch.",False),("Okay, switch off the torch.",False),("I said turn off the torch.",False),("Turn my flashlight on",True),("Turn on tourch",True),("Torch off",False)]:
             g.clear();g.note(q)
             a={"action":"device","operation":"torch","enabled":enabled}
             self.assertFalse(g.allow(dict(a,enabled=not enabled)))
@@ -99,20 +104,43 @@ def apply(root):
     ctrl.write_text(s)
     native=next(mobile.glob("android/app/src/main/kotlin/**/MainActivity.kt"))
     s=native.read_text()
-    s=replace_once(s,'                                        requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 3123)\n                                        "Please allow BACY-10 camera permission, then ask again to toggle the flashlight."','''                                        if (shouldShowRequestPermissionRationale(android.Manifest.permission.CAMERA)) {
-                                            requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 3123)
-                                            "Camera permission is needed. Approve the Android prompt and repeat your flashlight command."
-                                        } else {
+    start=s.index('                                "torch" -> {')
+    stop=s.index('                                "alarm" -> {',start)
+    if 'camera.setTorchMode(flash, on)' not in s[start:stop]:
+        raise RuntimeError("Unexpected torch implementation")
+    s=s[:start]+r'''                                "torch" -> {
+                                    val on=call.argument<Boolean>("enabled") ?: throw IllegalArgumentException("Specify flashlight on or off.")
+                                    try {
+                                        val camera=getSystemService(android.content.Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+                                        val flash=camera.cameraIdList.firstOrNull {
+                                            camera.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE)==true
+                                        }
+                                        if(flash==null) "No available flashlight on this phone."
+                                        else {
+                                            camera.setTorchMode(flash,on)
+                                            if(on) "Android accepted flashlight on." else "Android accepted flashlight off."
+                                        }
+                                    } catch(e: SecurityException) {
+                                        if(checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
                                             val prefs=getSharedPreferences("bacy_torch_permission", MODE_PRIVATE)
-                                            if (!prefs.getBoolean("asked",false)){
+                                            if(!prefs.getBoolean("asked",false)||shouldShowRequestPermissionRationale(android.Manifest.permission.CAMERA)){
                                                 prefs.edit().putBoolean("asked",true).apply()
                                                 requestPermissions(arrayOf(android.Manifest.permission.CAMERA),3123)
-                                                "Approve camera permission in the Android prompt, then repeat your flashlight command."
-                                            } else {
+                                                "Android requires camera permission on this device. Approve its prompt, then repeat your torch command."
+                                            }else{
                                                 startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))
-                                                "Camera permission is denied for this BACY installation. Open Permissions > Camera > Allow only while using the app, return and retry."
+                                                "Android denied flashlight access. Review Permissions > Camera for this BACY installation and retry."
                                             }
-                                        }''')
+                                        }else "Android refused flashlight access despite granted camera permission. Check the device camera privacy setting."
+                                    } catch(e: android.hardware.camera2.CameraAccessException) {
+                                        when(e.reason) {
+                                            android.hardware.camera2.CameraAccessException.CAMERA_IN_USE, android.hardware.camera2.CameraAccessException.MAX_CAMERAS_IN_USE -> "Flashlight unavailable because camera resources are busy. Close camera/video input and retry."
+                                            android.hardware.camera2.CameraAccessException.CAMERA_DISABLED -> "Android disabled camera hardware access. Check device policy or privacy settings."
+                                            else -> "Android could not access flashlight hardware. Camera service reason: "+e.reason
+                                        }
+                                    }
+                                }
+'''+s[stop:]
     native.write_text(s)
     manifest=mobile/"android/app/src/main/AndroidManifest.xml"
     s=manifest.read_text()
