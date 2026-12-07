@@ -147,4 +147,19 @@ void main() {
       expect(face.tilt, 0);
     },
   );
+  test('sustained listening acknowledges again without opening the mouth', () {
+    final face = BacyPerformance(random: Random(12));
+    var lateNod = 0.0;
+    for (var now = 20; now <= 11000; now += 20) {
+      face.advance(now, listening: true, thinking: false, speaking: false);
+      expect(face.jaw, 0);
+      if (now > 5000) lateNod = max(lateNod, face.nod);
+    }
+    expect(lateNod, greaterThan(.003));
+    for (var now = 11020; now <= 13000; now += 20) {
+      face.advance(now, listening: false, thinking: false, speaking: false);
+    }
+    expect(face.nod.abs(), lessThan(.001));
+  });
+
 }
