@@ -490,3 +490,68 @@ class _BacyWorkspace extends StatelessWidget {
                          "80c9ed":"a5b5ff", "bfeaff":"d8ddff", "b9cbe0":"c0c1c6"}.items():
             code = re.sub(f"0xff{old}", f"0xff{new}", code, flags=re.I)
         path.write_text(code)
+
+    # Android calls are audio-only for the owner; the avatar still receives video.
+    controls = lib / "widgets/control_bar.dart"
+    controls.write_text("""import 'package:flutter/material.dart';
+import 'package:livekit_components/livekit_components.dart' as components;
+import 'package:provider/provider.dart';
+import '../controllers/app_ctrl.dart' show AppCtrl, AgentScreenState;
+
+class ControlBar extends StatelessWidget {
+  const ControlBar({super.key});
+
+  ButtonStyle _style(Color bg, Color fg) => FilledButton.styleFrom(
+    backgroundColor: bg,
+    foregroundColor: fg,
+    minimumSize: const Size(48, 50),
+    padding: const EdgeInsets.symmetric(horizontal: 5),
+    textStyle: const TextStyle(fontFamily: 'Roboto', fontWeight: FontWeight.w600),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+  );
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+    Expanded(child: components.MediaDeviceContextBuilder(
+      builder: (context, roomCtx, device) => FilledButton(
+        style: _style(device.microphoneOpened ? const Color(0xff26292d) : const Color(0xffe4e8ec),
+          device.microphoneOpened ? const Color(0xfff4f4f5) : const Color(0xff171a1c)),
+        onPressed: () {
+          if (device.microphoneOpened) {
+            device.disableMicrophone();
+          } else {
+            device.enableMicrophone();
+          }
+        },
+        child: Text(device.microphoneOpened ? 'Mute' : 'Unmute'),
+      ),
+    )),
+    const SizedBox(width: 8),
+    Expanded(child: Selector<AppCtrl, AgentScreenState>(
+      selector: (_, app) => app.agentScreenState,
+      builder: (context, state, _) => FilledButton(
+        style: _style(const Color(0xff26292d), const Color(0xfff4f4f5)),
+        onPressed: () => context.read<AppCtrl>().toggleAgentScreenMode(),
+        child: Text(state == AgentScreenState.transcription ? 'Avatar' : 'Text'),
+      ),
+    )),
+    const SizedBox(width: 8),
+    Expanded(child: FilledButton(
+      style: _style(const Color(0xff402829), const Color(0xfff8dedb)),
+      onPressed: () => context.read<AppCtrl>().disconnect(),
+      child: const Text('End call'),
+    )),
+  ]);
+}
+""")
+    agent = lib / "screens/agent_screen.dart"
+    code = agent.read_text()
+    code = code.replace("import '../widgets/camera_toggle_button.dart';\n", "")
+    code = code.replace("            isCameraVisible: appCtrl.isUserCameEnabled,\n", "")
+    code = code.replace("            isScreenshareVisible: appCtrl.isScreenshareEnabled,\n", "")
+    a = code.index("        buildCameraView:")
+    b = code.index("        transcriptionsBuilder:", a)
+    code = code[:a] + """        buildCameraView: (_) => const SizedBox.shrink(),
+        buildScreenShareView: (_) => const SizedBox.shrink(),
+""" + code[b:]
+    agent.write_text(code)
