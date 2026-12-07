@@ -32,7 +32,7 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   static const _phone = MethodChannel('bacy10/phone');
   final _performance = BacyPerformance();
   final _clock = Stopwatch()..start();
-  final _repaint = ChangeNotifier();
+  final _repaint = ValueNotifier(0);
   late final Ticker _ticker = createTicker(_tick);
   late final sdk.Session _session = context.read<sdk.Session>();
   late final sdk.Room _room = context.read<AppCtrl>().room;
@@ -162,7 +162,7 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
       thinking: ready && _session.agent.agentState == sdk.AgentState.thinking,
       speaking: ready && _speaking,
       reduceMotion: _reduceMotion);
-    _repaint.notifyListeners();
+    _repaint.value++;
   }
 
   Future<bool> _openMemory() async {

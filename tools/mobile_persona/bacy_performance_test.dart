@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/support/bacy_performance.dart';
+import 'package:voice_assistant/support/bacy_performance.dart';
 
 Uint8List tone(int hz) {
   final bytes = ByteData(640);
