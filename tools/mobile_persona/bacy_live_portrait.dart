@@ -16,6 +16,7 @@ import 'package:uuid/uuid.dart';
 import '../controllers/app_ctrl.dart';
 import '../screens/bacy10_memory_screen.dart';
 import '../support/bacy_performance.dart';
+import '../support/bacy_agent_video.dart';
 import '../support/bacy_face_surface.dart';
 
 class BacyLivePortrait extends StatefulWidget {
@@ -46,7 +47,7 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   capture.AudioFrameCapture? _audio;
   StreamSubscription<sdk.AudioFrame>? _frames;
   Future<void> _audioUpdates = Future<void>.value();
-  bool _picking = false, _memoryOpen = false, _speaking = false;
+  bool _memoryOpen = false, _speaking = false;
   bool _reduceMotion = false;
   bool _initialPortraitRead = false;
 
@@ -67,13 +68,9 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
   }
 
-  Future<void> _readPortrait({bool choose = false}) async {
-    if (_picking) return;
-    _picking = true;
+  Future<void> _readPortrait() async {
     try {
-      final bytes = await _phone.invokeMethod<Uint8List>(
-        choose ? 'faceChoose' : 'faceRead',
-      );
+      final bytes = await _phone.invokeMethod<Uint8List>('faceRead');
       if (bytes == null || bytes.isEmpty || !mounted) return;
       final rig = BacyFaceRig.fromPng(bytes) ?? BacyFaceRig.generic;
       final image = await _decode(bytes, 1080);
@@ -103,14 +100,9 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
       if (!_ticker.isActive) _ticker.start();
       if (widget.inCall) _updateAudioTrack();
     } catch (_) {
-      if (choose && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open this portrait.')),
-        );
-      }
+      // A missing or unreadable local asset leaves the call available.
     } finally {
-      _picking = false;
-      if (!choose && mounted && !_initialPortraitRead) {
+      if (mounted && !_initialPortraitRead) {
         setState(() => _initialPortraitRead = true);
       }
     }
@@ -287,6 +279,33 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   @override
   Widget build(BuildContext context) {
     final photo = _portrait;
+    final localFace = photo != null
+        ? Semantics(
+            image: true,
+            label: 'BACY avatar',
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _BacyPortraitRenderer(
+                  photo,
+                  _mouth,
+                  _rig,
+                  _performance,
+                  _repaint,
+                ),
+              ),
+            ),
+          )
+        : Center(
+            child: _initialPortraitRead
+                ? const Text(
+                    'Avatar unavailable',
+                    style: TextStyle(color: Colors.white70),
+                  )
+                : const CircularProgressIndicator(
+                    color: Colors.white60,
+                    strokeWidth: 1.6,
+                  ),
+          );
     return DecoratedBox(
       decoration: const BoxDecoration(
         gradient: RadialGradient(
@@ -299,48 +318,24 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (photo == null && !_initialPortraitRead)
-            const Center(
-              child: CircularProgressIndicator(
-                color: Colors.white60,
-                strokeWidth: 1.6,
-              ),
-            )
-          else if (photo == null)
-            Center(
-              child: TextButton.icon(
-                onPressed: () => _readPortrait(choose: true),
-                icon: const Icon(
-                  Icons.add_photo_alternate_outlined,
-                  color: Colors.white70,
-                ),
-                label: const Text(
-                  'Choose portrait',
-                  style: TextStyle(color: Colors.white70),
-                ),
-              ),
+          if (widget.inCall)
+            ListenableBuilder(
+              listenable: _room,
+              child: localFace,
+              builder: (_, local) {
+                final video = bacyAvatarVideo(_room);
+                if (video == null) return local!;
+                return sdk.VideoTrackRenderer(
+                  video,
+                  key: ObjectKey(video),
+                  mirrorMode: sdk.VideoViewMirrorMode.off,
+                  fit: sdk.VideoViewFit.contain,
+                  placeholderBuilder: (_) => local!,
+                );
+              },
             )
           else
-            Positioned.fill(
-              child: GestureDetector(
-                onLongPress: () => _readPortrait(choose: true),
-                child: Semantics(
-                  image: true,
-                  label: 'BACY portrait. Long press to change photo.',
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _BacyPortraitRenderer(
-                        photo,
-                        _mouth,
-                        _rig,
-                        _performance,
-                        _repaint,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            localFace,
           Positioned(
             bottom: 0,
             right: 0,

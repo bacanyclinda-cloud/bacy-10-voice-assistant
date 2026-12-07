@@ -32,6 +32,8 @@ def apply(root: Path) -> None:
     for name, destination in (
         ("bacy_live_portrait.dart", lib / "widgets"),
         ("bacy_performance.dart", lib / "support"),
+        ("bacy_agent_video.dart", lib / "support"),
+        ("bacy_agent_video_test.dart", mobile / "test"),
         ("bacy_face_surface.dart", lib / "support"),
         ("bacy_face_surface_test.dart", mobile / "test"),
         ("bacy_performance_test.dart", mobile / "test"),
@@ -75,7 +77,7 @@ def apply(root: Path) -> None:
               return jsonEncode({'ok': true, 'message':
                 mode == 'humanoid' ? 'Selected the experimental liquid face wall.' : 'Selected the $mode orb.'});""",
          """              return jsonEncode({'ok': false, 'message':
-                'BACY uses the portrait view. Select or change the private portrait on screen.'});"""),
+                'BACY displays the built-in avatar automatically.'});"""),
     ])
     native = next(mobile.glob("android/app/src/main/kotlin/**/MainActivity.kt"))
     rewrite(native, [
