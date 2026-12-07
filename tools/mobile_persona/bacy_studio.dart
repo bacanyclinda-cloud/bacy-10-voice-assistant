@@ -52,7 +52,7 @@ class BacyStudio extends StatelessWidget {
               leading: const Icon(Icons.tune, color: accent),
               title: const Text('Settings & device access'),
               onTap: () { Navigator.of(ctx).pop(); onSettings(); }),
-          ]))))));
+          ])))));
   }
 
   @override
