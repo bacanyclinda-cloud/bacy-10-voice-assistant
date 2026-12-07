@@ -22,7 +22,7 @@ final class BacyPerformance {
   double blinkLeft = 0, blinkRight = 0, gazeX = 0, brow = 0, cheek = 0;
   double tilt = 0, nod = 0, breath = 0;
   int _nextBlink = 2900, _blinkStart = -1000, _blinkLength = 170;
-  int _lookStart = -1000, _nextLook = 0, _ackStart = -1000;
+  int _lookStart = -1000, _nextLook = 0, _ackStart = -3000;
   int _accentStart = -1000;
   int _previousMs = 0;
   bool _listening = false, _thinking = false;
@@ -115,7 +115,7 @@ final class BacyPerformance {
       _ackStart = nowMs + 350;
       _tiltDirection *= -1;
     }
-    if (!listening && _listening && nowMs < _ackStart) _ackStart = -1000;
+    if (!listening && _listening && nowMs < _ackStart) _ackStart = -3000;
     if (thinking && !_thinking && nowMs >= _nextLook) {
       _lookStart = nowMs;
       _nextLook = nowMs + 2300;
