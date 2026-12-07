@@ -449,22 +449,43 @@ class _BacyWorkspace extends StatelessWidget {
             _indexRow('Memory', () => Navigator.push(context, MaterialPageRoute(
               builder: (_) => const BacyMemoryScreen()))),
             const Divider(height: 16),
+            _indexRow('Android app permissions', () async {
+              try {
+                await const MethodChannel('bacy10/phone').invokeMethod<String>(
+                  'deviceAction', {'action': 'app_permissions'});
+              } catch (_) {
+                if (mounted) setState(() => result = 'Could not open Android app settings.');
+              }
+            }),
+            _indexRow('Check phone controls', () async {
+              try {
+                final answer = await const MethodChannel('bacy10/phone').invokeMethod<String>(
+                  'deviceAction', {'action': 'list_apps'});
+                if (mounted) setState(() => result =
+                  answer != null && answer.startsWith('Installed apps:')
+                  ? 'Local Android controls respond. Voice actions also need a connected BACY agent.'
+                  : 'Android did not return launchable apps. Check device access.');
+              } catch (_) {
+                if (mounted) setState(() => result = 'Android control connection failed.');
+              }
+            }),
+            _indexRow('Notification access', () => showSection(1)),
+            if (widget.onHandsFree != null) _indexRow('Hands-free', () {
+              final open = widget.onHandsFree!;
+              Navigator.pop(context);
+              open();
+            }),
+            if (widget.onDefaultAssistant != null) _indexRow('Default Android assistant', () {
+              final open = widget.onDefaultAssistant!;
+              Navigator.pop(context);
+              open();
+            }),
             ListTile(contentPadding: EdgeInsets.zero, title: const Text('Advanced'),
               trailing: Icon(advanced ? Icons.expand_less_rounded : Icons.expand_more_rounded),
               onTap: () => setState(() => advanced = !advanced)),
             if (advanced) ...[
-              for (final i in [1, 3, 4, 6])
+              for (final i in [3, 4, 6])
                 _indexRow(sections[i].$1, () => showSection(i)),
-              if (widget.onHandsFree != null) _indexRow('Hands-free', () {
-                final open = widget.onHandsFree!;
-                Navigator.pop(context);
-                open();
-              }),
-              if (widget.onDefaultAssistant != null) _indexRow('Default Android assistant', () {
-                final open = widget.onDefaultAssistant!;
-                Navigator.pop(context);
-                open();
-              }),
               _indexRow('Personal instructions', () => Navigator.push(context, MaterialPageRoute(
                 builder: (_) => const BacyOwnerInstructionsScreen()))),
               _indexRow('Setup guides', () => Navigator.push(context, MaterialPageRoute(
