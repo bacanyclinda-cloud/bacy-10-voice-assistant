@@ -312,11 +312,13 @@ def apply(root: Path) -> None:
         path.write_text(source, encoding="utf-8")
     # Isolated Nuance engine, never automatically starts a billable session.
     copyfile(FILES / "BacyNuanceActivity.kt", native.parent / "BacyNuanceActivity.kt")
+    copyfile(FILES / "bacy_nuance_bridge.dart", lib / "support" / "bacy_nuance_bridge.dart")
     manifest = mobile / "android/app/src/main/AndroidManifest.xml"
     xml = manifest.read_text(encoding="utf-8")
     xml = once(xml, "</application>", '<activity android:name="com.livekit.example.VoiceAssistant.BacyNuanceActivity" android:exported="false" />\n    </application>')
     manifest.write_text(xml, encoding="utf-8")
     code = native.read_text(encoding="utf-8")
+    code = once(code, "        super.configureFlutterEngine(flutterEngine)\n", "        super.configureFlutterEngine(flutterEngine)\n        BacyNuanceActivity.ownerBridge = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, \"bacy10/nuance_owner\")\n")
     code = once(code, '                                "app_permissions" -> {', '''                                "nuance_live" -> {
                                     startActivity(android.content.Intent(this, BacyNuanceActivity::class.java))
                                     "Opened the private Nuance Live page."
@@ -325,7 +327,7 @@ def apply(root: Path) -> None:
     native.write_text(code, encoding="utf-8")
     home = lib / "screens/welcome_screen.dart"
     code = home.read_text(encoding="utf-8")
-    code = "import 'package:flutter/services.dart' as bacy_services;\n" + code
+    code = "import 'package:flutter/services.dart' as bacy_services;\nimport '../support/bacy_nuance_bridge.dart';\n" + code
     code = once(code, "const Text('BACY 10', style:", "const Text('BACY / 10', style:")
     code = once(code, "            const Expanded(child: ColoredBox(", '''            Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -334,6 +336,7 @@ def apply(root: Path) -> None:
                   fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xff81ecd2)))),
                 OutlinedButton(onPressed: connecting ? null : () async {
                   try {
+                    BacyNuanceBridge.install();
                     await const bacy_services.MethodChannel('bacy10/phone')
                       .invokeMethod<String>('deviceAction', {'action': 'nuance_live'});
                   } catch (_) {
