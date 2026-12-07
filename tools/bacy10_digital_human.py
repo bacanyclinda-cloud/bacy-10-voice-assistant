@@ -89,7 +89,34 @@ def apply(root: Path) -> None:
         }
         return destination
     }"""),
-        ("val f = bacyFaceFile()", "val f = bacyReadFaceFile()"),
+        ("""                                val f = bacyFaceFile()
+                                result.success(if (f.isFile && f.length() <= 5_000_000L) f.readBytes() else null)""",
+         """                                result.success(bacyPortraitBytes())"""),
+        ("""    private fun bacyReadFaceFile(): java.io.File {""",
+         """    private fun bacyPortraitBytes(): ByteArray? {
+        // The public build never ships this owner's private asset. A private
+        // Android preview can package it after CI, before being signed.
+        val selected = bacyReadFaceFile()
+        if (selected.isFile && selected.length() in 1L..5_000_000L) {
+            return selected.readBytes()
+        }
+        return try {
+            assets.open("bacy_private/portrait.png").use { stream ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(16_384)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count == -1) break
+                    if (out.size() + count > 5_000_000) return null
+                    out.write(buffer, 0, count)
+                }
+                out.toByteArray().takeIf { it.size >= 41 }
+            }
+        } catch (_: java.io.FileNotFoundException) {
+            null
+        }
+    }
+    private fun bacyReadFaceFile(): java.io.File {"""),
         ("""                    val bytes = try {
                         val out = java.io.ByteArrayOutputStream()
                         check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 91, out))
