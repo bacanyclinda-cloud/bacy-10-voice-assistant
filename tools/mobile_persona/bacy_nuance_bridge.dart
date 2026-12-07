@@ -52,6 +52,10 @@ class BacyNuanceBridge {
         final op=str('operation');
         final forwarded=<String,Object?>{'action':op};
         switch(op) {
+          case 'local_navigation':
+            final direction=str('direction');
+            if(!['home','back','recents','notifications','quick_settings'].contains(direction))return _fail('Unsupported navigation.');
+            forwarded['direction']=direction;break;
           case 'torch':
             if (args['enabled'] is! bool) return _fail('Choose on or off.');
             forwarded['enabled']=args['enabled']; break;
@@ -97,7 +101,7 @@ class BacyNuanceBridge {
           return _fail(result);
         }
         final success=result.startsWith('Opened ')||result.startsWith('Flashlight ')||
-          result.startsWith('Set media volume ')||result.startsWith('Requested ');
+          result.startsWith('Set media volume ')||result.startsWith('Requested ')||result.startsWith('Android accepted the navigation action.');
         return success?_ok(result):_fail(result);
       } catch (_) {return _fail('BACY could not complete the requested tool.');}
     });
