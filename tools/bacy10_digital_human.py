@@ -302,6 +302,113 @@ def apply(root: Path) -> None:
 
     apply_bacy_visual_theme(lib)
     apply_workspace_ui(lib)
+    # One OS grant for shared storage; keep SAF folder access as fallback.
+    manifest = mobile / "android/app/src/main/AndroidManifest.xml"
+    xml = manifest.read_text(encoding="utf-8")
+    xml = once(xml, "</manifest>", '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n</manifest>')
+    xml = once(xml, "</application>", '''    <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="'''+r'${applicationId}'+''' .bacy.sharedfiles" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/bacy_shared_paths" />
+        </provider>
+    </application>'''.replace(" .bacy.sharedfiles", ".bacy.sharedfiles"))
+    manifest.write_text(xml, encoding="utf-8")
+    paths = mobile / "android/app/src/main/res/xml"
+    paths.mkdir(parents=True, exist_ok=True)
+    (paths / "bacy_shared_paths.xml").write_text('<paths xmlns:android="http://schemas.android.com/apk/res/android"><external-path name="shared" path="." /></paths>',encoding="utf-8")
+    code = native.read_text(encoding="utf-8")
+    code = once(code, '    private fun bacyFiles(query: String): List<BacyFile> {', '''    private fun bacyAllFilesAllowed(): Boolean =
+        android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()
+    private fun bacySharedFiles(query: String): List<BacyFile> {
+        val roots = android.os.Environment.getExternalStorageDirectory().let { arrayListOf(it) }
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val manager = getSystemService(android.os.storage.StorageManager::class.java)
+            manager?.storageVolumes?.mapNotNull { it.directory }?.let { roots.addAll(it) }
+        }
+        val pending = java.util.ArrayDeque<java.io.File>()
+        roots.mapNotNull { try { it.canonicalFile } catch (_: Exception) { null } }
+            .distinctBy { it.path }.forEach { pending.add(it) }
+        val visited = HashSet<String>()
+        val exact = ArrayList<BacyFile>()
+        val partial = ArrayList<BacyFile>()
+        var entries = 0
+        while (pending.isNotEmpty() && visited.size < 600 && entries < 20000) {
+            if (!bacyAllFilesAllowed()) throw SecurityException("Shared storage access revoked.")
+            val dir = pending.removeFirst()
+            if (!visited.add(dir.path)) continue
+            val children = try { dir.listFiles() } catch (_: Exception) { null } ?: continue
+            for (child in children) {
+                if (++entries > 20000) break
+                val f = try { child.canonicalFile } catch (_: Exception) { continue }
+                // Never traverse symbolic links or private Android app directories.
+                if (f.path != child.absolutePath || !f.path.startsWith(dir.path + "/")) continue
+                val path = f.path.lowercase(java.util.Locale.ROOT)
+                if (path.endsWith("/android/data") || path.contains("/android/data/") ||
+                    path.endsWith("/android/obb") || path.contains("/android/obb/")) continue
+                if (f.isDirectory) {
+                    if (pending.size < 600) pending.add(f)
+                } else if (f.isFile && f.canRead() && f.name.contains(query, ignoreCase=true)) {
+                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+                        f.extension.lowercase(java.util.Locale.ROOT)) ?: "application/octet-stream"
+                    val item = BacyFile(f.name, mime, android.net.Uri.fromFile(f))
+                    if (f.name.equals(query, ignoreCase=true) && exact.size < 30) exact.add(item)
+                    else if (partial.size < 30) partial.add(item)
+                }
+            }
+        }
+        return (exact + partial).take(30)
+    }
+    private fun bacyFiles(query: String): List<BacyFile> {
+        if (bacyAllFilesAllowed()) return bacySharedFiles(query)''')
+    code = once(code, '                        "workspaceChoose" -> {', '''                        "workspaceAllFiles" -> {
+                            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                                val intent = android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    android.net.Uri.parse("package:" + packageName))
+                                try { startActivity(intent) } catch (_: android.content.ActivityNotFoundException) {
+                                    startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                }
+                                result.success("Enable Allow access to manage all files once in Android Settings, then return. Other apps' private storage stays protected.")
+                            } else result.success("On this Android version use the folder permission option.")
+                        }
+                        "workspaceAllFilesStatus" -> result.success(bacyAllFilesAllowed())
+                        "workspaceChoose" -> {''')
+    code = once(code, '        val q = query.trim().take(180)\n        if (q.isEmpty())', '        val q = query.trim().take(180)\n        if (operation == "find_files" && q == "*") {\n            val files = bacyFiles("")\n            return if (files.isEmpty()) "No accessible files in this bounded scan." else "Accessible files (up to 30 results; not an exhaustive inventory):\\n" + files.joinToString("\\n") { it.name + " (" + it.mime + ")" }.take(5000)\n        }\n        if (q.isEmpty())')
+    code = code.replace("No matching accessible files in the selected folder (bounded search).","No matching accessible files in granted storage (bounded search).")
+    code = code.replace("Choose a folder in AI providers first.","Enable shared file access or choose a folder in BACY Settings first.")
+    code = once(code, '.setDataAndType(file.uri, file.mime)', '''.setDataAndType(
+                    if (file.uri.scheme == "file") androidx.core.content.FileProvider.getUriForFile(
+                        this, packageName + ".bacy.sharedfiles", java.io.File(file.uri.path!!)) else file.uri,
+                    file.mime)''')
+    native.write_text(code,encoding="utf-8")
+    settings = lib / "screens/bacy10_provider_settings_screen.dart"
+    code = settings.read_text(encoding="utf-8")
+    code = once(code, "            _indexRow('Files', () => showSection(2)),", """            _indexRow('Allow all shared files', () async {
+              try {
+                final message = await const MethodChannel('bacy10/phone').invokeMethod<String>('workspaceAllFiles');
+                if (mounted) setState(() => result = message ?? 'Open Android file access settings.');
+              } catch (_) {
+                if (mounted) setState(() => result = 'Could not open shared storage settings.');
+              }
+            }),
+            _indexRow('Check shared file permission', () async {
+              try {
+                final granted = await const MethodChannel('bacy10/phone').invokeMethod<bool>('workspaceAllFilesStatus') ?? false;
+                if (mounted) setState(() => result = granted ? 'All accessible shared files are enabled.' : 'Not granted; choose Allow all shared files.');
+              } catch (_) {
+                if (mounted) setState(() => result = 'File permission check failed.');
+              }
+            }),
+            _indexRow('Files / folder fallback', () => showSection(2)),""")
+    settings.write_text(code,encoding="utf-8")
+    phone_tools = root / "agent/src/phone_tools.py"
+    source = phone_tools.read_text(encoding="utf-8")
+    source = source.replace("Find matching filenames in the owner's explicitly selected Android folder.", "Find matching filenames in owner-authorized Android storage. Use query '*' only for an explicit request to list the owner's files, never to read all their contents.")
+    phone_tools.write_text(source,encoding="utf-8")
+    gate = root / "agent/src/phone_action_gate.py"
+    source = gate.read_text(encoding="utf-8")
+    source = once(source, '            ok = bool(term and re.fullmatch(prefix+re.escape(term)+r"(?: on my phone| please| for me)?", q))', '''            ok = bool(term and re.fullmatch(prefix+re.escape(term)+r"(?: on my phone| please| for me)?", q))
+            if op == "find_files" and term == "*":
+                ok = bool(re.fullmatch(r"(?:find|list|show|read)(?: me)? (?:my|the) files(?: on my phone| please| for me)?", q))''')
+    gate.write_text(source,encoding="utf-8")
     # Replace the portrait at its two real app call sites, after workspace assembly.
     copyfile(FILES / "bacy_energy.dart", lib / "widgets" / "bacy_energy.dart")
     for screen in ("agent_screen.dart", "welcome_screen.dart"):
