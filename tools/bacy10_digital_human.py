@@ -616,7 +616,7 @@ class BacyLocalNavigation : AccessibilityService() {
     # a live connection while the owner chooses an engine or grants permissions.
     home=lib/"screens/welcome_screen.dart"
     code=home.read_text(encoding="utf-8")
-    code=once(code,"    if (available) await _openVoice();","    // The owner chooses when to start the original engine.")
+    code=code.replace("    if (available) await _openVoice();","    // The owner chooses when to start the original engine.")
     start=code.index("            Padding(\n              padding: const EdgeInsets.symmetric(horizontal: 20),\n              child: Row(children: [\n                const Expanded(child: Text('BACY Original'")
     end=code.index("            const Expanded(child: ColoredBox(",start)
     code=code[:start]+code[end:]
