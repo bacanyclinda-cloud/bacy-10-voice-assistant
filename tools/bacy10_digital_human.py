@@ -495,3 +495,130 @@ def apply(root: Path) -> None:
     # Speech style is requested through instructions. Keep input recognition hints.
     source = once(source, 'language="en-GB"', 'language="en"')
     agent.write_text(source, encoding="utf-8")
+
+    # Keep both providers on a single persistent Flutter screen. Native media
+    # permissions and tool review stay attached to the original MainActivity.
+    copyfile(FILES / "bacy_phone_command.dart", lib / "support" / "bacy_phone_command.dart")
+    copyfile(FILES / "bacy_engine_shell.dart", lib / "support" / "bacy_engine_shell.dart")
+    embedded = (FILES / "BacyEmbeddedNuance.kt").read_text(encoding="utf-8")
+    embedded = re.sub(r"^package\s+[\w.]+\s*$", "package " + package_name, embedded, count=1, flags=re.M)
+    (native.parent / "BacyEmbeddedNuance.kt").write_text(embedded,encoding="utf-8")
+    code = native.read_text(encoding="utf-8")
+    code = once(code,'        super.configureFlutterEngine(flutterEngine)\n','''        super.configureFlutterEngine(flutterEngine)
+        flutterEngine.platformViewsController.registry.registerViewFactory("bacy10/embedded_nuance", BacyEmbeddedFactory(this))
+''')
+    code = once(code,'        super.onRequestPermissionsResult(requestCode, permissions, grantResults)\n','''        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        BacyEmbeddedNuance.permissionResult(requestCode)
+''')
+    code = once(code,"    private val bacyFolderRequest = 8234",'''    private var bacyVoiceResult: MethodChannel.Result? = null
+    private val bacyFolderRequest = 8234''')
+    code = once(code,"        super.onActivityResult(requestCode, resultCode, data)",'''        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 8262) {
+            val pending = bacyVoiceResult
+            bacyVoiceResult = null
+            pending?.success(if (resultCode == RESULT_OK) data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty() else "")
+            return
+        }''')
+    code = once(code,'                        "workspaceAllFiles" -> {','''                        "firstPermissionSetup" -> {
+                            val prefs = getSharedPreferences("bacy10_permissions", MODE_PRIVATE)
+                            val first = !prefs.getBoolean("setup_prompt_shown", false)
+                            if (first) prefs.edit().putBoolean("setup_prompt_shown", true).apply()
+                            result.success(first)
+                        }
+                        "runtimePermissions" -> {
+                            val names = mutableListOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.CAMERA)
+                            if (android.os.Build.VERSION.SDK_INT >= 33) names.add(android.Manifest.permission.POST_NOTIFICATIONS)
+                            val missing = names.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+                            if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 8263)
+                            result.success(if (missing.isEmpty()) "Microphone, camera and notifications granted." else "Approve the requested permissions in Android.")
+                        }
+                        "overlayPermission" -> {
+                            startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + packageName)))
+                            result.success("Enable display over other apps for BACY.")
+                        }
+                        "navigationPermission" -> {
+                            startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            result.success("Enable BACY local Back and Home if desired. It does not read screen contents.")
+                        }
+                        "permissionSummary" -> {
+                            val mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            val camera = checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            val notifications = android.os.Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            val overlay = android.provider.Settings.canDrawOverlays(this)
+                            val battery = (getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
+                            result.success("Microphone: $mic\\nCamera: $camera\\nNotifications: $notifications\\nShared files: ${bacyAllFilesAllowed()}\\nOverlay: $overlay\\nBattery unrestricted: $battery\\nBack/Home: ${BacyLocalNavigation.current != null}\\nMessage access: ${BacyNotificationListener.current() != null}")
+                        }
+                        "localVoiceInput" -> {
+                            if (bacyVoiceResult != null) {
+                                result.error("BUSY", "Speech recognition is already active.", null)
+                            } else {
+                                val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "en-ZA")
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Speak a BACY phone command")
+                                bacyVoiceResult = result
+                                try { startActivityForResult(intent, 8262) }
+                                catch (_: Exception) { bacyVoiceResult = null; result.error("SPEECH_UNAVAILABLE", "No Android speech recognizer is available.", null) }
+                            }
+                        }
+                        "workspaceAllFiles" -> {''')
+    code = code.replace("if (intent.resolveActivity(packageManager) == null) {", "if (intent.resolveActivity(packageManager) == null) {")
+    code = once(code,'                                "app_permissions" -> {','''                                "local_navigation" -> {
+                                    val service = BacyLocalNavigation.current
+                                    val direction = call.argument<String>("direction")
+                                    val actionId = when (direction) {
+                                        "home" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
+                                        "back" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+                                        else -> -1
+                                    }
+                                    if (service == null) "Enable BACY Back/Home accessibility in Permissions first."
+                                    else if (actionId < 0) "Unsupported navigation."
+                                    else if (service.performGlobalAction(actionId)) "Android accepted the navigation action."
+                                    else "Android could not navigate."
+                                }
+                                "app_permissions" -> {''')
+    native.write_text(code, encoding="utf-8")
+    nav = '''package '''+package_name+'''
+import android.accessibilityservice.AccessibilityService
+import android.view.accessibility.AccessibilityEvent
+class BacyLocalNavigation : AccessibilityService() {
+    companion object {
+        @Volatile var current: BacyLocalNavigation? = null
+            private set
+    }
+    override fun onServiceConnected() { current = this }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+    override fun onDestroy() { if (current === this) current = null; super.onDestroy() }
+}
+'''
+    (native.parent / "BacyLocalNavigation.kt").write_text(nav,encoding="utf-8")
+    (paths / "bacy_local_navigation.xml").write_text('''<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+ android:accessibilityEventTypes="typeWindowStateChanged"
+ android:accessibilityFeedbackType="feedbackGeneric"
+ android:canRetrieveWindowContent="false"
+ android:notificationTimeout="100" />''',encoding="utf-8")
+    xml = manifest.read_text(encoding="utf-8")
+    xml = once(xml,"</application>",f'''<service android:name="{package_name}.BacyLocalNavigation"
+ android:label="BACY local Back and Home" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+ <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+ <meta-data android:name="android.accessibilityservice" android:resource="@xml/bacy_local_navigation" />
+ </service>
+ </application>''')
+    manifest.write_text(xml,encoding="utf-8")
+    app_path=lib/"app.dart"
+    code=app_path.read_text(encoding="utf-8")
+    code="import 'support/bacy_engine_shell.dart';\n"+code
+    code=once(code,"home: Builder(","home: BacyEngineShell(child: Builder(")
+    code=once(code,"            ),\n          ),\n        ),\n      );","            )),\n          ),\n        ),\n      );")
+    app_path.write_text(code,encoding="utf-8")
+    # The persistent shell is now the only engine selector. Avoid auto-opening
+    # a live connection while the owner chooses an engine or grants permissions.
+    home=lib/"screens/welcome_screen.dart"
+    code=home.read_text(encoding="utf-8")
+    code=once(code,"    if (available) await _openVoice();","    // The owner chooses when to start the original engine.")
+    start=code.index("            Padding(\n              padding: const EdgeInsets.symmetric(horizontal: 20),\n              child: Row(children: [\n                const Expanded(child: Text('BACY Original'")
+    end=code.index("            const Expanded(child: ColoredBox(",start)
+    code=code[:start]+code[end:]
+    code=code.replace("import 'package:flutter/services.dart' as bacy_services;\nimport '../support/bacy_nuance_bridge.dart';\n","")
+    home.write_text(code,encoding="utf-8")
