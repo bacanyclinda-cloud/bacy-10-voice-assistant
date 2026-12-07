@@ -1,4 +1,4 @@
-name: BACY 10 conversational command reliability
+name: BACY 10 direct torch and live command repair
 on:
   push:
     branches: [work/bacy-interface-refresh]
