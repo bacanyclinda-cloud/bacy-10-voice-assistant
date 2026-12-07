@@ -189,7 +189,7 @@ final class BacyFaceSurface {
       z += s.innerBrow * pose.anger * .012;
       z += s.neck * pose.neck * (.010 + s.tendons * .007);
       y -= s.torso * pose.breath;
-      x += s.torso * pose.sway;
+      x += s.torso * pose.sway + s.torso * (x - a[7].x) * pose.breath * .48;
       y += s.torso * pose.sway * (s.x - .5) * .66;
 
       final point = _turned(x, y, z, s.head, s.neck, rotation, pose);
@@ -312,7 +312,7 @@ _Support _support(BacyFaceRig rig, int index) {
         _weight(x, y, center - .106, chin + .10, .075, .16) +
         _weight(x, y, center + .12, chin + .10, .075, .16),
     torso:
-        _smooth((y - .63).clamp(0.0, .37) / .37) *
+        _smooth(((y - chin - .10) / .23).clamp(0.0, 1.0)) *
         _smooth((1 - y) / .085) *
         _smooth(math.min(x, 1 - x) / .07),
     eyeL: at(a[0], 0, 0, .098, .046),
