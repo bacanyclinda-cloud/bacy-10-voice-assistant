@@ -1,0 +1,17 @@
+name: BACY Nuance owner bridge regression
+on:
+  push:
+    branches: [work/bacy-interface-refresh]
+    paths: ['cloud/bacy-nuance-owner.mjs', 'tools/bacy-nuance-owner.test.mjs', '.github/workflows/bacy-nuance-owner-regression.yml']
+permissions:
+  contents: read
+jobs:
+  owner-bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tools/bacy-nuance-owner.test.mjs
