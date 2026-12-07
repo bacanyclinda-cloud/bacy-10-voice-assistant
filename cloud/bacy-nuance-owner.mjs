@@ -66,6 +66,11 @@ function loginResponse(message="",status=200){
 export default {async fetch(req,env){
  try{
   const url=new URL(req.url),p=url.pathname;
+  // Owner disabled this paid provider. No sessions may start from older apps.
+  if(p==="/health"&&req.method==="GET")return reply({service:"BACY Nuance owner lab",enabled:false});
+  if(p==="/"&&req.method==="GET")return html("<!doctype html><html lang=\"en\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>BACY</title><h1>Nuance disabled</h1><p>BACY now uses its original voice assistant.</p></html>");
+  return reply({error:"Nuance disabled by the owner."},410);
+
   if(p==="/health"&&req.method==="GET")return reply({service:"BACY Nuance owner lab",configured:!!env.NUANCE_API_KEY?.startsWith("nk_")});
   if(req.method==="POST"&&p!=="/login"&&req.headers.get("Origin")!==url.origin)return reply({error:"Origin rejected"},403);
   if(p==="/login"&&req.method==="POST"){
