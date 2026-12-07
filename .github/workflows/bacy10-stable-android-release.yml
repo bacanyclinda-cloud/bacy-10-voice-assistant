@@ -66,6 +66,7 @@ jobs:
           python tools/bacy10_build_livekit_package.py --output source
           python tools/bacy10_screen_access_upgrade.py source
           python tools/bacy10_advanced_device_upgrade.py source
+          python tools/bacy10_command_reliability.py source
           python tools/bacy10_secure_update.py source
       - name: Build permanent-package Android app
         working-directory: source/mobile
