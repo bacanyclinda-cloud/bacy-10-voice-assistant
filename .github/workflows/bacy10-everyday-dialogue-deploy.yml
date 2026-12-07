@@ -1,4 +1,4 @@
-name: BACY 10 grounded dialogue and device results
+name: BACY 10 grounded dialogue and verified command results
 on:
   push:
     branches: [work/bacy-interface-refresh]
