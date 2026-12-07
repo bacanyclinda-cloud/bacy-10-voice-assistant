@@ -192,14 +192,15 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   @override
   Widget build(BuildContext context) {
     final photo = _portrait;
-    return ColoredBox(color: Colors.black, child: photo == null
-      ? Center(child: TextButton.icon(
+    return ColoredBox(color: Colors.black, child: Stack(fit: StackFit.expand, children: [
+      if (photo == null)
+        Center(child: TextButton.icon(
           onPressed: () => _readPortrait(choose: true),
           icon: const Icon(Icons.add_photo_alternate_outlined, color: Colors.white70),
           label: const Text('Choose portrait', style: TextStyle(color: Colors.white70)),
         ))
-      : Stack(fit: StackFit.expand, children: [
-          Positioned.fill(child: GestureDetector(
+      else
+        Positioned.fill(child: GestureDetector(
             onLongPress: () => _readPortrait(choose: true),
             child: Semantics(
               image: true, label: 'BACY portrait. Long press to change photo.',
@@ -207,14 +208,13 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
                 painter: _BacyPortraitRenderer(photo, _performance, _repaint),
               )),
             ),
-          )),
-          if (widget.inCall)
-            Positioned(bottom: 0, right: 0, child: IconButton(
-              tooltip: 'Open memory',
-              onPressed: _openMemory,
-              icon: const Icon(Icons.account_tree_outlined, color: Colors.white70),
-            )),
-        ]));
+        )),
+      Positioned(bottom: 0, right: 0, child: IconButton(
+        tooltip: 'Open memory',
+        onPressed: _openMemory,
+        icon: const Icon(Icons.account_tree_outlined, color: Colors.white70),
+      )),
+    ]));
   }
 }
 
