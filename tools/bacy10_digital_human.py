@@ -619,34 +619,65 @@ def apply(root: Path) -> None:
                                 }
                                 "app_permissions" -> {''')
     native.write_text(code, encoding="utf-8")
-    nav = '''package '''+package_name+'''
-import android.accessibilityservice.AccessibilityService
-import android.view.accessibility.AccessibilityEvent
-class BacyLocalNavigation : AccessibilityService() {
-    companion object {
-        @Volatile var current: BacyLocalNavigation? = null
-            private set
-    }
-    override fun onServiceConnected() { current = this }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-    override fun onInterrupt() {}
-    override fun onDestroy() { if (current === this) current = null; super.onDestroy() }
-}
-'''
+    nav=(FILES / "BacyLocalNavigation.kt").read_text(encoding="utf-8")
+    nav=re.sub(r"^package\s+[\w.]+\s*$","package "+package_name,nav,count=1,flags=re.M)
     (native.parent / "BacyLocalNavigation.kt").write_text(nav,encoding="utf-8")
     (paths / "bacy_local_navigation.xml").write_text('''<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
  android:accessibilityEventTypes="typeWindowStateChanged"
  android:accessibilityFeedbackType="feedbackGeneric"
- android:canRetrieveWindowContent="false"
+ android:accessibilityFlags="flagRequestAccessibilityButton|flagReportViewIds"
+ android:canRetrieveWindowContent="true"
  android:notificationTimeout="100" />''',encoding="utf-8")
     xml = manifest.read_text(encoding="utf-8")
     xml = once(xml,"</application>",f'''<service android:name="{package_name}.BacyLocalNavigation"
- android:label="BACY local Back and Home" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+ android:label="BACY screen voice control" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
  <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
  <meta-data android:name="android.accessibilityservice" android:resource="@xml/bacy_local_navigation" />
  </service>
+ <activity android:name="{package_name}.BacyScreenVoiceActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Translucent" android:excludeFromRecents="true" />
  </application>''')
     manifest.write_text(xml,encoding="utf-8")
+    code=native.read_text(encoding="utf-8")
+    code=once(code,'                                "local_navigation" -> {','''                                "workspace_status" -> {
+                                    if (bacyAllFilesAllowed()) "Shared file access granted."
+                                    else if (bacyFolder()!=null) "Only the selected folder is accessible."
+                                    else "File permission is not granted or was revoked. Open Permissions and allow shared files."
+                                }
+                                "find_videos" -> {
+                                    if (!bacyAllFilesAllowed() && bacyFolder()==null) "File access is not granted."
+                                    else {
+                                        val files=bacyFiles("").filter{it.mime.startsWith("video/")}
+                                        if(files.isEmpty()) "No videos in this bounded scan."
+                                        else "Video files: "+files.joinToString(", "){it.name}
+                                    }
+                                }
+                                "open_video" -> {
+                                    val query=call.argument<String>("query").orEmpty().trim()
+                                    if(query.isEmpty()) "Specify the exact video filename."
+                                    else {
+                                        val files=bacyFiles(query).filter{it.name.equals(query,true)&&it.mime.startsWith("video/")}
+                                        if(files.size!=1) "Choose one exact accessible video filename."
+                                        else {
+                                            val file=files.single()
+                                            val uri=if(file.uri.scheme=="file") androidx.core.content.FileProvider.getUriForFile(this,packageName+".bacy.sharedfiles",java.io.File(file.uri.path!!)) else file.uri
+                                            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri,file.mime).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                                            "Opened "+file.name+" in a video player."
+                                        }
+                                    }
+                                }
+                                "screen_scroll", "screen_select", "screen_type" -> {
+                                    val service=BacyLocalNavigation.current
+                                    val value=call.argument<String>(when(action){"screen_scroll"->"direction";"screen_select"->"label";else->"text"}).orEmpty()
+                                    service?.screenAction(action,value) ?: "Enable BACY screen voice control in Accessibility first."
+                                }
+                                "local_navigation" -> {''')
+    code=code.replace("Enable BACY local navigation if desired. It does not read screen contents.","Enable BACY screen voice control, then assign its Android accessibility shortcut. Screen actions run locally after your command.")
+    code=code.replace('val on = call.argument<Boolean>("enabled") == true','val on = call.argument<Boolean>("enabled") ?: throw IllegalArgumentException("Specify flashlight on or off.")')
+    code=code.replace('camera.setTorchMode(flash, on)','''try { camera.setTorchMode(flash, on) }
+                                        catch (e: android.hardware.camera2.CameraAccessException) {
+                                            throw IllegalStateException("Flashlight unavailable while camera is busy. Close camera/video input and retry.", e)
+                                        }''')
+    native.write_text(code,encoding="utf-8")
     app_path=lib/"app.dart"
     code=app_path.read_text(encoding="utf-8")
     code="import 'support/bacy_engine_shell.dart';\n"+code
