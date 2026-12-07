@@ -30,6 +30,8 @@ def apply(root: Path) -> None:
     for name, destination in (
         ("bacy_live_portrait.dart", lib / "widgets"),
         ("bacy_performance.dart", lib / "support"),
+        ("bacy_face_surface.dart", lib / "support"),
+        ("bacy_face_surface_test.dart", mobile / "test"),
         ("bacy_performance_test.dart", mobile / "test"),
     ):
         copyfile(FILES / name, destination / name)
@@ -86,6 +88,47 @@ def apply(root: Path) -> None:
         return destination
     }"""),
         ("val f = bacyFaceFile()", "val f = bacyReadFaceFile()"),
+        ("""                    val bytes = try {
+                        val out = java.io.ByteArrayOutputStream()
+                        check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 91, out))
+                        out.toByteArray()
+                    } finally { bitmap.recycle() }""",
+         """                    val bytes = try {
+                        val fitted = if (sample == 1) bacyReadFittedPng(uri) else null
+                        fitted ?: java.io.ByteArrayOutputStream().use { out ->
+                            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 91, out))
+                            out.toByteArray()
+                        }
+                    } finally { bitmap.recycle() }"""),
+        ("""    private fun bacyReadFaceFile(): java.io.File {""",
+         """    private fun bacyReadFittedPng(uri: android.net.Uri): ByteArray? {
+        return contentResolver.openInputStream(uri)?.buffered()?.use { image ->
+            val header = ByteArray(41)
+            try {
+                java.io.DataInputStream(image).readFully(header)
+            } catch (_: java.io.EOFException) {
+                return@use null
+            }
+            val view = java.nio.ByteBuffer.wrap(header)
+            if (view.getLong(0) != 0x89504E470D0A1A0AuL.toLong() ||
+                view.getInt(8) != 13 || view.getInt(12) != 0x49484452 ||
+                view.getInt(37) != 0x62614359 || view.getInt(33) !in 1..32768) {
+                return@use null
+            }
+            java.io.ByteArrayOutputStream().use { out ->
+                out.write(header)
+                val buffer = ByteArray(16_384)
+                while (true) {
+                    val count = image.read(buffer)
+                    if (count == -1) break
+                    require(out.size() + count <= 5_000_000)
+                    out.write(buffer, 0, count)
+                }
+                out.toByteArray()
+            }
+        }
+    }
+    private fun bacyReadFaceFile(): java.io.File {"""),
     ])
 
     for name in ("agent.py", "prompts.py"):

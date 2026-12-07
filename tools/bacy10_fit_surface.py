@@ -1,0 +1,161 @@
+"""Fit private portrait geometry locally. Only generic source belongs in Git."""
+import argparse
+import json
+from pathlib import Path
+import struct
+import zlib
+
+import cv2
+import mediapipe as mp
+import numpy as np
+from mediapipe.tasks.python import vision
+
+COLUMNS, ROWS = 32, 42
+PNG = b"\x89PNG\r\n\x1a\n"
+FACE_OVAL = [
+    10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
+    397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
+    172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+]
+
+
+def rgb_frame(bgr):
+    return mp.Image(image_format=mp.ImageFormat.SRGB,
+                    data=cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+
+
+def fit_geometry(points, aspect):
+    anchors = [points[i, :2].tolist() for i in [468, 473, 61, 291, 13, 14, 152, 1]]
+    oval = points[FACE_OVAL, :2].astype(np.float32)
+    center, chin = points[1, 0], points[152, 1]
+    temple_depth = np.mean(points[[234, 454], 2])
+    samples = points[:468, :2]
+    # Relative facial depth is inferred from one view. The outer head and neck
+    # use tapered support so the motion joins attached shoulders.
+    depth = []
+    for row in range(ROWS + 1):
+        for column in range(COLUMNS + 1):
+            x, y = column / COLUMNS, row / ROWS
+            distances = np.sum((samples - (x, y)) ** 2, axis=1)
+            nearby = np.argpartition(distances, 7)[:8]
+            weights = 1 / (distances[nearby] + .00012)
+            sample = np.average(points[nearby, 2], weights=weights)
+            edge = cv2.pointPolygonTest(oval, (x, y), True)
+            confidence = np.clip((edge + .055) / .085, 0, 1)
+            inferred = np.clip((temple_depth - sample) * aspect * .68, -.035, .26)
+            scalp = .07 * max(0, 1 - ((x-center)/.325)**2 - ((y-.23)/.25)**2)
+            neck = .082 * max(0, 1 - ((x-center)/.224)**2 - ((y-chin-.11)/.18)**2)
+            depth.append(round(float(confidence * inferred + (1-confidence) * (scalp+neck)), 5))
+    return {"version": 1, "anchors": [[round(v, 5) for v in p] for p in anchors],
+            "depth": depth}
+
+
+def read_motion(video, options):
+    capture = cv2.VideoCapture(str(video))
+    fps = capture.get(cv2.CAP_PROP_FPS)
+    if fps <= 0:
+        raise ValueError("Could not open movement reference")
+    data = []
+    mouth = None
+    best_mouth = 0.0
+    last_ms = -1
+    with vision.FaceLandmarker.create_from_options(options) as tracker:
+        index = 0
+        while True:
+            ok, image = capture.read()
+            if not ok:
+                break
+            ms = max(last_ms + 1, round(capture.get(cv2.CAP_PROP_POS_MSEC)))
+            if ms == 0 or (ms == last_ms + 1 and index):
+                ms = max(ms, round(index * 1000 / fps))
+            last_ms = ms
+            index += 1
+            result = tracker.detect_for_video(rgb_frame(image), ms)
+            if not result.face_landmarks:
+                continue
+            transform = result.facial_transformation_matrixes[0][:3, :3]
+            transform /= np.linalg.norm(transform, axis=0)
+            data.append({
+                "ms": ms,
+                "yaw": float(np.arcsin(np.clip(-transform[2, 0], -1, 1))),
+                "pitch": float(np.arctan2(transform[2, 1], transform[2, 2])),
+                "roll": float(np.arctan2(transform[1, 0], transform[0, 0])),
+                **{s.category_name: round(s.score, 4) for s in result.face_blendshapes[0]},
+            })
+            landmarks = np.array([(p.x, p.y) for p in result.face_landmarks[0]])
+            lip = landmarks[[78, 13, 308, 14]] * (image.shape[1], image.shape[0])
+            width = np.linalg.norm(lip[2] - lip[0])
+            height = np.linalg.norm(lip[3] - lip[1])
+            if width < 25 or height < 8:
+                continue
+            target = np.float32([[0, 15], [55, 0], [111, 15], [55, 32]])
+            warp = cv2.getPerspectiveTransform(lip.astype(np.float32), target)
+            candidate = cv2.warpPerspective(image, warp, (112, 33))
+            hsv = cv2.cvtColor(candidate[6:15, 40:72], cv2.COLOR_BGR2HSV)
+            visible_upper_teeth = np.mean((hsv[:, :, 1] < 80) & (hsv[:, :, 2] > 133))
+            score = min(height / width, .42) + visible_upper_teeth * .42 - abs(data[-1]["yaw"]) * .25
+            if score > best_mouth:
+                best_mouth = score
+                # The inside of the mouth grades into the aperture at its edges.
+                mask = np.zeros(candidate.shape[:2], np.uint8)
+                cv2.fillConvexPoly(mask, target.astype(np.int32), 255)
+                candidate[mask == 0] = (22, 17, 31)
+                mouth = candidate
+    capture.release()
+    return data, mouth
+
+
+def write_png(output, frame, profile):
+    encoded, buffer = cv2.imencode(".png", frame)
+    if not encoded:
+        raise ValueError("Portrait could not be encoded")
+    data = buffer.tobytes()
+    assert data.startswith(PNG) and data[12:16] == b"IHDR"
+    payload = json.dumps(profile, separators=(",", ":")).encode()
+    if len(payload) > 32768:
+        raise ValueError("Portrait profile is too large")
+    chunk = b"baCY" + payload
+    output.write_bytes(data[:33] + struct.pack(">I", len(payload)) + chunk +
+                       struct.pack(">I", zlib.crc32(chunk)) + data[33:])
+    output.chmod(0o600)
+
+
+def main():
+    import base64
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--portrait", required=True, type=Path)
+    parser.add_argument("--model", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--video", type=Path)
+    parser.add_argument("--motion", type=Path)
+    args = parser.parse_args()
+    image = cv2.imread(str(args.portrait))
+    if image is None:
+        raise ValueError("Could not open portrait")
+    h, w = image.shape[:2]
+    base = mp.tasks.BaseOptions(model_asset_path=str(args.model))
+    with vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
+            base_options=base)) as tracker:
+        result = tracker.detect(rgb_frame(image))
+    if len(result.face_landmarks) != 1:
+        raise ValueError("The frontal portrait must contain one visible face")
+    points = np.array([(p.x, p.y, p.z) for p in result.face_landmarks[0]])
+    profile = fit_geometry(points, w/h)
+    if args.video:
+        data, mouth = read_motion(args.video, vision.FaceLandmarkerOptions(
+            base_options=base, running_mode=vision.RunningMode.VIDEO,
+            output_face_blendshapes=True, output_facial_transformation_matrixes=True))
+        if mouth is not None:
+            ok, encoded = cv2.imencode(".jpg", mouth, [cv2.IMWRITE_JPEG_QUALITY, 91])
+            if ok:
+                profile["mouth"] = base64.b64encode(encoded).decode()
+        if args.motion:
+            args.motion.write_text(json.dumps(data, separators=(",", ":")))
+            args.motion.chmod(0o600)
+        print(f"Tracked motion in {len(data)} frames. Mouth texture selected: {mouth is not None}.")
+    write_png(args.output, image, profile)
+    print(f"Private depth-fitted PNG written with {len(profile['depth'])} surface vertices.")
+
+
+if __name__ == "__main__":
+    main()

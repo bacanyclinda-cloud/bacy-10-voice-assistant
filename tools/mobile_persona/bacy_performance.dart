@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'bacy_face_surface.dart';
+
 /// Local performance controls. Face weights are 0–1, head tilt is in radians.
 final class BacyPerformance {
   BacyPerformance({math.Random? random}) : _random = random ?? math.Random();
@@ -8,12 +10,20 @@ final class BacyPerformance {
   final math.Random _random;
   final _window = Float64List(320);
   static final _windowWeights = List<double>.generate(
-    320, (i) => .5 - .5 * math.cos(2 * math.pi * i / 319),
+    320,
+    (i) => .5 - .5 * math.cos(2 * math.pi * i / 319),
     growable: false,
   );
-  static final _filters = [430, 670, 940, 1450, 2050, 2700, 3600, 4700]
-      .map((hz) => 2 * math.cos(2 * math.pi * hz / 16000))
-      .toList(growable: false);
+  static final _filters = [
+    430,
+    670,
+    940,
+    1450,
+    2050,
+    2700,
+    3600,
+    4700,
+  ].map((hz) => 2 * math.cos(2 * math.pi * hz / 16000)).toList(growable: false);
 
   int _written = 0;
   int _readAtMs = -1000;
@@ -21,6 +31,41 @@ final class BacyPerformance {
   double jaw = 0, round = 0, stretch = 0;
   double blinkLeft = 0, blinkRight = 0, gazeX = 0, brow = 0, cheek = 0;
   double tilt = 0, nod = 0, breath = 0;
+  double yaw = 0, pitch = 0, neck = 0, sway = 0, gazeY = 0;
+  double smile = 0, squint = 0;
+  int _expressionUntil = 0;
+  BacyDelivery _delivery = BacyDelivery.neutral;
+
+  FacePose get pose => (
+    yaw: yaw,
+    pitch: pitch,
+    roll: tilt,
+    neck: neck,
+    sway: sway,
+    breath: breath,
+    jaw: jaw,
+    round: round,
+    stretch: stretch,
+    smile: smile,
+    squint: squint,
+    cheek: cheek,
+    brow: brow,
+    blinkLeft: blinkLeft,
+    blinkRight: blinkRight,
+    gazeX: gazeX,
+    gazeY: gazeY,
+  );
+
+  void setDelivery(String transcript, int nowMs) {
+    _delivery = BacyDelivery.fromTranscript(transcript);
+    _expressionUntil = nowMs + 2100;
+  }
+
+  void clearDelivery() {
+    _delivery = BacyDelivery.neutral;
+    _expressionUntil = 0;
+  }
+
   int _nextBlink = 2900, _blinkStart = -1000, _blinkLength = 170;
   int _lookStart = -1000, _nextLook = 0, _ackStart = -3000;
   int _accentStart = -1000;
@@ -56,17 +101,23 @@ final class BacyPerformance {
 
     // The spectral envelope distinguishes broad articulation families.
     // These are acoustic estimates, with no transcript or forced alignment.
-    final energy = _filters.map((coefficient) {
-      var previous = 0.0, older = 0.0;
-      for (var i = 0; i < _window.length; i++) {
-        final next = _window[i] * _windowWeights[i] +
-            coefficient * previous - older;
-        older = previous;
-        previous = next;
-      }
-      return math.max(0.0,
-        previous * previous + older * older - coefficient * previous * older);
-    }).toList(growable: false);
+    final energy = _filters
+        .map((coefficient) {
+          var previous = 0.0, older = 0.0;
+          for (var i = 0; i < _window.length; i++) {
+            final next =
+                _window[i] * _windowWeights[i] + coefficient * previous - older;
+            older = previous;
+            previous = next;
+          }
+          return math.max(
+            0.0,
+            previous * previous +
+                older * older -
+                coefficient * previous * older,
+          );
+        })
+        .toList(growable: false);
     final low = energy[0] + energy[1];
     final middle = energy[2] + energy[3];
     final upper = energy[4] + energy[5];
@@ -92,8 +143,13 @@ final class BacyPerformance {
     jaw = round = stretch = 0;
   }
 
-  void advance(int nowMs, {required bool listening, required bool thinking,
-      required bool speaking, bool reduceMotion = false}) {
+  void advance(
+    int nowMs, {
+    required bool listening,
+    required bool thinking,
+    required bool speaking,
+    bool reduceMotion = false,
+  }) {
     final dt = (nowMs - _previousMs).clamp(0, 80);
     _previousMs = nowMs;
     if (!speaking) {
@@ -107,7 +163,9 @@ final class BacyPerformance {
     }
 
     if (reduceMotion) {
-      blinkLeft = blinkRight = gazeX = brow = cheek = tilt = nod = breath = 0;
+      blinkLeft = blinkRight = gazeX = gazeY = brow = cheek = tilt = nod =
+          breath = 0;
+      yaw = pitch = neck = sway = smile = squint = 0;
       return;
     }
 
@@ -127,7 +185,8 @@ final class BacyPerformance {
     if (nowMs >= _nextBlink) {
       _blinkStart = nowMs;
       _blinkLength = thinking && _random.nextDouble() < .25
-          ? 230 : 135 + _random.nextInt(50);
+          ? 230
+          : 135 + _random.nextInt(50);
       _nextBlink = nowMs + 2250 + _random.nextInt(4050);
     }
     blinkLeft = _pulse((nowMs - _blinkStart) / _blinkLength);
@@ -136,13 +195,58 @@ final class BacyPerformance {
     final energy = expressiveness.clamp(0.0, 2.0);
     final response = 1 - math.exp(-dt / 160.0);
     final acknowledge = listening && !speaking
-        ? _pulse((nowMs - _ackStart) / 580) : 0.0;
+        ? _pulse((nowMs - _ackStart) / 580)
+        : 0.0;
     final look = !speaking && !listening
-        ? _pulse((nowMs - _lookStart) / 760) : 0.0;
+        ? _pulse((nowMs - _lookStart) / 760)
+        : 0.0;
     final emphasis = speaking ? _pulse((nowMs - _accentStart) / 420) : 0.0;
+    final delivery = speaking && nowMs < _expressionUntil
+        ? _delivery
+        : BacyDelivery.neutral;
+    final amused = delivery == BacyDelivery.amused ? .63 : 0.0;
+    final serious = delivery == BacyDelivery.serious;
+    final concern = delivery == BacyDelivery.concerned ? .37 : 0.0;
+    final question = delivery == BacyDelivery.question ? .38 : 0.0;
+    smile = _mix(smile, (amused + acknowledge * .12) * energy, response);
+    squint = _mix(
+      squint,
+      (amused * .42 + (serious ? .26 : 0)) * energy,
+      response,
+    );
+    gazeY = _mix(gazeY, -look * .46 * energy, response);
+    yaw = _mix(
+      yaw,
+      (_tiltDirection * acknowledge * .082 +
+              _lookDirection * look * .11 -
+              _tiltDirection * emphasis * .033) *
+          energy,
+      response,
+    );
+    pitch = _mix(
+      pitch,
+      (acknowledge * .092 - look * .052 + emphasis * .061) * energy,
+      response,
+    );
+    neck = _mix(
+      neck,
+      (acknowledge * .52 + emphasis * .29 + jaw * .11) * energy,
+      response,
+    );
+    sway = _mix(
+      sway,
+      (_tiltDirection * acknowledge * .023 + _lookDirection * look * .014) *
+          energy,
+      response,
+    );
     gazeX = _mix(gazeX, _lookDirection * look * energy, response);
-    brow = _mix(brow, (acknowledge * .4 + look * .15 + emphasis * .14) * energy, response);
-    cheek = _mix(cheek, acknowledge * .17 * energy, response);
+    brow = _mix(
+      brow,
+      (acknowledge * .4 + look * .15 + emphasis * .14 + concern + question) *
+          energy,
+      response,
+    );
+    cheek = _mix(cheek, (acknowledge * .17 + amused * .41) * energy, response);
     tilt = _mix(tilt, _tiltDirection * acknowledge * .022 * energy, response);
     nod = _mix(nod, (acknowledge * .009 + emphasis * .006) * energy, response);
     breath = math.sin(nowMs / 780.0 + math.sin(nowMs / 2600.0) * .4) * .002;
@@ -151,6 +255,35 @@ final class BacyPerformance {
   static double _unit(double x) => x.clamp(0.0, 1.0);
   static double _mix(double from, double to, double blend) =>
       from + (to - from) * blend;
-  static double _pulse(double phase) =>
-      phase <= 0 || phase >= 1 ? 0 : math.pow(math.sin(math.pi * phase), 2).toDouble();
+  static double _pulse(double phase) => phase <= 0 || phase >= 1
+      ? 0
+      : math.pow(math.sin(math.pi * phase), 2).toDouble();
+}
+
+/// Visual delivery hints extracted locally from the assistant's own words.
+/// These cues neither label the user nor change turn-taking or tool access.
+enum BacyDelivery {
+  neutral,
+  amused,
+  serious,
+  concerned,
+  question;
+
+  static final _laugh = RegExp(
+    r'(^|[^a-z])(ha ha|haha|heh|that got me|that was funny|good one)([^a-z]|$)',
+  );
+  static final _serious = RegExp(
+    r'^(seriously|jokes aside|on a serious note|look,|again\?)',
+  );
+  static final _concern = RegExp(
+    r"^(that sounds (rough|hard|frustrating)|i (hear|understand) you|yeah,? i understand)",
+  );
+
+  static BacyDelivery fromTranscript(String text) {
+    final line = text.trim().toLowerCase();
+    if (_serious.hasMatch(line)) return serious;
+    if (_concern.hasMatch(line)) return concerned;
+    if (_laugh.hasMatch(line)) return amused;
+    return line.endsWith('?') ? question : neutral;
+  }
 }

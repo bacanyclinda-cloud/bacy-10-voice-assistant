@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -17,6 +16,7 @@ import 'package:uuid/uuid.dart';
 import '../controllers/app_ctrl.dart';
 import '../screens/bacy10_memory_screen.dart';
 import '../support/bacy_performance.dart';
+import '../support/bacy_face_surface.dart';
 
 class BacyLivePortrait extends StatefulWidget {
   const BacyLivePortrait({super.key, this.inCall = false});
@@ -37,7 +37,10 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   late final sdk.Session _session = context.read<sdk.Session>();
   late final sdk.Room _room = context.read<AppCtrl>().room;
   late final _memoryCallback = _openMemory;
-  ui.Image? _portrait;
+  ui.Image? _portrait, _mouth;
+  BacyFaceRig _rig = BacyFaceRig.generic;
+  String? _lastDelivery;
+  DateTime? _speakingSince;
   sdk.RemoteAudioTrack? _requestedTrack;
   capture.AudioFrameCapture? _audio;
   StreamSubscription<sdk.AudioFrame>? _frames;
@@ -66,32 +69,81 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
     if (_picking) return;
     _picking = true;
     try {
-      final bytes = await _phone.invokeMethod<Uint8List>(choose ? 'faceChoose' : 'faceRead');
+      final bytes = await _phone.invokeMethod<Uint8List>(
+        choose ? 'faceChoose' : 'faceRead',
+      );
       if (bytes == null || bytes.isEmpty || !mounted) return;
-      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 1080,
-        allowUpscaling: false);
-      final ui.FrameInfo frame;
-      try {
-        frame = await codec.getNextFrame();
-      } finally {
-        codec.dispose();
+      final rig = BacyFaceRig.fromPng(bytes) ?? BacyFaceRig.generic;
+      final image = await _decode(bytes, 1080);
+      final mouthBytes = rig.mouth;
+      ui.Image? mouth;
+      if (mouthBytes != null) {
+        try {
+          mouth = await _decode(mouthBytes, 112);
+        } on Exception {
+          // A damaged optional oral texture must leave the head usable.
+        }
       }
       if (!mounted) {
-        frame.image.dispose();
+        image.dispose();
+        mouth?.dispose();
         return;
       }
       final old = _portrait;
-      setState(() => _portrait = frame.image);
+      final oldMouth = _mouth;
+      setState(() {
+        _portrait = image;
+        _mouth = mouth;
+        _rig = rig;
+      });
       old?.dispose();
+      oldMouth?.dispose();
       if (!_ticker.isActive) _ticker.start();
       if (widget.inCall) _updateAudioTrack();
     } catch (_) {
       if (choose && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open this portrait.')));
+          const SnackBar(content: Text('Could not open this portrait.')),
+        );
       }
     } finally {
       _picking = false;
+    }
+  }
+
+  Future<ui.Image> _decode(Uint8List bytes, int width) async {
+    final codec = await ui.instantiateImageCodec(
+      bytes,
+      targetWidth: width,
+      allowUpscaling: false,
+    );
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
+  }
+
+  void _updateDelivery(bool speaking) {
+    if (!speaking) {
+      _speakingSince = null;
+      _lastDelivery = null;
+      _performance.clearDelivery();
+      return;
+    }
+    final started = _speakingSince ??= DateTime.now();
+    for (final message in _session.messages.reversed) {
+      final content = message.content;
+      if (content is! sdk.AgentTranscript) continue;
+      if (message.timestamp.isBefore(
+        started.subtract(const Duration(milliseconds: 700)),
+      ))
+        return;
+      if (_lastDelivery != content.text) {
+        _lastDelivery = content.text;
+        _performance.setDelivery(content.text, _clock.elapsedMilliseconds);
+      }
+      return;
     }
   }
 
@@ -99,7 +151,9 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
     if (_portrait == null) return;
     final connected = _session.connectionState == sdk.ConnectionState.connected;
     final agent = connected ? _room.agentParticipant : null;
-    _speaking = agent != null && _session.agent.agentState == sdk.AgentState.speaking;
+    _speaking =
+        agent != null && _session.agent.agentState == sdk.AgentState.speaking;
+    _updateDelivery(_speaking);
     if (!_speaking) _performance.clearSpeech();
     sdk.RemoteAudioTrack? next;
     for (final publication in agent?.audioTrackPublications ?? []) {
@@ -122,16 +176,23 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
     _audio = audio;
     try {
       final started = await audio.start(
-        track: track.mediaStreamTrack, rendererId: const Uuid().v4(),
-        sampleRate: 16000, channels: 1, format: sdk.AudioFormat.Int16);
+        track: track.mediaStreamTrack,
+        rendererId: const Uuid().v4(),
+        sampleRate: 16000,
+        channels: 1,
+        format: sdk.AudioFormat.Int16,
+      );
       if (!started || !mounted || !identical(track, _requestedTrack)) {
         await _stopAudio();
         return;
       }
       _frames = audio.frameStream.listen((frame) {
-        if (!_speaking || !identical(track, _requestedTrack) ||
-            frame.channels != 1 || frame.sampleRate != 16000 ||
-            frame.format != sdk.AudioFormat.Int16) return;
+        if (!_speaking ||
+            !identical(track, _requestedTrack) ||
+            frame.channels != 1 ||
+            frame.sampleRate != 16000 ||
+            frame.format != sdk.AudioFormat.Int16)
+          return;
         _performance.acceptAudio(frame.data, _clock.elapsedMilliseconds);
       }, onError: (Object _) => _performance.clearSpeech());
     } catch (_) {
@@ -154,23 +215,31 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   }
 
   void _tick(Duration elapsed) {
-    final ready = widget.inCall &&
+    final ready =
+        widget.inCall &&
         _session.connectionState == sdk.ConnectionState.connected &&
         _room.agentParticipant != null;
-    _performance.advance(_clock.elapsedMilliseconds,
+    _performance.advance(
+      _clock.elapsedMilliseconds,
       listening: ready && (_room.localParticipant?.isSpeaking ?? false),
       thinking: ready && _session.agent.agentState == sdk.AgentState.thinking,
       speaking: ready && _speaking,
-      reduceMotion: _reduceMotion);
+      reduceMotion: _reduceMotion,
+    );
     _repaint.value++;
   }
 
   Future<bool> _openMemory() async {
-    if (!mounted || _memoryOpen || ModalRoute.of(context)?.isCurrent != true) return false;
+    if (!mounted || _memoryOpen || ModalRoute.of(context)?.isCurrent != true)
+      return false;
     _memoryOpen = true;
-    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => const BacyMemoryScreen(),
-    )).whenComplete(() => _memoryOpen = false));
+    unawaited(
+      Navigator.of(context)
+          .push(
+            MaterialPageRoute<void>(builder: (_) => const BacyMemoryScreen()),
+          )
+          .whenComplete(() => _memoryOpen = false),
+    );
     return true;
   }
 
@@ -179,12 +248,14 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
     if (widget.inCall) {
       _room.removeListener(_updateAudioTrack);
       _session.removeListener(_updateAudioTrack);
-      if (identical(bacyOpenMemoryPanel, _memoryCallback)) bacyOpenMemoryPanel = null;
+      if (identical(bacyOpenMemoryPanel, _memoryCallback))
+        bacyOpenMemoryPanel = null;
     }
     _requestedTrack = null;
     unawaited(_audioUpdates.then((_) => _stopAudio()));
     _ticker.dispose();
     _portrait?.dispose();
+    _mouth?.dispose();
     _repaint.dispose();
     super.dispose();
   }
@@ -192,61 +263,103 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   @override
   Widget build(BuildContext context) {
     final photo = _portrait;
-    return ColoredBox(color: Colors.black, child: Stack(fit: StackFit.expand, children: [
-      if (photo == null)
-        Center(child: TextButton.icon(
-          onPressed: () => _readPortrait(choose: true),
-          icon: const Icon(Icons.add_photo_alternate_outlined, color: Colors.white70),
-          label: const Text('Choose portrait', style: TextStyle(color: Colors.white70)),
-        ))
-      else
-        Positioned.fill(child: GestureDetector(
-            onLongPress: () => _readPortrait(choose: true),
-            child: Semantics(
-              image: true, label: 'BACY portrait. Long press to change photo.',
-              child: RepaintBoundary(child: CustomPaint(
-                painter: _BacyPortraitRenderer(photo, _performance, _repaint),
-              )),
+    return ColoredBox(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (photo == null)
+            Center(
+              child: TextButton.icon(
+                onPressed: () => _readPortrait(choose: true),
+                icon: const Icon(
+                  Icons.add_photo_alternate_outlined,
+                  color: Colors.white70,
+                ),
+                label: const Text(
+                  'Choose portrait',
+                  style: TextStyle(color: Colors.white70),
+                ),
+              ),
+            )
+          else
+            Positioned.fill(
+              child: GestureDetector(
+                onLongPress: () => _readPortrait(choose: true),
+                child: Semantics(
+                  image: true,
+                  label: 'BACY portrait. Long press to change photo.',
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _BacyPortraitRenderer(
+                        photo,
+                        _mouth,
+                        _rig,
+                        _performance,
+                        _repaint,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-        )),
-      Positioned(bottom: 0, right: 0, child: IconButton(
-        tooltip: 'Open memory',
-        onPressed: _openMemory,
-        icon: const Icon(Icons.account_tree_outlined, color: Colors.white70),
-      )),
-    ]));
+          Positioned(
+            bottom: 0,
+            right: 0,
+            child: IconButton(
+              tooltip: 'Open memory',
+              onPressed: _openMemory,
+              icon: const Icon(
+                Icons.account_tree_outlined,
+                color: Colors.white70,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
-/// A 2D image mesh with neutral landmarks for the supplied front-facing portrait.
-/// The black canvas and fitted rect keep the neck and shoulders in frame.
+/// Renders a textured frontal surface and the oral detail on the same pose.
 class _BacyPortraitRenderer extends CustomPainter {
-  _BacyPortraitRenderer(this.image, this.face, Listenable frames)
-      : super(repaint: frames);
+  _BacyPortraitRenderer(
+    this.image,
+    this.mouth,
+    this.rig,
+    this.face,
+    Listenable frames,
+  ) : surface = BacyFaceSurface(rig, image.width / image.height),
+      texture = Float32List.fromList([
+        for (var i = 0; i < BacyFaceSurface.uv.length; i++)
+          BacyFaceSurface.uv[i] * (i.isEven ? image.width : image.height),
+      ]),
+      super(repaint: frames);
 
   final ui.Image image;
+  final ui.Image? mouth;
+  final BacyFaceRig rig;
   final BacyPerformance face;
-  static const _columns = 28;
-  static const _rows = 36;
-  static final _texture = <Offset>[
-    for (var y = 0; y <= _rows; y++)
-      for (var x = 0; x <= _columns; x++) Offset(x / _columns, y / _rows),
-  ];
-  static final _indices = Uint16List.fromList([
-    for (var y = 0; y < _rows; y++)
-      for (var x = 0; x < _columns; x++)
-        ..._triangles(y * (_columns + 1) + x),
+  final BacyFaceSurface surface;
+  final Float32List texture;
+  static final _identity = Float64List.fromList([
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
   ]);
-
-  static List<int> _triangles(int i) =>
-      [i, i + 1, i + _columns + 1, i + 1, i + _columns + 2, i + _columns + 1];
-
-  static double _weight(double x, double y, double cx, double cy,
-      double rx, double ry) {
-    final dx = (x - cx) / rx, dy = (y - cy) / ry;
-    final value = math.max(0.0, 1 - dx * dx - dy * dy);
-    return value * value;
-  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -254,44 +367,74 @@ class _BacyPortraitRenderer extends CustomPainter {
     final source = Size(image.width.toDouble(), image.height.toDouble());
     final fitted = applyBoxFit(BoxFit.contain, source, size).destination;
     final rect = Alignment.center.inscribe(fitted, Offset.zero & size);
+    final pose = face.pose;
+    surface.project(pose);
 
-    final vertices = Float32List(_texture.length * 2);
-    final uv = Float32List(_texture.length * 2);
-    var index = 0;
-    for (final p in _texture) {
-      final x = p.dx, y = p.dy;
-      var dx = 0.0, dy = 0.0;
-      final mouth = _weight(x, y, .48, .515, .18, .10);
-      dx += mouth * (x - .48) * (.48 * face.stretch - .37 * face.round);
-      dy += mouth * math.max(y - .507, 0.0) * face.jaw * 1.55;
-      for (final (eye, blink) in [(.37, face.blinkLeft), (.605, face.blinkRight)]) {
-        final lid = _weight(x, y, eye, .331, .11, .048);
-        dy -= (y - .331) * blink * lid * 1.35;
-        dx += lid * face.gazeX * .008;
-        dy -= _weight(x, y, eye, .279, .10, .049) * face.brow * .012;
-        dy -= _weight(x, y, eye, .407, .12, .065) * face.cheek * .012;
-      }
-      final head = _weight(x, y, .49, .32, .46, .57);
-      dx -= (y - .41) * face.tilt * head;
-      dy += ((x - .49) * face.tilt + face.nod) * head;
-      dy -= _weight(x, y, .50, .765, .56, .235) * face.breath;
-      vertices[index] = rect.left + (x + dx) * rect.width;
-      uv[index++] = x * source.width;
-      vertices[index] = rect.top + (y + dy) * rect.height;
-      uv[index++] = y * source.height;
-    }
-
-    final mesh = ui.Vertices.raw(ui.VertexMode.triangles, vertices,
-      textureCoordinates: uv, indices: _indices);
-    final shader = ui.ImageShader(image, TileMode.clamp, TileMode.clamp,
-      Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
-    canvas.drawVertices(mesh, BlendMode.src,
-      Paint()..shader = shader..filterQuality = FilterQuality.medium);
+    canvas.save();
+    canvas.clipRect(rect);
+    canvas.translate(rect.left, rect.top);
+    canvas.scale(rect.width, rect.height);
+    final mesh = ui.Vertices.raw(
+      ui.VertexMode.triangles,
+      surface.vertices,
+      textureCoordinates: texture,
+      indices: BacyFaceSurface.triangles,
+      colors: surface.colors,
+    );
+    final shader = ui.ImageShader(
+      image,
+      TileMode.clamp,
+      TileMode.clamp,
+      _identity,
+    );
+    canvas.drawVertices(mesh, BlendMode.modulate, Paint()..shader = shader);
     mesh.dispose();
     shader.dispose();
+
+    final oralTexture = mouth;
+    if (oralTexture != null && (pose.jaw > .11 || pose.smile > .35)) {
+      final points = surface.aperture(pose);
+      final shape = Path()
+        ..moveTo(points[0].x, points[0].y)
+        ..quadraticBezierTo(
+          points[1].x,
+          points[1].y * 2 - points[0].y,
+          points[2].x,
+          points[2].y,
+        )
+        ..quadraticBezierTo(
+          points[3].x,
+          points[3].y * 2 - points[2].y,
+          points[0].x,
+          points[0].y,
+        )
+        ..close();
+      canvas.save();
+      canvas.clipPath(shape);
+      canvas.drawImageRect(
+        oralTexture,
+        Rect.fromLTWH(
+          0,
+          0,
+          oralTexture.width.toDouble(),
+          oralTexture.height.toDouble(),
+        ),
+        shape.getBounds(),
+        Paint()
+          ..filterQuality = FilterQuality.low
+          ..color = Colors.white.withValues(
+            alpha: ((pose.jaw + pose.smile * .4 - .09) * 4.5).clamp(0.0, 1.0),
+          ),
+      );
+      canvas.restore();
+    }
+    canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _BacyPortraitRenderer oldDelegate) =>
-      oldDelegate.image != image || oldDelegate.face != face;
+      oldDelegate.image != image ||
+      oldDelegate.mouth != mouth ||
+      oldDelegate.rig != rig ||
+      oldDelegate.face != face;
 }
