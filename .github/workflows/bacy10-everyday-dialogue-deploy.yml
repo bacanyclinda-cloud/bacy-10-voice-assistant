@@ -1,4 +1,4 @@
-name: BACY 10 grounded dialogue and verified command results
+name: BACY 10 adaptive personality and live controls
 on:
   push:
     branches: [work/bacy-interface-refresh]
@@ -31,11 +31,12 @@ jobs:
           python tools/bacy10_command_reliability.py source agent
           python tools/bacy10_explicit_chain.py source
           python tools/bacy10_grounded_dialogue.py source
+          python tools/bacy10_adaptive_personality.py source
           cd source/agent
           uv lock --python 3.12
           uv sync --python 3.12 --locked
           uv run --locked python -m compileall -q src
-          for test in test_phone_action_gate.py test_v47_interface.py test_v48_workspace.py test_v49_documents_messages.py test_v50_orb_switch.py test_live_control_repair.py test_noise_repair_config.py test_screen_access_upgrade.py test_advanced_device_upgrade.py test_command_reliability.py test_explicit_chain.py test_grounded_dialogue.py; do
+          for test in test_phone_action_gate.py test_v47_interface.py test_v48_workspace.py test_v49_documents_messages.py test_v50_orb_switch.py test_live_control_repair.py test_noise_repair_config.py test_screen_access_upgrade.py test_advanced_device_upgrade.py test_command_reliability.py test_explicit_chain.py test_grounded_dialogue.py test_adaptive_personality.py; do
             test -f tests/$test
             PYTHONPATH=src uv run --locked python -m unittest discover -s tests -p "$test"
           done
