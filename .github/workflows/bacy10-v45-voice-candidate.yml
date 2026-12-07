@@ -65,16 +65,31 @@ jobs:
           p=Path('android/app/build.gradle')
           s=p.read_text()
           assert s.count('applicationId = "za.co.bacy10.personalassistant"')==1
-          p.write_text(s.replace('applicationId = "za.co.bacy10.personalassistant"','applicationId = "za.co.bacy10.personalassistant.preview499"'))
+          p.write_text(s.replace('applicationId = "za.co.bacy10.personalassistant"','applicationId = "za.co.bacy10.personalassistant.preview501"'))
           p=Path('pubspec.yaml')
           s=p.read_text()
           assert s.count('version: 4.3.0+45')==1
-          p.write_text(s.replace('version: 4.3.0+45','version: 5.0.0+59'))
+          p.write_text(s.replace('version: 4.3.0+45','version: 5.0.1+60'))
           PY
-          flutter build apk --release --target-platform android-arm64
+          flutter build apk --release --target-platform android-arm,android-arm64,android-x64
+      - name: Verify APK signatures, Android manifest and supported architectures
+        working-directory: source/mobile
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/zipalign" -c -v 4 "$apk" >/dev/null
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/bacy-apk-badging.txt"
+          grep -F "package: name='za.co.bacy10.personalassistant.preview501'" "$RUNNER_TEMP/bacy-apk-badging.txt"
+          grep -F "versionName='5.0.1'" "$RUNNER_TEMP/bacy-apk-badging.txt"
+          grep -F "armeabi-v7a" "$RUNNER_TEMP/bacy-apk-badging.txt"
+          grep -F "arm64-v8a" "$RUNNER_TEMP/bacy-apk-badging.txt"
+          grep -F "x86_64" "$RUNNER_TEMP/bacy-apk-badging.txt"
+          grep -F "android.permission.MANAGE_EXTERNAL_STORAGE" "$RUNNER_TEMP/bacy-apk-badging.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: BACY10-V5-energy-ARM64
+          name: BACY10-V501-universal
           path: source/mobile/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 7
           if-no-files-found: error
@@ -127,8 +142,28 @@ jobs:
           working-directory: source/mobile
           script: flutter test integration_test/bacy_android_avatar_test.dart -d emulator-5554 --reporter expanded
 
+  install-release-apk:
+    needs: [validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: BACY10-V501-universal
+          path: apk
+      - run: sudo chmod a+rw /dev/kvm
+      - name: Install the exact signed release APK on Android 35
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: adb install apk/app-release.apk && adb shell pm path za.co.bacy10.personalassistant.preview501 && adb shell monkey -p za.co.bacy10.personalassistant.preview501 -c android.intent.category.LAUNCHER 1
+
   direct-apk:
-    needs: [validate, android-runtime, web]
+    needs: [validate, android-runtime, web, install-release-apk]
     if: github.ref == 'refs/heads/work/bacy-interface-refresh'
     runs-on: ubuntu-latest
     permissions:
@@ -136,7 +171,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: BACY10-V5-energy-ARM64
+          name: BACY10-V501-universal
           path: apk
       - name: Publish direct APK as a clearly labeled test prerelease
         env:
@@ -145,6 +180,6 @@ jobs:
           COMMIT: ${{ github.sha }}
           RUN: ${{ github.run_id }}
         run: |
-          mv apk/app-release.apk BACY10-V5-Energy-Preview.apk
-          sha256sum BACY10-V5-Energy-Preview.apk > SHA256.txt
-          gh release create "bacy10-v5-energy-preview-$RUN" BACY10-V5-Energy-Preview.apk SHA256.txt --target "$COMMIT" --prerelease --title "BACY 10 V5 Energy test preview" --notes "Separate test installation. No private portrait or provider keys bundled. Nuance requires the owner-only service configuration. Not production deployment."
+          mv apk/app-release.apk BACY10-V5.0.1-Universal-Preview.apk
+          sha256sum BACY10-V5.0.1-Universal-Preview.apk > SHA256.txt
+          gh release create "bacy10-v501-universal-preview-$RUN" BACY10-V5.0.1-Universal-Preview.apk SHA256.txt --target "$COMMIT" --prerelease --title "BACY 10 V5.0.1 Universal test preview" --notes "Separate test installation. No private portrait or provider keys bundled. Nuance requires the owner-only service configuration. Not production deployment."
