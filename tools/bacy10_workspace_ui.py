@@ -391,7 +391,7 @@ class _BacyWorkspace extends StatelessWidget {
               ]),
             ),
             const Expanded(child: ColoredBox(
-              color: Color(0xff090a0b),
+              color: Color(0xff101112),
               child: SizedBox.expand(child: BacyLivePortrait()),
             )),
             if (error != null && error.isNotEmpty && !connecting)
@@ -405,7 +405,7 @@ class _BacyWorkspace extends StatelessWidget {
               child: SizedBox(width: double.infinity, child: FilledButton.icon(
                 style: FilledButton.styleFrom(
                   minimumSize: const Size(48, 52),
-                  backgroundColor: const Color(0xffbbc6ff), foregroundColor: const Color(0xff13182d),
+                  backgroundColor: const Color(0xffe4e8ec), foregroundColor: const Color(0xff171a1c),
                   textStyle: const TextStyle(fontFamily: 'Roboto', fontWeight: FontWeight.w600),
                 ),
                 onPressed: connecting ? null : (authorised ? _openVoice : _activate),
@@ -480,7 +480,7 @@ class _BacyWorkspace extends StatelessWidget {
     for old, new in colors.items():
         code = code.replace(f"0xff{old}", f"0xff{new}")
     code = code.replace("primary: Color(0xffbbc6ff), onPrimary: Colors.white",
-                        "primary: Color(0xffbbc6ff), onPrimary: Color(0xff13182d)")
+                        "primary: Color(0xffe4e8ec), onPrimary: Color(0xff171a1c)")
     settings.write_text(code)
     for rel in ("screens/agent_screen.dart", "screens/bacy10_memory_screen.dart",
                 "screens/bacy10_owner_instructions_screen.dart", "screens/bacy10_connections_catalog_screen.dart"):
