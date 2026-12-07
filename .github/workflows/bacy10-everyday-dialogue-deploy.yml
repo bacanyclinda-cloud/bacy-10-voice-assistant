@@ -84,7 +84,7 @@ jobs:
           PY
           lk --project bacy10-replacement agent status --id CA_wS6rCnkzXSK3 --json >"$RUNNER_TEMP/lk-before.json" 2>"$RUNNER_TEMP/lk-before.err"
           echo "Existing agent status verified; no changes to pairing or database."
-      - name: Deploy validated voice command fixes to existing agent only
+      - name: Deploy validated live phone and settings command fixes to existing agent only
         working-directory: source/agent
         env:
           CI: 'true'
