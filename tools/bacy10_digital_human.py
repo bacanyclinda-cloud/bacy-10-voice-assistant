@@ -445,54 +445,18 @@ def apply(root: Path) -> None:
         source = source.replace("../widgets/bacy_live_portrait.dart", "../widgets/bacy_energy.dart")
         source = source.replace("BacyLivePortrait(", "BacyEnergy(")
         path.write_text(source, encoding="utf-8")
-    # Isolated Nuance engine, never automatically starts a billable session.
-    # The upstream Kotlin source directory does not match its declared package.
-    # Derive the Activity namespace from the actual MainActivity declaration.
+    # BACY only: retain native namespace and local controls, omit the paid engine.
     import re
     native_package = re.search(r"^package\s+([\w.]+)\s*$", native.read_text(encoding="utf-8"), re.M)
     if native_package is None:
         raise RuntimeError("MainActivity package declaration missing")
     package_name = native_package.group(1)
-    nuance_source = (FILES / "BacyNuanceActivity.kt").read_text(encoding="utf-8")
-    nuance_source = re.sub(r"^package\s+[\w.]+\s*$", "package " + package_name, nuance_source, count=1, flags=re.M)
-    (native.parent / "BacyNuanceActivity.kt").write_text(nuance_source, encoding="utf-8")
-    copyfile(FILES / "bacy_nuance_bridge.dart", lib / "support" / "bacy_nuance_bridge.dart")
     manifest = mobile / "android/app/src/main/AndroidManifest.xml"
-    xml = manifest.read_text(encoding="utf-8")
-    xml = once(xml, "</application>", f'<activity android:name="{package_name}.BacyNuanceActivity" android:exported="false" />\n    </application>')
-    manifest.write_text(xml, encoding="utf-8")
-    code = native.read_text(encoding="utf-8")
-    code = once(code, "        super.configureFlutterEngine(flutterEngine)\n", "        super.configureFlutterEngine(flutterEngine)\n        BacyNuanceActivity.ownerBridge = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, \"bacy10/nuance_owner\")\n")
-    code = once(code, '                                "app_permissions" -> {', '''                                "nuance_live" -> {
-                                    startActivity(android.content.Intent(this, BacyNuanceActivity::class.java))
-                                    "Opened the private Nuance Live page."
-                                }
-                                "app_permissions" -> {''')
-    native.write_text(code, encoding="utf-8")
     home = lib / "screens/welcome_screen.dart"
     code = home.read_text(encoding="utf-8")
-    code = "import 'package:flutter/services.dart' as bacy_services;\nimport '../support/bacy_nuance_bridge.dart';\n" + code
-    code = once(code, "const Text('BACY 10', style:", "const Text('BACY / 10', style:")
-    code = once(code, "            const Expanded(child: ColoredBox(", '''            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(children: [
-                const Expanded(child: Text('BACY Original', style: TextStyle(
-                  fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xff81ecd2)))),
-                OutlinedButton(onPressed: connecting ? null : () async {
-                  try {
-                    BacyNuanceBridge.install();
-                    await const bacy_services.MethodChannel('bacy10/phone')
-                      .invokeMethod<String>('deviceAction', {'action': 'nuance_live'});
-                  } catch (_) {
-                    if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(
-                      const SnackBar(content: Text('Could not open Nuance Live.')));
-                  }
-                }, child: const Text('Nuance Live')),
-              ]),
-            ),
-            const Expanded(child: ColoredBox(''')
-    code = code.replace("0xff101112", "0xff0b1415").replace("0xffe4e8ec","0xff81ecd2").replace("0xff171a1c","0xff122c27")
-    home.write_text(code, encoding="utf-8")
+    code = code.replace("const Text('BACY 10', style:", "const Text('BACY 10', style:")
+    code = code.replace("0xff101112", "0xff111418").replace("0xffe4e8ec","0xffe6e9ed").replace("0xff171a1c","0xff1b2026")
+    home.write_text(code,encoding="utf-8")
     controls = lib / "widgets/control_bar.dart"
     controls.write_text(controls.read_text(encoding="utf-8").replace("'Avatar' : 'Text'", "'Energy' : 'Text'"), encoding="utf-8")
     ctrl = lib / "controllers/app_ctrl.dart"
@@ -536,16 +500,7 @@ def apply(root: Path) -> None:
     # permissions and tool review stay attached to the original MainActivity.
     copyfile(FILES / "bacy_phone_command.dart", lib / "support" / "bacy_phone_command.dart")
     copyfile(FILES / "bacy_engine_shell.dart", lib / "support" / "bacy_engine_shell.dart")
-    embedded = (FILES / "BacyEmbeddedNuance.kt").read_text(encoding="utf-8")
-    embedded = re.sub(r"^package\s+[\w.]+\s*$", "package " + package_name, embedded, count=1, flags=re.M)
-    (native.parent / "BacyEmbeddedNuance.kt").write_text(embedded,encoding="utf-8")
     code = native.read_text(encoding="utf-8")
-    code = once(code,'        super.configureFlutterEngine(flutterEngine)\n','''        super.configureFlutterEngine(flutterEngine)
-        flutterEngine.platformViewsController.registry.registerViewFactory("bacy10/embedded_nuance", BacyEmbeddedFactory(this))
-''')
-    code = once(code,'        super.onRequestPermissionsResult(requestCode, permissions, grantResults)\n','''        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        BacyEmbeddedNuance.permissionResult(requestCode)
-''')
     code = once(code,"    private val bacyFolderRequest = 8234",'''    private var bacyVoiceResult: MethodChannel.Result? = null
     private val bacyFolderRequest = 8234''')
     code = once(code,"        super.onActivityResult(requestCode, resultCode, data)",'''        super.onActivityResult(requestCode, resultCode, data)
@@ -730,10 +685,6 @@ def apply(root: Path) -> None:
     home=lib/"screens/welcome_screen.dart"
     code=home.read_text(encoding="utf-8")
     code=code.replace("    if (available) await _openVoice();","    // The owner chooses when to start the original engine.")
-    start=code.index("            Padding(\n              padding: const EdgeInsets.symmetric(horizontal: 20),\n              child: Row(children: [\n                const Expanded(child: Text('BACY Original'")
-    end=code.index("            const Expanded(child: ColoredBox(",start)
-    code=code[:start]+code[end:]
-    code=code.replace("import 'package:flutter/services.dart' as bacy_services;\nimport '../support/bacy_nuance_bridge.dart';\n","")
     home.write_text(code,encoding="utf-8")
 
 
