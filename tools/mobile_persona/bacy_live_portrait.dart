@@ -283,8 +283,15 @@ class _BacyLivePortraitState extends State<BacyLivePortrait>
   @override
   Widget build(BuildContext context) {
     final photo = _portrait;
-    return ColoredBox(
-      color: const Color(0xff2b1b15),
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment(-.35, -.42),
+          radius: 1.12,
+          colors: [Color(0xff61483b), Color(0xff49332a), Color(0xff2b1b15)],
+          stops: [0, .54, 1],
+        ),
+      ),
       child: Stack(
         fit: StackFit.expand,
         children: [
