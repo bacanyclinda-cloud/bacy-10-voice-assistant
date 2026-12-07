@@ -1,4 +1,6 @@
 """Install the private portrait renderer and South African speech profile."""
+import base64
+import json
 from pathlib import Path
 from shutil import copyfile
 
@@ -26,9 +28,115 @@ def rewrite(path, updates):
     path.write_text(source, encoding="utf-8")
 
 
+def apply_bacy_visual_theme(lib: Path) -> None:
+    app = lib / "app.dart"
+    code = app.read_text(encoding="utf-8")
+    start = code.index("  ThemeData buildTheme(")
+    stop = code.index("  @override", start)
+    theme = """  ThemeData buildTheme({required bool isLight}) {
+    final scheme = isLight
+      ? const ColorScheme.light(primary: Color(0xff75462e),
+          secondary: Color(0xff6d5849), surface: Color(0xfff7f2ea),
+          onSurface: Color(0xff221f1c), outline: Color(0xff877b70))
+      : const ColorScheme.dark(primary: Color(0xfff1ddc2),
+          onPrimary: Color(0xff261f19), secondary: Color(0xffdcab81),
+          surface: Color(0xff171614), onSurface: Color(0xfff8f0e5),
+          outline: Color(0xff91857a), error: Color(0xfff0a597));
+    final raised = isLight ? const Color(0xffefe8df) : const Color(0xff23201d);
+    final panelBorder = BorderSide(color: scheme.outline.withValues(alpha: .30));
+    final rounded = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(18), side: panelBorder);
+    final field = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12), borderSide: panelBorder);
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: scheme.surface,
+      canvasColor: scheme.surface,
+      cardTheme: CardThemeData(color: raised, elevation: 0, shape: rounded),
+      appBarTheme: AppBarTheme(
+        backgroundColor: scheme.surface, foregroundColor: scheme.onSurface,
+        elevation: 0, scrolledUnderElevation: 0, centerTitle: false,
+        titleTextStyle: TextStyle(color: scheme.onSurface,
+          fontWeight: FontWeight.w700, fontSize: 22)),
+      dialogTheme: DialogThemeData(backgroundColor: raised, shape: rounded),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: scheme.surface,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        border: field, enabledBorder: field,
+        focusedBorder: field.copyWith(borderSide: BorderSide(color: scheme.primary, width: 1.5)),
+        labelStyle: TextStyle(color: scheme.onSurface.withValues(alpha: .80))),
+      dividerTheme: DividerThemeData(color: panelBorder.color, thickness: 1),
+      listTileTheme: ListTileThemeData(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+        iconColor: scheme.secondary, textColor: scheme.onSurface),
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+        minimumSize: const Size(48, 48), shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12)),
+        textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14))),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48), side: panelBorder,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      textTheme: const TextTheme(
+        headlineSmall: TextStyle(fontWeight: FontWeight.w700, fontSize: 24, height: 1.17),
+        bodyMedium: TextStyle(fontSize: 15, height: 1.4),
+        labelLarge: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, height: 1.2)),
+    );
+  }
+
+"""
+    code = code[:start] + theme + code[stop:]
+    code = "".join(line for line in code.splitlines(keepends=True)
+                   if not line.startswith("import 'ui/color_pallette.dart'"))
+    app.write_text(code, encoding="utf-8")
+
+    colors = {
+        "0xff0a1019": "0xff171614", "0xff121b26": "0xff171614",
+        "0xff17212d": "0xff23201d", "0xffabbfcc": "0xffd2c3b4",
+        "0xffbee7fc": "0xffe2b489", "0xffa9b6c3": "0xffc9bbac",
+        "0xff324454": "0xff514740", "0xffc7dde9": "0xffe6d2bf",
+        "0xff161b1a": "0xff23201d", "0xffc8d3d0": "0xffe6d2bf",
+        "0xffb9cac4": "0xffc9bbac",
+    }
+    import re
+    for rel in ("screens/bacy10_provider_settings_screen.dart",
+                "screens/bacy10_owner_instructions_screen.dart",
+                "screens/bacy10_connections_catalog_screen.dart",
+                "screens/bacy10_memory_screen.dart",
+                "screens/welcome_screen.dart"):
+        path = lib / rel
+        text = path.read_text(encoding="utf-8")
+        text = re.sub(r"0x[fF]{2}[0-9a-fA-F]{6}",
+                      lambda match: colors.get(match[0].lower(), match[0]), text)
+        if rel.endswith("provider_settings_screen.dart"):
+            text = once(text, "BACY-10 · AI Providers", "Settings")
+            text = once(text, "      _note('Your keys are encrypted", """      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 5, 4, 18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Make BACY yours', style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 5),
+          const Text('Voice, connections and private access'),
+        ]),
+      ),
+      _note('Your keys are encrypted""")
+            text = once(text, "SAVE PROVIDERS & CONNECTION", "Save settings")
+        path.write_text(text, encoding="utf-8")
+
+
 def apply(root: Path) -> None:
     mobile = root / "mobile"
     lib = mobile / "lib"
+    # This file contains only the public BACY brand mark, never a portrait.
+    icons = json.loads((FILES / "bacy_launcher_icons.json").read_text())
+    expected = {"mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"}
+    if set(icons) != expected:
+        raise ValueError("Incomplete Android launcher artwork")
+    for density, encoded in icons.items():
+        raw = base64.b64decode(encoded, validate=True)
+        if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("Invalid Android launcher artwork")
+        icon = mobile / "android/app/src/main/res" / f"mipmap-{density}" / "ic_launcher.png"
+        icon.write_bytes(raw)
     for name, destination in (
         ("bacy_live_portrait.dart", lib / "widgets"),
         ("bacy_performance.dart", lib / "support"),
@@ -162,6 +270,8 @@ def apply(root: Path) -> None:
     }
     private fun bacyReadFaceFile(): java.io.File {"""),
     ])
+
+    apply_bacy_visual_theme(lib)
 
     for name in ("agent.py", "prompts.py"):
         path = root / "agent/src" / name
