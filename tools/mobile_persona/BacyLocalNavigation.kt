@@ -1,7 +1,7 @@
 package com.livekit.example.VoiceAssistantFlutter
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityService.AccessibilityButtonCallback
+import android.accessibilityservice.AccessibilityButtonController.AccessibilityButtonCallback
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Intent
