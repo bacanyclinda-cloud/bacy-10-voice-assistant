@@ -1,0 +1,57 @@
+name: Install the exact Orbit 4.0.3 APK on Android
+on:
+  push:
+    branches: [work/bacy-orbit-surface]
+    paths: ['.github/workflows/bacy10-orbit-install-test.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  android-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: '16213189278'
+          run-id: '48158068454'
+          github-token: ${{ github.token }}
+          path: orbit-artifact
+          skip-decompress: true
+      - name: Verify APK bytes and inspect compatibility
+        run: |
+          set -euo pipefail
+          apk=orbit-artifact/BACY-Orbit-4.0.3.apk
+          echo 'f5db14be64f3a2a2fb51ecbb37587d2d8b747e42c26979dbc782a951b69ea0ac  orbit-artifact/BACY-Orbit-4.0.3.apk' | sha256sum -c -
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          "$signer" verify --print-certs "$apk"
+          "${signer%/*}/aapt" dump badging "$apk" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:)'
+          if ! "${signer%/*}/zipalign" -c -P 16 4 "$apk"; then
+            echo "::warning::APK does not pass the 16 KiB zip alignment check."
+          fi
+      - name: Boot Android and test a fresh install
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          img='system-images;android-35;google_apis;x86_64'
+          sdkmanager --install emulator platform-tools "$img"
+          echo no | avdmanager create avd --force --name orbit_ci --package "$img"
+          emulator -avd orbit_ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >/tmp/orbit-emulator.log 2>&1 &
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          if ! timeout 240 bash -c 'adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'; then
+            tail -60 /tmp/orbit-emulator.log
+            exit 1
+          fi
+          adb shell getprop ro.build.version.release
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getconf PAGE_SIZE
+          if ! adb install orbit-artifact/BACY-Orbit-4.0.3.apk; then
+            adb logcat -d -s PackageInstaller PackageInstallerSession PackageManager installd | tail -100 || true
+            exit 1
+          fi
+          adb shell pm path za.co.bacy10.personalassistant.orbit
+          adb shell monkey -p za.co.bacy10.personalassistant.orbit -c android.intent.category.LAUNCHER 1
+          sleep 6
+          adb shell pidof za.co.bacy10.personalassistant.orbit
