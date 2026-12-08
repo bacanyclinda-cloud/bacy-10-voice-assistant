@@ -142,3 +142,20 @@ def apply(root: Path) -> None:
 
 """ + anchor, 1)
     memory.write_text(text, encoding="utf-8")
+
+    # llama_flutter_android requires Android API 26. Do not force the
+    # manifest merger to accept unsupported Android API 24 devices.
+    gradle_candidates = [mobile / "android" / "app" / name
+                         for name in ("build.gradle.kts", "build.gradle")]
+    gradle = next((p for p in gradle_candidates if p.is_file()), None)
+    if gradle is None:
+        raise RuntimeError("Android Gradle application configuration missing")
+    text = gradle.read_text(encoding="utf-8")
+    text, count = re.subn(
+        r"(?m)^(\s*)minSdk(?:Version)?\s*(?:=\s*)?(?:flutter\.minSdkVersion|\d+)\s*$",
+        lambda match: match.group(1) + ("minSdk = 26" if gradle.suffix == ".kts" else "minSdkVersion 26"),
+        text,
+    )
+    if count != 1:
+        raise RuntimeError("Android minSdk anchor changed")
+    gradle.write_text(text, encoding="utf-8")
