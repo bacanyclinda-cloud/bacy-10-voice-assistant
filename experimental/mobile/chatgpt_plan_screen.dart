@@ -193,7 +193,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
     if(!mounted)return;
     if(action=='file')await _pickFile();
     if(action=='build')await _checkBuild();
-    if(action=='plugin')bacyOpen(context,const BacyPluginSettings());
+    if(action=='plugin')bacyOpen(context,const BacyAppDirectory());
     if(action=='settings')await _settings();
   }
   Future<void> _settings() async {
@@ -332,7 +332,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       if(connected)IconButton(tooltip:'New conversation',onPressed:_busy?null:_newConversation,icon:const Icon(Icons.add_comment_outlined)),
       PopupMenuButton<String>(onSelected:(action){
         if(action=='settings')unawaited(_settings());
-        if(action=='plugins')bacyOpen(context,const BacyPluginSettings());
+        if(action=='plugins')bacyOpen(context,const BacyAppDirectory());
         if(action=='disconnect')unawaited(_disconnect());
       },itemBuilder:(_)=>[
         if(connected)const PopupMenuItem(value:'settings',child:Text('Conversation settings')),
