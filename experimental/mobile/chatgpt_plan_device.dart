@@ -1,0 +1,123 @@
+// Private owner-only prototype. Credentials stay on the phone.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'chatgpt_plan_login.dart';
+import 'chatgpt_oidc_validation.dart';
+import 'chatgpt_plan_screen.dart';
+
+class ChatGptPlanDevice {
+  static const _storage = FlutterSecureStorage();
+  static const _hostKey = 'bacy_chatgpt_host_v1';
+  static const _registrationKey = 'bacy_chatgpt_registration_v1';
+  static const _grantKey = 'bacy_chatgpt_grant_v1';
+  final _login = ChatGptPlanLogin();
+  String? _historyKey;
+
+  Future<String> _hostId() async {
+    final saved = await _storage.read(key: _hostKey);
+    if (saved != null) return saved;
+    final random = Random.secure();
+    final bytes = List.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final host = 'urn:uuid:${hex.substring(0,8)}-${hex.substring(8,12)}-${hex.substring(12,16)}-${hex.substring(16,20)}-${hex.substring(20)}';
+    await _storage.write(key: _hostKey, value: host);
+    return host;
+  }
+
+  Future<Map<String, dynamic>> authorize() async {
+    final raw = await _storage.read(key: _registrationKey);
+    final old = raw == null ? null : jsonDecode(raw) as Map<String, dynamic>;
+    final oldClient = old?['client_id'] as String?;
+    final oldSubject = old?['sub'] as String?;
+    if ((oldClient == null) != (oldSubject == null)) {
+      throw StateError('Stored registration incomplete.');
+    }
+    String? verifiedSubject;
+    final grant = await _login.signIn(
+      stableHostId: await _hostId(), savedClientId: oldClient,
+      openSystemBrowser: (uri) async {
+        if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+          throw StateError('Could not open system browser.');
+        }
+      },
+      sha256: (bytes) => sha256.convert(bytes).bytes,
+      validateIdentity: (token, client, nonce) async {
+        verifiedSubject = await ChatGptOidcValidation.verify(
+          token: token, clientId: client, nonce: nonce, expectedSubject: oldSubject);
+      },
+      persistSecurely: (tokens) async {
+        final subject = verifiedSubject;
+        if (subject == null) throw StateError('Account not verified.');
+        final client = tokens['client_id'] as String;
+        await _storage.write(key: _registrationKey,
+          value: jsonEncode({'client_id': client, 'sub': subject}));
+        await _storage.write(key: _grantKey, value: jsonEncode(tokens));
+        _historyKey = 'bacy_chatgpt_history_v1_' +
+          sha256.convert(utf8.encode(jsonEncode([client, subject]))).toString();
+      },
+    );
+    return grant;
+  }
+
+  Future<List<Map<String, String>>> loadHistory() async {
+    final key = _historyKey;
+    if (key == null) throw StateError('Account is not authorized.');
+    final raw = await _storage.read(key: key);
+    if (raw == null) return [];
+    return (jsonDecode(raw) as List).map((m) => Map<String,String>.from(m as Map)).toList();
+  }
+
+  Future<void> saveHistory(List<Map<String, String>> history) async {
+    final key = _historyKey;
+    if (key == null) throw StateError('Account is not authorized.');
+    await _storage.write(key: key, value: jsonEncode(history));
+  }
+
+  Future<void> disconnect() async {
+    _historyKey = null;
+    final raw = await _storage.read(key: _grantKey);
+    final http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    try {
+      if (raw == null) return;
+      final grant = jsonDecode(raw) as Map;
+      final token = grant['refresh_token'];
+      if (token is! String || token.isEmpty) {
+        throw StateError('Remote revocation not confirmed.');
+      }
+      final discovery = await http.getUrl(Uri.https('auth.openai.com', '/.well-known/openid-configuration'));
+      discovery.followRedirects = false;
+      final response = await discovery.close().timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) throw StateError('Revocation discovery failed.');
+      final metadata = jsonDecode(await response.transform(utf8.decoder).join()
+        .timeout(const Duration(seconds: 20))) as Map;
+      final endpoint = Uri.parse(metadata['revocation_endpoint'] as String);
+      if (metadata['issuer'] != 'https://auth.openai.com' ||
+          endpoint.scheme != 'https' || endpoint.host != 'auth.openai.com' ||
+          endpoint.port != 443 || endpoint.userInfo.isNotEmpty ||
+          endpoint.hasFragment || endpoint.hasQuery) {
+        throw StateError('Untrusted revocation endpoint.');
+      }
+      final request = await http.postUrl(endpoint);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.contentTypeHeader, 'application/x-www-form-urlencoded');
+      request.write(Uri(queryParameters: {'token': token,
+        'token_type_hint': 'refresh_token', 'client_id': grant['client_id'] as String}).query);
+      final revoked = await request.close().timeout(const Duration(seconds: 20));
+      if (revoked.statusCode != 200) throw StateError('Remote revocation not confirmed.');
+    } finally {
+      http.close(force: true);
+      await _storage.delete(key: _grantKey);
+    }
+  }
+
+  Widget screen({required String instructions}) => ChatGptPlanScreen(
+    authorize: authorize, disconnect: disconnect, loadHistory: loadHistory,
+    saveHistory: saveHistory, instructions: instructions);
+}
