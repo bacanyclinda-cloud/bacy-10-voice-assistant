@@ -55,7 +55,9 @@ jobs:
         run: flutter test test/bacy_design_test.dart
       - name: Build APK
         working-directory: source/mobile
-        run: flutter build apk --release
+        env:
+          BACY_GOOGLE_SERVER_CLIENT_ID: ${{ vars.BACY_GOOGLE_SERVER_CLIENT_ID }}
+        run: flutter build apk --release --dart-define=BACY_GOOGLE_SERVER_CLIENT_ID="$BACY_GOOGLE_SERVER_CLIENT_ID"
       - uses: actions/upload-artifact@v4
         with:
           name: BACY10-COMPLETE-OFFLINE-ANDROID

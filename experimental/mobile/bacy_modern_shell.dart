@@ -1,4 +1,6 @@
 import 'bacy_plugin_oauth.dart';
+import 'bacy_google_screen.dart';
+import 'bacy_phone_media.dart';
 import 'bacy_tasks.dart';
 import 'bacy_creation_screen.dart';
 import 'dart:convert';
@@ -104,6 +106,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
     (title:'Offline',note:'Chat without internet',icon:Icons.cloud_off_outlined,page:const BacyOfflineScreen()),
     (title:'Create',note:'Images, videos and files',icon:Icons.draw_outlined,page:const BacyCreationScreen()),
     (title:'Files',note:'Upload and analyse',icon:Icons.folder_open_outlined,page:chatPage(attach:true)),
+    (title:'Phone files',note:'Photos, videos and documents',icon:Icons.photo_library_outlined,page:const BacyPhoneMedia()),
     (title:'Apps',note:'Connect your accounts',icon:Icons.extension_outlined,page:const BacyAppDirectory()),
     (title:'Memory',note:'What BACY remembers',icon:Icons.hub_outlined,page:legacyPage(const BacyMemoryScreen())),
     (title:'Tasks',note:'Your to-do list',icon:Icons.checklist_rounded,page:const BacyTasksScreen()),
@@ -294,7 +297,10 @@ class _BacyAppDirectoryState extends State<BacyAppDirectory> {
       ListTile(leading:const Icon(Icons.hub_outlined),title:const Text('BACY build monitoring'),
         subtitle:const Text('Public project status · no account required'),
         trailing:TextButton(onPressed:()=>bacyOpen(context,const BacyPluginSettings()),child:const Text('Set up'))),
-      for(final app in BacyPluginProvider.catalog)
+      ListTile(leading:const Icon(Icons.account_circle_outlined),title:const Text('Google'),subtitle:const Text('Gmail, Drive, Calendar, Contacts, Photos, YouTube'),trailing:const Icon(Icons.chevron_right),onTap:()=>bacyOpen(context,const BacyGoogleScreen())),
+      ListTile(leading:const Icon(Icons.photo_library_outlined),title:const Text('Phone files'),subtitle:const Text('Open photos, videos and documents'),onTap:()=>bacyOpen(context,const BacyPhoneMedia())),
+      ListTile(leading:const Icon(Icons.chat_outlined),title:const Text('WhatsApp'),subtitle:const Text('Personal linked-device integration not available yet')),
+      for(final app in BacyPluginProvider.catalog.where((a)=>!['Gmail','Google Drive','Google Calendar','Google Contacts'].contains(a.name)))
         ListTile(leading:CircleAvatar(child:Text(app.name.substring(0,1))),title:Text(app.name),
           subtitle:Text(app.description+(!app.loginSupported?' · Setup required':_saved?' · Authorisation saved':' · Browser sign-in')),
           trailing:app.loginSupported?TextButton(onPressed:_busy||_loading?null:(_saved?_disconnect:_connect),child:Text(_saved?'Disconnect':'Connect')):

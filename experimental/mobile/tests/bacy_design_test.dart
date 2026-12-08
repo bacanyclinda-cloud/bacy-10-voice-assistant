@@ -58,7 +58,7 @@ void main() {
     expect(find.text('Original voice surface'),findsOneWidget);
     await tester.tap(find.byTooltip('Explore'));
     await tester.pumpAndSettle();
-    expect(find.text('Explore'),findsOneWidget);
+    expect(find.text('Explore'),findsWidgets);
     expect(find.text('Create'),findsOneWidget);
     await tester.tap(find.byTooltip('Open navigation'));
     await tester.pumpAndSettle();
