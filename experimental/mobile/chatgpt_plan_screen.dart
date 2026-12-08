@@ -34,7 +34,7 @@ class ChatGptPlanScreen extends StatefulWidget {
     required this.loadHistory,required this.saveHistory,required this.instructions,
     required this.memoryContext,required this.syncTurn,required this.loadArchives,
     required this.archiveHistory,required this.personalisedInstructions,
-    this.startNew=false,this.startSearch=false,this.startAttach=false,this.draft=''});
+    this.startNew=false,this.startSearch=false,this.startAttach=false,this.draft='',this.chooseBrain});
   final Future<Map<String,dynamic>> Function() authorize;
   final Future<void> Function() disconnect;
   final Future<List<Map<String,String>>> Function() loadHistory;
@@ -47,6 +47,7 @@ class ChatGptPlanScreen extends StatefulWidget {
   final Future<String> Function() personalisedInstructions;
   final bool startNew,startSearch,startAttach;
   final String draft;
+  final VoidCallback? chooseBrain;
   @override
   State<ChatGptPlanScreen> createState()=>_ChatGptPlanScreenState();
 }
@@ -337,28 +338,24 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
           ]),
         ]))));
   }
-  Widget _emptyPresence({required bool connected}) => LayoutBuilder(
-    builder: (context, constraints) {
-      final dimension = (constraints.maxHeight * (connected ? .62 : .50))
-        .clamp(90.0, (constraints.maxWidth - 32).clamp(90.0, 440.0)).toDouble();
-      return Center(child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox(width: dimension, height: 90, child: BacyPresence(animate:_listening,active:_listening,energy:_micEnergy)),
+  Widget _emptyPresence({required bool connected}) => Center(
+    child: SingleChildScrollView(padding: const EdgeInsets.all(24),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const BacyWordmark(),
+        const SizedBox(height: 18),
+        Text('Ask anything', textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.headlineMedium),
+        if (!connected) ...[
           const SizedBox(height: 8),
-          Text('How can I help?', textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.headlineSmall),
-          if (!connected) ...[
-            const SizedBox(height: 12),
-            Text('Sign in to start an online conversation. Your draft stays here until you send it.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            const SizedBox(height: 18),
-            FilledButton(onPressed: _busy ? null : _connect, child: const Text('Continue with ChatGPT')),
-          ],
-        ]),
-      ));
-    });
+          const Text('Use ChatGPT online or choose an offline brain.',
+            textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          OutlinedButton(onPressed: _busy ? null : _connect,
+            child: const Text('Connect ChatGPT')),
+        ],
+      ]),
+    ),
+  );
   @override
   Widget build(BuildContext context){
     final colors=Theme.of(context).colorScheme;
@@ -367,10 +364,15 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
     final displayed=[..._history,
       if(_pending!=null){'role':'user','content':_pending!},
       if(_partial.isNotEmpty){'role':'assistant','content':_partial}];
-    return Scaffold(appBar:AppBar(title:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      const Text('BACY 10'),if(connected)Text(_autoModel?'Automatic intelligence':'${_models.firstWhere((m)=>m['slug']==_model,orElse:()=>{'display_name':'OpenAI'})['display_name']??'OpenAI'}',
-        style:Theme.of(context).textTheme.labelSmall?.copyWith(color:colors.onSurfaceVariant)),
-    ]),actions:[
+    final shownTitle=widget.chooseBrain == null && displayed.isEmpty
+      ? 'Chat' : _title(_history);
+    return Scaffold(appBar:AppBar(title:Text(
+      shownTitle == 'Conversation' ? 'Chat' : shownTitle,
+      maxLines:1,overflow:TextOverflow.ellipsis),
+      actions:[
+      if(widget.chooseBrain != null)
+        IconButton(tooltip:'Choose a brain',onPressed:_busy||_listening?null:widget.chooseBrain,
+          icon:const Icon(Icons.psychology_outlined)),
       if(connected)IconButton(tooltip:'Search conversations',onPressed:_busy?null:_search,icon:const Icon(Icons.search_rounded)),
       if(connected)IconButton(tooltip:'New conversation',onPressed:_busy?null:_newConversation,icon:const Icon(Icons.add_comment_outlined)),
       PopupMenuButton<String>(onSelected:(action){
@@ -393,7 +395,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
             return _bubble(m['content']??'',m['role']=='user',streaming:_partial.isNotEmpty&&index==displayed.length-1);
           }),
       ))),
-      if(connected||widget.draft.isNotEmpty)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),child:Padding(
+      Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),child:Padding(
         padding:const EdgeInsets.fromLTRB(12,4,12,10),child:Container(
           decoration:BoxDecoration(color:colors.surfaceContainer,borderRadius:BorderRadius.circular(25),
             border:Border.all(color:colors.outlineVariant.withValues(alpha:.45))),

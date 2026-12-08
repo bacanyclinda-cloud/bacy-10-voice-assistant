@@ -1,7 +1,7 @@
 name: BACY-10 ChatGPT Android test
 on:
   push:
-    branches: [feature/chatgpt-plan-integration]
+    branches: [feature/chatgpt-plan-integration, work/bacy-ui-rebuild]
     paths:
       - 'experimental/mobile/**'
       - 'tools/bacy10_chatgpt_plan_upgrade.py'
@@ -14,11 +14,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: bacy10-chatgpt-test
+  group: bacy10-chatgpt-test-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   android:
-    if: github.ref == 'refs/heads/feature/chatgpt-plan-integration'
+    if: github.ref == 'refs/heads/feature/chatgpt-plan-integration' || github.ref == 'refs/heads/work/bacy-ui-rebuild'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:llama_flutter_android/llama_flutter_android.dart';
 import 'package:path_provider/path_provider.dart';
-import 'bacy_presence.dart';
 import 'bacy_long_memory.dart';
 import '../support/bacy10_memory.dart';
 import 'chatgpt_plan_voice.dart';
@@ -17,8 +16,9 @@ import 'bacy_offline_guard.dart';
 import 'package:file_picker/file_picker.dart';
 
 class BacyOfflineScreen extends StatefulWidget {
-  const BacyOfflineScreen({super.key,this.draft=''});
+  const BacyOfflineScreen({super.key,this.draft='',this.startBrain});
   final String draft;
+  final String? startBrain;
   @override
   State<BacyOfflineScreen> createState() => _BacyOfflineScreenState();
 }
@@ -67,6 +67,20 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         _status=_recovering?'Last offline operation was interrupted. Choose a brain to retry manually.':(installed?'Opening offline mode…':'Preparing the included model…');});
     }catch(_){if(mounted)setState(()=>_status='Could not read offline storage.');}
     finally{if(mounted)setState(()=>_loading=false);}
+    if(mounted && _model!=null && widget.startBrain!=null){
+      if(widget.startBrain=='choose'){
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if(mounted) unawaited(_chooseBrain());
+        });
+      }else if(widget.startBrain=='gemma'&&!await _gemma.installed()){
+        if(mounted) WidgetsBinding.instance.addPostFrameCallback((_) {
+          if(mounted) unawaited(_chooseBrain());
+        });
+      }else if(mounted){
+        await _chooseBrain(widget.startBrain);
+      }
+      return;
+    }
     if(mounted&&_model!=null&&!_recovering){
       final advanced=await _storage.read(key:'bacy_preferred_local_model');
       if(!mounted)return;
@@ -143,15 +157,15 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
     }finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
     if(fallback&&mounted){if(_installed){await _open();}else{await _install();}}
   }
-  Future<void> _chooseBrain()async{
+  Future<void> _chooseBrain([String? initial])async{
     if(_busy||_recording)return;
     final installed=await _gemma.installed();
     if(!mounted)return;
-    final choice=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Padding(
+    final choice=initial??await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Padding(
       padding:const EdgeInsets.all(16),child:Column(mainAxisSize:MainAxisSize.min,children:[
-        Text('Offline intelligence',style:Theme.of(ctx).textTheme.titleLarge),
-        ListTile(title:const Text('Fast · Qwen 1.5B'),subtitle:const Text('Included with BACY'),onTap:()=>Navigator.pop(ctx,'qwen')),
-        ListTile(title:const Text('Smart · Gemma 4 E4B'),subtitle:Text(installed?'Model saved on your phone':'3.66 GB model · one-time setup'),onTap:()=>Navigator.pop(ctx,installed?'gemma':'download')),
+        Text('Choose an offline brain',style:Theme.of(ctx).textTheme.titleLarge),
+        ListTile(title:const Text('Offline Fast · Qwen'),subtitle:Text(_installed?'Ready on this phone':'Included · needs setup'),onTap:()=>Navigator.pop(ctx,'qwen')),
+        ListTile(title:const Text('Offline Smart · Gemma 4 E4B'),subtitle:Text(installed?'Model saved on your phone':'3.66 GB model · one-time setup'),onTap:()=>Navigator.pop(ctx,installed?'gemma':'download')),
         if(!installed)ListTile(title:const Text('Import Gemma model file'),subtitle:const Text('Use a previously downloaded official model'),onTap:()=>Navigator.pop(ctx,'import')),
       ]))));
     if(!mounted||choice==null)return;
@@ -285,7 +299,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   Widget build(BuildContext context){
     final theme=Theme.of(context);
     return PopScope(canPop:!_busy&&!_recording,child:Scaffold(
-      appBar:AppBar(title:const Text('Offline'),actions:[
+      appBar:AppBar(title:Text(_ready?(_usingGemma?'Offline Smart':'Offline Fast'):'Offline AI'),actions:[
         IconButton(tooltip:'Choose offline brain',onPressed:_busy||_recording||_loading?null:_chooseBrain,icon:const Icon(Icons.psychology_outlined)),
         IconButton(tooltip:_speaking?'Mute local voice':'Enable local voice',onPressed:_busy?null:()=>setState(()=>_speaking=!_speaking),
           icon:Icon(_speaking?Icons.volume_up_outlined:Icons.volume_off_outlined)),
@@ -295,7 +309,6 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         if(_busy||_loading)LinearProgressIndicator(value:_progress),
         Expanded(child:!_ready?Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),
           child:Column(mainAxisSize:MainAxisSize.min,children:[
-            const SizedBox(width:250,height:90,child:BacyPresence(animate:false)),
             Text('Offline mode',style:theme.textTheme.headlineSmall,textAlign:TextAlign.center),
             const SizedBox(height:12),const Text('The model and voice are included. No internet is needed. Switch to online mode for cloud tools.',textAlign:TextAlign.center),
             const SizedBox(height:20),

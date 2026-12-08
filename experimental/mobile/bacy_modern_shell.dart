@@ -24,9 +24,11 @@ void bacyOpen(BuildContext context, Widget page) {
   Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 }
 Widget legacyPage(Widget page) => page;
-Widget chatPage({bool newConversation = false, bool search = false, bool attach = false, String draft = ''}) =>
+Widget chatPage({bool newConversation = false, bool search = false,
+    bool attach = false, String draft = '', VoidCallback? chooseBrain}) =>
   ChatGptPlanDevice().screen(instructions: _instructions,
-    newConversation: newConversation, search: search, attach: attach, draft: draft);
+    newConversation: newConversation, search: search, attach: attach,
+    draft: draft, chooseBrain: chooseBrain);
 
 class BacyModernShell extends StatefulWidget {
   const BacyModernShell({super.key, required this.child});
@@ -36,222 +38,152 @@ class BacyModernShell extends StatefulWidget {
 }
 
 class _BacyModernShellState extends State<BacyModernShell> {
-  bool _open=false;
-  int _tab=0;
-  bool _offlineMode=false;
-  String _filter='',_address='Boss';
-  final _draft=TextEditingController();
-  final _search=TextEditingController();
+  int _tab = 0;
+  late final Widget _chat = chatPage(chooseBrain: _chooseBrain);
+
+  void _select(int index) {
+    if (index == _tab) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _tab = index);
+  }
+
+  Future<void> _chooseBrain() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final selected = await showModalBottomSheet<int>(
+      context: context, useSafeArea: true, isScrollControlled: true,
+      builder: (sheet) => SafeArea(top: false, child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const _BacyHeading('Choose a brain'),
+          _entry(Icons.bubble_chart_outlined, 'ChatGPT',
+            'Online · uses your existing connection', () => Navigator.pop(sheet, 0)),
+          _entry(Icons.auto_awesome_outlined, 'Gemini',
+            'Online · open voice and provider settings', () => Navigator.pop(sheet, 1)),
+          _entry(Icons.bolt_outlined, 'Offline Fast',
+            'Qwen · included with BACY', () => Navigator.pop(sheet, 2)),
+          _entry(Icons.psychology_outlined, 'Offline Smart',
+            'Gemma · check installation or open', () => Navigator.pop(sheet, 3)),
+        ]),
+      )),
+    );
+    if (!mounted || selected == null) return;
+    if (selected == 1) {
+      bacyOpen(context, const BacyProviderSettingsScreen());
+    } else if (selected >= 2) {
+      bacyOpen(context, BacyOfflineScreen(startBrain: selected == 2 ? 'qwen' : 'gemma'));
+    }
+  }
+
   @override
-  void initState(){super.initState();_loadName();}
-  Future<void> _loadName()async{
-    try{
-      final raw=await const FlutterSecureStorage().read(key:'bacy_design_personalisation_v1');
-      final value=raw==null?null:(jsonDecode(raw) as Map)['address'];
-      if(mounted&&value is String&&value.trim().isNotEmpty)setState(()=>_address=value.trim());
-    }catch(_){/* retain default */}
-  }
-  @override
-  void dispose(){_draft.dispose();_search.dispose();super.dispose();}
-  void _toggle(){HapticFeedback.selectionClick();setState(()=>_open=!_open);}
-  void _select(int index){HapticFeedback.selectionClick();setState((){_tab=index;_open=false;});}
-  Future<void> _go(Widget page)async{
-    setState(()=>_open=false);
-    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>page));
-    if(mounted)await _loadName();
-  }
-  void _send(){
-    final value=_draft.text.trim();
-    if(value.isEmpty)return;
-    _go(_offlineMode?BacyOfflineScreen(draft:value):chatPage(draft:value));
-  }
-  Widget _control(IconData icon,String label,VoidCallback action){
-    final c=Theme.of(context).colorScheme;
-    return Material(color:c.surfaceContainer,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(17)),
-      child:IconButton(tooltip:label,onPressed:action,icon:Icon(icon),constraints:const BoxConstraints(minHeight:48,minWidth:48)));
-  }
-  Widget _home(){
-    final theme=Theme.of(context),c=theme.colorScheme;
-    return LayoutBuilder(builder:(context,limits)=>Column(children:[
-      Expanded(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.symmetric(horizontal:28,vertical:18),
-        child:Column(mainAxisSize:MainAxisSize.min,children:[
-          const SizedBox(height:12),
-          Text('Hello, $_address.',textAlign:TextAlign.center,style:theme.textTheme.headlineMedium?.copyWith(
-            fontWeight:FontWeight.w500,letterSpacing:-1.2)),
-          const SizedBox(height:8),
-          Text('What are we doing today?',textAlign:TextAlign.center,
-            style:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w400,color:c.onSurfaceVariant)),
-          const SizedBox(height:24),
-          SegmentedButton<bool>(segments:const [ButtonSegment(value:false,label:Text('Online'),icon:Icon(Icons.cloud_outlined)),ButtonSegment(value:true,label:Text('Offline'),icon:Icon(Icons.phonelink_lock_outlined))],selected:{_offlineMode},onSelectionChanged:(value)=>setState(()=>_offlineMode=value.first),showSelectedIcon:false),
-          const SizedBox(height:12),
-          Wrap(alignment:WrapAlignment.center,spacing:8,runSpacing:8,children:[
-            ActionChip(avatar:const Icon(Icons.edit_note_outlined,size:18),label:const Text('Write something'),onPressed:()=>_go(_offlineMode?const BacyOfflineScreen(draft:'Help me write '):chatPage(draft:'Help me write '))),
-            ActionChip(avatar:const Icon(Icons.cloud_off_outlined,size:18),label:const Text('Create a file'),onPressed:()=>_go(const BacyCreationScreen())),
-          ]),
-        ])))),
-      Padding(padding:const EdgeInsets.fromLTRB(16,4,16,12),child:Material(color:c.surfaceContainer,
-        shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(26),side:BorderSide(color:c.outlineVariant.withValues(alpha:.40))),
-        child:Padding(padding:const EdgeInsets.symmetric(horizontal:5,vertical:4),child:Row(crossAxisAlignment:CrossAxisAlignment.end,children:[
-          IconButton(tooltip:'Add files',onPressed:()=>_go(chatPage(attach:true)),icon:const Icon(Icons.add_rounded)),
-          Expanded(child:TextField(controller:_draft,minLines:1,maxLines:4,onChanged:(_)=>setState((){}),
-            textInputAction:TextInputAction.send,onSubmitted:(_)=>_send(),
-            decoration:const InputDecoration(hintText:'Ask anything',filled:false,border:InputBorder.none,
-              enabledBorder:InputBorder.none,focusedBorder:InputBorder.none,contentPadding:EdgeInsets.symmetric(vertical:12)))),
-          if(_draft.text.trim().isEmpty)IconButton(tooltip:'Open live voice',onPressed:()=>_select(1),icon:const Icon(Icons.mic_none_rounded))
-          else IconButton.filled(tooltip:'Open chat',onPressed:_send,icon:const Icon(Icons.arrow_upward_rounded)),
-        ])))),
-    ]));
-  }
-  List<({String title,String note,IconData icon,Widget page})> get _tools=>[
-    (title:'Offline',note:'Chat without internet',icon:Icons.cloud_off_outlined,page:const BacyOfflineScreen()),
-    (title:'Create',note:'Images, videos and files',icon:Icons.draw_outlined,page:const BacyCreationScreen()),
-    (title:'Files',note:'Upload and analyse',icon:Icons.folder_open_outlined,page:chatPage(attach:true)),
-    (title:'Phone files',note:'Photos, videos and documents',icon:Icons.photo_library_outlined,page:const BacyPhoneMedia()),
-    (title:'Apps',note:'Connect your accounts',icon:Icons.extension_outlined,page:const BacyAppDirectory()),
-    (title:'Memory',note:'What BACY remembers',icon:Icons.hub_outlined,page:legacyPage(const BacyMemoryScreen())),
-    (title:'Tasks',note:'Your to-do list',icon:Icons.checklist_rounded,page:const BacyTasksScreen()),
-    (title:'Routines',note:'Things you do regularly',icon:Icons.repeat_rounded,page:const BacyTasksScreen(routines:true)),
-    (title:'Due soon',note:'Check your tasks',icon:Icons.notifications_none_rounded,page:const BacyTasksScreen(activity:true)),
-    (title:'History',note:'Saved conversations',icon:Icons.history_rounded,page:chatPage(search:true)),
-    (title:'Preferences',note:'How BACY talks to you',icon:Icons.tune_rounded,page:const BacyPersonalisation()),
-    (title:'Settings',note:'Voice, account, appearance',icon:Icons.settings_outlined,page:const BacyModernSettings()),
-  ];
-  Widget _library(){
-    final theme=Theme.of(context),c=theme.colorScheme;
-    final tools=_tools.where((t)=>(t.title+' '+t.note).toLowerCase().contains(_filter)).toList();
-    return LayoutBuilder(builder:(context,size)=>Column(children:[
-      Expanded(child:CustomScrollView(slivers:[
-        SliverToBoxAdapter(child:Padding(padding:const EdgeInsets.fromLTRB(20,14,20,18),child:Column(
-          crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text('Explore',style:theme.textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.w500,letterSpacing:-.8)),
-            const SizedBox(height:4),
-            Text('Make something. Get things done.',style:TextStyle(color:c.onSurfaceVariant)),
-          ]))),
-        if(tools.isEmpty)const SliverToBoxAdapter(child:Padding(padding:EdgeInsets.all(24),child:Text('No matching tools.'))),
-        SliverPadding(padding:const EdgeInsets.fromLTRB(16,0,16,18),sliver:SliverGrid(
-          gridDelegate:SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:size.maxWidth>700?4:2,
-            mainAxisSpacing:12,crossAxisSpacing:12,mainAxisExtent:166),
-          delegate:SliverChildBuilderDelegate((context,index){
-            final t=tools[index];
-            return Material(color:c.surfaceContainer,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(23),
-              side:BorderSide(color:c.outlineVariant.withValues(alpha:.30))),clipBehavior:Clip.antiAlias,
-              child:InkWell(onTap:()=>_go(t.page),child:Padding(padding:const EdgeInsets.all(15),child:Column(
-                crossAxisAlignment:CrossAxisAlignment.start,children:[
-                  Text(t.title,style:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w600),maxLines:1,overflow:TextOverflow.ellipsis),
-                  const SizedBox(height:4),Text(t.note,style:theme.textTheme.bodySmall?.copyWith(color:c.onSurfaceVariant),maxLines:2,overflow:TextOverflow.ellipsis),
-                  const Spacer(),Icon(t.icon,color:c.primary,size:25),
-                ]))));
-          },childCount:tools.length))),
-      ])),
-      Padding(padding:const EdgeInsets.fromLTRB(16,0,16,10),child:TextField(controller:_search,
-        onChanged:(v)=>setState(()=>_filter=v.trim().toLowerCase()),
-        decoration:InputDecoration(prefixIcon:const Icon(Icons.search_rounded),hintText:'Find a tool',
-          suffixIcon:_filter.isEmpty?null:IconButton(tooltip:'Clear search',onPressed:()=>setState((){_search.clear();_filter='';}),icon:const Icon(Icons.close))))),
-    ]));
-  }
-  Widget _nav(){
-    final c=Theme.of(context).colorScheme;
-    return Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[
-      for(final item in [(0,Icons.chat_bubble_outline_rounded,'Chat'),(1,Icons.multitrack_audio_rounded,'Talk'),(2,Icons.dashboard_customize_outlined,'Explore')])
-        Semantics(selected:_tab==item.$1,button:true,child:Tooltip(message:item.$3,child:InkWell(
-          borderRadius:BorderRadius.circular(22),onTap:()=>_select(item.$1),
-          child:AnimatedContainer(duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:180),
-            width:86,height:64,decoration:BoxDecoration(color:_tab==item.$1?c.surfaceContainerHighest:Colors.transparent,borderRadius:BorderRadius.circular(22)),
-            child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
-              Icon(item.$2,size:23,color:_tab==item.$1?c.onSurface:c.onSurfaceVariant),
-              Text(item.$3,style:Theme.of(context).textTheme.labelSmall?.copyWith(color:c.onSurfaceVariant)),
-            ]))))),
-    ]);
-  }
-  Widget _item(IconData icon,String title,VoidCallback action)=>ListTile(leading:Icon(icon),title:Text(title),onTap:action,
-    shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)));
-  @override
-  Widget build(BuildContext context){
-    final theme=Theme.of(context),c=theme.colorScheme;
-    final width=MediaQuery.sizeOf(context).width;
-    final panel=(width*.88).clamp(230.0,360.0).toDouble();
-    final motion=MediaQuery.disableAnimationsOf(context)?Duration.zero:BacyDesign.motion;
-    return PopScope(canPop:!_open&&_tab==0,onPopInvokedWithResult:(didPop,_){
-      if(!didPop){if(_open){_toggle();}else{_select(0);}}
-    },child:Scaffold(body:SafeArea(child:Stack(children:[
-      Column(children:[
-        Padding(padding:const EdgeInsets.fromLTRB(16,8,16,6),child:Row(children:[
-          _control(Icons.menu_rounded,'Open navigation',_toggle),
-          const Spacer(),const BacyWordmark(),
-          const Spacer(),
-          _control(_tab==2?Icons.settings_outlined:Icons.graphic_eq_rounded,
-            _tab==2?'Settings':'Live voice',_tab==2?()=>_go(const BacyModernSettings()):()=>_select(1)),
-        ])),
-        Expanded(child:IndexedStack(index:_tab,sizing:StackFit.expand,children:[
-          _home(),TickerMode(enabled:_tab==1,child:widget.child),_library(),
-        ])),
-        Padding(padding:const EdgeInsets.fromLTRB(10,4,10,6),child:_nav()),
-      ]),
-      if(_open)Positioned.fill(child:GestureDetector(onTap:_toggle,child:ColoredBox(color:Colors.black.withValues(alpha:.18)))),
-      AnimatedPositioned(duration:motion,curve:BacyDesign.curve,left:_open?0:-panel-12,top:0,bottom:0,width:panel,
-        child:IgnorePointer(ignoring:!_open,child:ExcludeSemantics(excluding:!_open,
-          child:Material(color:c.surface,borderRadius:const BorderRadius.horizontal(right:Radius.circular(28)),clipBehavior:Clip.antiAlias,
-            child:Column(children:[
-              Padding(padding:const EdgeInsets.fromLTRB(16,10,8,12),child:Row(children:[
-                const BacyWordmark(),const Spacer(),
-                IconButton(tooltip:'Close navigation',onPressed:_toggle,icon:const Icon(Icons.close_rounded)),
-              ])),
-              Expanded(child:ListView(padding:const EdgeInsets.fromLTRB(16,8,16,8),children:[
-                _item(Icons.chat_bubble_outline_rounded,'Chat',()=>_select(0)),
-                _item(Icons.multitrack_audio_rounded,'Talk',()=>_select(1)),
-                _item(Icons.dashboard_customize_outlined,'Explore',()=>_select(2)),
-                const SizedBox(height:24),
-                Padding(padding:const EdgeInsets.fromLTRB(12,8,12,4),child:Text('Your chats',style:theme.textTheme.labelLarge?.copyWith(color:c.onSurfaceVariant))),
-                _item(Icons.history_rounded,'Find a conversation',()=>_go(chatPage(search:true))),
-                _item(Icons.phonelink_lock_outlined,'Offline chats',()=>_go(const BacyOfflineScreen())),
-              ])),
-              Padding(padding:const EdgeInsets.all(12),child:Row(children:[
-                Expanded(child:FilledButton.icon(onPressed:()=>_go(chatPage(newConversation:true)),icon:const Icon(Icons.edit_outlined),label:const Text('New'))),
-                const SizedBox(width:8),
-                IconButton(tooltip:'Search history',onPressed:()=>_go(chatPage(search:true)),icon:const Icon(Icons.search_rounded)),
-                IconButton(tooltip:'Settings',onPressed:()=>_go(const BacyModernSettings()),icon:const Icon(Icons.settings_outlined)),
-              ])),
-              ListTile(leading:const Icon(Icons.person_outline),title:const Text('You'),onTap:()=>_go(const BacyPersonalisation())),
-            ]))))),
-    ]))));
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return PopScope(
+      canPop: _tab == 0,
+      onPopInvokedWithResult: (didPop, _) { if (!didPop && _tab != 0) _select(0); },
+      child: Scaffold(
+        resizeToAvoidBottomInset: false,
+        body: IndexedStack(index: _tab, sizing: StackFit.expand, children: [
+          _chat,
+          TickerMode(enabled: _tab == 1, child: widget.child),
+          const BacyTools(),
+          const BacyModernSettings(tab: true),
+        ]),
+        bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0 ? null :
+          DecoratedBox(
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: theme.dividerColor))),
+            child: NavigationBar(
+              height: 65, elevation: 0, backgroundColor: theme.scaffoldBackgroundColor,
+              selectedIndex: _tab, onDestinationSelected: _select,
+              destinations: const [
+                NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble_rounded), label: 'Chat'),
+                NavigationDestination(icon: Icon(Icons.graphic_eq_outlined), selectedIcon: Icon(Icons.graphic_eq_rounded), label: 'Voice'),
+                NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Tools'),
+                NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings_rounded), label: 'Settings'),
+              ],
+            ),
+          ),
+      ),
+    );
   }
 }
 
-class BacyModernSettings extends StatelessWidget {
-  const BacyModernSettings({super.key});
+class _BacyHeading extends StatelessWidget {
+  const _BacyHeading(this.title);
+  final String title;
   @override
-  Widget build(BuildContext context){
-    final theme=Theme.of(context);
-    return Scaffold(appBar:AppBar(title:const Text('Settings')),body:ListView(padding:const EdgeInsets.fromLTRB(20,12,20,24),children:[
-      Text('Your BACY',style:theme.textTheme.headlineMedium),
-      const SizedBox(height:20),
-      _group(context,'Personal',[
-        _row(context,Icons.person_outline_rounded,'About you','Your name and how I reply',const BacyPersonalisation()),
-        _row(context,Icons.brightness_6_outlined,'Appearance','Colours and display',const BacyThemeSettings()),
-        _row(context,Icons.multitrack_audio_rounded,'Voice','Choose a voice and connect',const BacyProviderSettingsScreen()),
-      ]),
-      _group(context,'Connections',[
-        _row(context,Icons.link_rounded,'Apps','Manage connected accounts',const BacyAppDirectory()),
-        _row(context,Icons.cloud_off_outlined,'Offline','Use the model included in BACY',const BacyOfflineScreen()),
-        _row(context,Icons.account_circle_outlined,'Online account','Sign in or disconnect',chatPage()),
-      ]),
-      _group(context,'Privacy and device',[
-        _row(context,Icons.shield_outlined,'Privacy','Memory and account access',const BacyPrivacySettings()),
-        _row(context,Icons.mic_none_rounded,'Permissions','Microphone, alerts and hands-free',const BacyPermissionSettings()),
-      ]),
+  Widget build(BuildContext context) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      child: Text(title, style: Theme.of(context).textTheme.headlineMedium)));
+}
+
+Widget _entry(IconData icon, String title, String subtitle, VoidCallback onTap) =>
+  ListTile(leading: Icon(icon), title: Text(title), subtitle: Text(subtitle),
+    trailing: const Icon(Icons.chevron_right_rounded, size: 18), onTap: onTap);
+
+Widget _directory(BuildContext context, String title, List<Widget> entries) =>
+  SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 660),
+    child: ListView(padding: const EdgeInsets.fromLTRB(12, 16, 12, 24), children: [
+      _BacyHeading(title),
+      for (var i = 0; i < entries.length; i++) ...[
+        if (i > 0) const Divider(height: 1, indent: 54, endIndent: 16),
+        entries[i],
+      ],
+    ]),
+  )));
+
+class BacyTools extends StatelessWidget {
+  const BacyTools({super.key});
+  @override
+  Widget build(BuildContext context) => _directory(context, 'Tools', [
+    _entry(Icons.folder_open_outlined, 'Your files', 'Attach a file to a chat',
+      () => bacyOpen(context, chatPage(attach: true))),
+    _entry(Icons.photo_library_outlined, 'Photos and videos', 'Open media on your phone',
+      () => bacyOpen(context, const BacyPhoneMedia())),
+    _entry(Icons.edit_note_rounded, 'Create', 'PDF, Word, Excel, images and video',
+      () => bacyOpen(context, const BacyCreationScreen())),
+    _entry(Icons.hub_outlined, 'Your memory', 'Review what BACY remembers',
+      () => bacyOpen(context, const BacyMemoryScreen())),
+    _entry(Icons.checklist_rounded, 'Tasks', 'To-do list, recurring routines and deadlines',
+      () => bacyOpen(context, const BacyTaskDirectory())),
+    _entry(Icons.extension_outlined, 'Connected apps', 'Accounts and integrations',
+      () => bacyOpen(context, const BacyAppDirectory())),
+  ]);
+}
+
+class BacyTaskDirectory extends StatelessWidget {
+  const BacyTaskDirectory({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Tasks')),
+    body: ListView(children: [
+      _entry(Icons.checklist_rounded, 'To-do list', 'Manage your tasks',
+        () => bacyOpen(context, const BacyTasksScreen())),
+      _entry(Icons.repeat_rounded, 'Routines', 'Things you do regularly',
+        () => bacyOpen(context, const BacyTasksScreen(routines: true))),
+      _entry(Icons.schedule_rounded, 'Due soon', 'See upcoming tasks',
+        () => bacyOpen(context, const BacyTasksScreen(activity: true))),
     ]));
+}
+
+class BacyModernSettings extends StatelessWidget {
+  const BacyModernSettings({super.key, this.tab = false});
+  final bool tab;
+  @override
+  Widget build(BuildContext context) {
+    Widget row(IconData icon, String title, String note, Widget page) =>
+      _entry(icon, title, note, () => bacyOpen(context, page));
+    final content = _directory(context, 'Settings', [
+      row(Icons.person_outline_rounded, 'Profile', 'Names, personality and reply style', const BacyPersonalisation()),
+      row(Icons.contrast_rounded, 'Appearance', 'Light, dark and colour', const BacyThemeSettings()),
+      row(Icons.graphic_eq_rounded, 'Voice', 'Voices and online providers', const BacyProviderSettingsScreen()),
+      row(Icons.hub_outlined, 'Memory', 'Review what BACY remembers', const BacyMemoryScreen()),
+      row(Icons.link_rounded, 'Connections', 'Connected accounts and plugins', const BacyAppDirectory()),
+      row(Icons.offline_bolt_outlined, 'Offline AI', 'Open or install an on-device brain', const BacyOfflineScreen(startBrain: 'choose')),
+      row(Icons.shield_outlined, 'Privacy', 'Data and Android permissions', const BacyPrivacySettings()),
+    ]);
+    return tab ? content : Scaffold(appBar: AppBar(), body: content);
   }
-  Widget _group(BuildContext context,String label,List<Widget> children)=>Padding(
-    padding:const EdgeInsets.only(bottom:24),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Padding(padding:const EdgeInsets.only(left:4,bottom:8),child:Text(label,style:Theme.of(context).textTheme.labelLarge)),
-      Material(color:Theme.of(context).colorScheme.surfaceContainer,borderRadius:BorderRadius.circular(22),
-        clipBehavior:Clip.antiAlias,child:Column(children:[
-          for(int i=0;i<children.length;i++)...[if(i>0)const Divider(height:1,indent:56,endIndent:16),children[i]],
-        ])),
-    ]));
-  Widget _row(BuildContext context,IconData icon,String title,String subtitle,Widget page)=>ListTile(
-    leading:Icon(icon),title:Text(title),subtitle:Text(subtitle),trailing:const Icon(Icons.chevron_right_rounded,size:18),
-    onTap:()=>bacyOpen(context,page));
 }
 
 class BacyAppDirectory extends StatefulWidget {
@@ -597,28 +529,25 @@ class _BacyPersonalisationState extends State<BacyPersonalisation> {
   @override
   Widget build(BuildContext context){
     final theme=Theme.of(context),color=theme.colorScheme;
-    return Scaffold(appBar:AppBar(title:const Text('About you')),body:ListView(padding:const EdgeInsets.fromLTRB(20,12,20,28),children:[
+    return Scaffold(appBar:AppBar(title:const Text('Profile')),body:ListView(padding:const EdgeInsets.fromLTRB(20,12,20,28),children:[
       if(_loading)const LinearProgressIndicator(),
-      Text('Let’s make this personal.',style:theme.textTheme.headlineMedium),
-      const SizedBox(height:8),
-      Text('Choose how we talk to each other.',style:theme.textTheme.bodyLarge?.copyWith(color:color.onSurfaceVariant)),
-      const SizedBox(height:24),
+      Text('How we talk',style:theme.textTheme.headlineSmall),
+      const SizedBox(height:12),
       Material(color:color.surfaceContainer,borderRadius:BorderRadius.circular(24),clipBehavior:Clip.antiAlias,
         child:Column(children:[
           _choice('address','What should I call you?'),
           const Divider(height:1,indent:16,endIndent:16),
           _choice('name','What should you call me?'),
           const Divider(height:1,indent:16,endIndent:16),
-          _choice('style','How should I speak?'),
+          _choice('style','Speaking style'),
           const Divider(height:1,indent:16,endIndent:16),
-          _choice('personality','My personality'),
+          _choice('personality','Personality'),
           const Divider(height:1,indent:16,endIndent:16),
-          _choice('length','Length of replies'),
+          _choice('length','Reply length'),
           const Divider(height:1,indent:16,endIndent:16),
-          _choice('preferences','Anything else I should know?'),
+          _choice('preferences','Other preferences'),
         ])),
       const SizedBox(height:24),
-      Text('More options',style:theme.textTheme.labelLarge),
       ListTile(title:const Text('Appearance'),trailing:const Icon(Icons.chevron_right_rounded,size:18),onTap:()=>bacyOpen(context,const BacyThemeSettings())),
       ListTile(title:const Text('Voice'),trailing:const Icon(Icons.chevron_right_rounded,size:18),onTap:()=>bacyOpen(context,const BacyProviderSettingsScreen())),
       ListTile(title:const Text('Custom instructions'),trailing:const Icon(Icons.chevron_right_rounded,size:18),onTap:()=>bacyOpen(context,const BacyOwnerInstructionsScreen())),

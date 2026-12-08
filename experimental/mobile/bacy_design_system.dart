@@ -18,12 +18,12 @@ class BacyDesign {
     final background = switch (mode) {
       BacyTheme.warmWhite => const Color(0xFFF7F3EC),
       BacyTheme.lavender => const Color(0xFFF5F1FC),
-      BacyTheme.graphite => const Color(0xFF222427),
+      BacyTheme.graphite => const Color(0xFF1B1D20),
       BacyTheme.midnight => const Color(0xFF08090B),
-      _ => dark ? const Color(0xFF161719) : const Color(0xFFF6F7FA),
+      _ => dark ? const Color(0xFF181A1D) : const Color(0xFFFAF9F6),
     };
     final surface = dark ? (mode == BacyTheme.midnight ?
-      const Color(0xFF151618) : const Color(0xFF303236)) : Colors.white;
+      const Color(0xFF151618) : const Color(0xFF25282C)) : Colors.white;
     final scheme = ColorScheme.fromSeed(seedColor: accent,
       brightness: dark ? Brightness.dark : Brightness.light)
       .copyWith(surface: background, surfaceContainer: surface,
@@ -35,7 +35,7 @@ class BacyDesign {
     return base.copyWith(
       textTheme: base.textTheme.copyWith(
         headlineSmall: base.textTheme.headlineSmall?.copyWith(fontSize: 26, fontWeight: FontWeight.w500, letterSpacing: -.7),
-        headlineMedium: base.textTheme.headlineMedium?.copyWith(fontSize: 30, fontWeight: FontWeight.w500, letterSpacing: -.9),
+        headlineMedium: base.textTheme.headlineMedium?.copyWith(fontSize: 34, fontWeight: FontWeight.w600, letterSpacing: -1.2),
         titleLarge: base.textTheme.titleLarge?.copyWith(fontSize: 21, fontWeight: FontWeight.w600, letterSpacing: -.4),
         bodyLarge: base.textTheme.bodyLarge?.copyWith(fontSize: 16, height: 1.5),
         bodyMedium: base.textTheme.bodyMedium?.copyWith(fontSize: 14, height: 1.48)),

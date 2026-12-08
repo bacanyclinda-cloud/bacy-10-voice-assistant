@@ -138,6 +138,15 @@ def apply(root: Path) -> None:
                     dark: Theme.of(context).brightness == Brightness.dark,
                   )
                   : _ReferenceHaloPainter(""", 1)
+    for old, new in (
+        ("'STANDBY'", "'Offline'"),
+        ("'WAITING FOR BACY-10'", "'Connecting'"),
+        ("'YOU ARE SPEAKING'", "'Listening'"),
+        ("'BACY-10 IS SPEAKING'", "'Speaking'"),
+        ("'PROCESSING'", "'Thinking'"),
+        ("'LISTENING'", "'Listening'"),
+    ):
+        text = text.replace(old, new)
     orb.write_text("import '../chatgpt_plan/bacy_design_system.dart';\n"
                    "import '../chatgpt_plan/bacy_presence.dart';\n" + text, encoding="utf-8")
     welcome = mobile / "lib" / "screens" / "welcome_screen.dart"
@@ -159,28 +168,32 @@ def apply(root: Path) -> None:
     color: Theme.of(context).colorScheme.surface,
     child: SafeArea(child: Consumer2<app.AppCtrl, sdk.Session>(
       builder: (ctx, controller, session, _) => Column(children:[
-        Padding(padding:const EdgeInsets.fromLTRB(14,4,14,0),child:Row(children:[
-          IconButton(tooltip:'Accounts',onPressed:()=>Navigator.of(ctx).push(MaterialPageRoute(builder:(_)=>const BacyProviderSettingsScreen())),icon:const Icon(Icons.key_outlined)),
-          const Spacer(),
-          IconButton(tooltip:'Voice permissions',onPressed:_handsFreePermissions,icon:const Icon(Icons.tune_rounded)),
-          IconButton(tooltip:'Default assistant',onPressed:_requestAssistantRole,icon:const Icon(Icons.settings_voice_outlined)),
-        ])),
-        Expanded(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(20),child:Column(mainAxisSize:MainAxisSize.min,children:[
-          SizedBox(width:MediaQuery.sizeOf(context).width*.86,height:160,child:const BacyLiveOrb()),
-          const SizedBox(height:20),
-          Text(loading?'Getting ready…':!authorised?'Connect your voice':controller.isSessionStarting?'Connecting…':'Ready when you are',textAlign:TextAlign.center,style:Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height:10),
-          Text(controller.connectionError ?? status ?? 'Talk naturally.',textAlign:TextAlign.center,style:Theme.of(context).textTheme.bodyMedium?.copyWith(color:Theme.of(context).colorScheme.onSurfaceVariant)),
-          const SizedBox(height:22),
-          if(!loading&&!authorised)FilledButton.icon(onPressed:_activate,icon:const Icon(Icons.link_rounded),label:const Text('Connect voice')),
-          if(authorised&&!controller.isSessionStarting)OutlinedButton.icon(onPressed:_openVoice,icon:const Icon(Icons.refresh_rounded),label:const Text('Reconnect')),
+        Align(alignment:AlignmentDirectional.centerStart,child:Padding(
+          padding:const EdgeInsets.fromLTRB(24,24,24,4),
+          child:Text('Voice',style:Theme.of(context).textTheme.headlineMedium))),
+        Expanded(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[
+          SizedBox(width:MediaQuery.sizeOf(context).width*.74,height:130,child:const BacyLiveOrb()),
+          const SizedBox(height:18),
+          Text(loading?'Getting ready…':controller.isSessionStarting?'Connecting…':'Talk to BACY',textAlign:TextAlign.center,style:Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height:8),
+          Text(controller.connectionError ?? status ?? 'Online voice',textAlign:TextAlign.center,style:Theme.of(context).textTheme.bodyMedium?.copyWith(color:Theme.of(context).colorScheme.onSurfaceVariant)),
+          const SizedBox(height:24),
+          if(!loading&&!controller.isSessionStarting)
+            FilledButton.icon(onPressed:authorised?_openVoice:_activate,
+              icon:const Icon(Icons.mic_none_rounded),label:Text(authorised?'Start talking':'Connect voice')),
+          const SizedBox(height:8),
+          TextButton(onPressed:_handsFreePermissions,child:const Text('Voice permissions')),
+          TextButton(onPressed:_requestAssistantRole,child:const Text('Android assistant')),
         ])))),
       ]),
     )),
   );
 }
 '''
+    text = text.replace("import 'bacy10_provider_settings_screen.dart';\n", "")
     welcome.write_text(text, encoding="utf-8")
+    controls = mobile / "lib" / "widgets" / "control_bar.dart"
+    shutil.copy2(source / "bacy_voice_controls.dart", controls)
     android = mobile / "android" / "app" / "src" / "main"
     drawable = android / "res" / "drawable"
     drawable.mkdir(parents=True, exist_ok=True)
