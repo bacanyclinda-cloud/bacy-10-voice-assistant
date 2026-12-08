@@ -15,10 +15,18 @@ import 'bacy_modern_shell.dart';
 class _Attachment {
   final String name, text;
   final int bytes;
-  const _Attachment(this.name,this.text,this.bytes);
+  final Map<String,String>? part;
+  const _Attachment(this.name,this.text,this.bytes,{this.part});
 }
 const _attachmentMarker = '\n\n[Selected text file attachments]';
-const _fileExtensions = ['txt','md','csv','json','xml','html','css','js','ts','py','dart','yaml','yml','log'];
+const _fileExtensions = ['txt','md','csv','json','xml','html','css','js','ts','py','dart','yaml','yml','log','pdf','doc','docx','pptx','xlsx','jpg','jpeg','png','webp'];
+const _binaryMime=<String,String>{
+  'pdf':'application/pdf','doc':'application/msword',
+  'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'jpg':'image/jpeg','jpeg':'image/jpeg','png':'image/png','webp':'image/webp',
+};
 
 class ChatGptPlanScreen extends StatefulWidget {
   const ChatGptPlanScreen({super.key,required this.authorize,required this.disconnect,
@@ -132,24 +140,42 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
   }
   Future<void> _pickFile() async {
     if(_busy||_client==null)return;
-    if(_attachments.length>=3){_notice('Attach up to three text files per message.');return;}
+    if(_attachments.length>=3){_notice('Attach up to three files per message.');return;}
     try{
       final result=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:_fileExtensions,
         allowMultiple:false,withData:false);
       if(result==null||!mounted)return;
       final file=result.files.single;
-      if(file.path==null||file.size>16000||file.size==0){_notice('Select a nonempty UTF-8 text file under 16 KB.');return;}
+      final mime=_binaryMime[file.extension?.toLowerCase()];
+      final limit=mime==null?16000:4*1024*1024;
+      if(file.path==null||file.size>limit||file.size==0){
+        _notice('Select a nonempty file: text up to 16 KB, documents or images up to 4 MB.');return;
+      }
       final input=File(file.path!);
-      if(await input.length()>16000){_notice('The file is too large.');return;}
       final bytes=<int>[];
       await for(final chunk in input.openRead()){
-        bytes.addAll(chunk);
-        if(bytes.length>16000)throw StateError('File too large');
+        bytes.addAll(chunk);if(bytes.length>limit)throw StateError('File too large');
+      }
+      if(bytes.isEmpty)throw StateError('Empty file');
+      if(!mounted)return;
+      if(mime!=null){
+        final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+          title:const Text('Attach to online conversation?'),
+          content:Text('The selected file ${file.name} will be sent directly to the authorised AI provider when you send this message. The original binary will not be saved in BACY memory. Support depends on your authorised model and plan.'),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Attach'))]));
+        if(approved!=true||!mounted)return;
+        final data='data:$mime;base64,'+base64Encode(bytes);
+        final part=mime.startsWith('image/')?
+          <String,String>{'type':'input_image','image_url':data,'detail':'auto'}:
+          <String,String>{'type':'input_file','filename':file.name,'file_data':data};
+        setState(()=>_attachments.add(_Attachment(file.name,'[Document or image attached for this turn only]',bytes.length,part:part)));
+        return;
       }
       final content=utf8.decode(bytes);
       if(content.contains('\u0000')||content.trim().isEmpty)throw const FormatException('Not a text file');
       if(mounted)setState(()=>_attachments.add(_Attachment(file.name,content,bytes.length)));
-    }catch(_){_notice('Unable to read the selected file as UTF-8 text.');}
+    }catch(_){_notice('Unable to read the selected file.');}
   }
   Future<void> _checkBuild() async {
     if (_busy) return;
@@ -182,7 +208,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
   Future<void> _tools() async {
     final action=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
       ListTile(leading:const Icon(Icons.attach_file_rounded),title:const Text('Attach a file'),
-        subtitle:const Text('Text, code, Markdown, JSON or CSV · up to 16 KB each'),onTap:()=>Navigator.pop(ctx,'file')),
+        subtitle:const Text('PDF, Word, images, spreadsheets, text and code'),onTap:()=>Navigator.pop(ctx,'file')),
       ListTile(leading:const Icon(Icons.cloud_done_outlined),title:const Text('Check BACY build'),
         subtitle:const Text('Live public GitHub status · no login required'),onTap:()=>Navigator.pop(ctx,'build')),
       ListTile(leading:const Icon(Icons.extension_outlined),title:const Text('Add a plugin'),
@@ -249,6 +275,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       final memory=_useMemory?await widget.memoryContext(message):'';
       final answer=await client.respond(model:_selectedModel(message,model),
         history:ChatGptModelPolicy.recentContext(pending),instructions:widget.instructions+profile+memory,
+        attachments:attached.where((a)=>a.part!=null).map((a)=>a.part!).toList(),
         onDelta:(delta){if(mounted)setState(()=>_partial+=delta);});
       if(!mounted)return;
       if(answer.trim().isEmpty)throw StateError('Empty response');
