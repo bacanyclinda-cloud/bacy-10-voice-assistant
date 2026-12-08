@@ -14,7 +14,7 @@ def apply(root: Path) -> None:
         "chatgpt_model_policy.dart", "chatgpt_plan_login.dart",
         "chatgpt_plan_screen.dart", "chatgpt_oidc_validation.dart",
         "chatgpt_plan_device.dart", "chatgpt_plan_voice.dart",
-        "bacy_design_system.dart", "bacy_modern_shell.dart",
+        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart",
     )
     target.mkdir(parents=True, exist_ok=True)
     for filename in files:
@@ -100,3 +100,29 @@ def apply(root: Path) -> None:
     test_dir = mobile / "test"
     test_dir.mkdir(exist_ok=True)
     shutil.copy2(source / "tests" / "bacy_design_test.dart", test_dir / "bacy_design_test.dart")
+
+    # Keep the original LiveKit orb implementation as a selectable fallback.
+    # Only the painter changes: live audio, readiness and microphone state stay real.
+    orb = mobile / "lib" / "widgets" / "bacy_live_orb.dart"
+    text = orb.read_text(encoding="utf-8")
+    anchor = "painter: _ReferenceHaloPainter("
+    if text.count(anchor) != 1:
+        raise RuntimeError("Original voice visual anchor changed")
+    text = text.replace(anchor, """painter: BacyAppearanceStore.state.value.modernPresence
+                  ? BacyPresencePainter(
+                    phase: MediaQuery.disableAnimationsOf(context) ? 0 : _motion.value,
+                    energy: energy,
+                    accent: Theme.of(context).colorScheme.primary,
+                    dark: true,
+                  )
+                  : _ReferenceHaloPainter(""", 1)
+    orb.write_text("import '../chatgpt_plan/bacy_design_system.dart';\n"
+                   "import '../chatgpt_plan/bacy_presence.dart';\n" + text, encoding="utf-8")
+    welcome = mobile / "lib" / "screens" / "welcome_screen.dart"
+    text = welcome.read_text(encoding="utf-8")
+    anchor = "const SizedBox(width: 322, height: 322, child: BacyLiveOrb())"
+    if text.count(anchor) == 1:
+        text = text.replace(anchor, """SizedBox.square(
+              dimension: (MediaQuery.sizeOf(context).shortestSide * .88).clamp(180.0, 420.0).toDouble(),
+              child: const BacyLiveOrb())""", 1)
+        welcome.write_text(text, encoding="utf-8")
