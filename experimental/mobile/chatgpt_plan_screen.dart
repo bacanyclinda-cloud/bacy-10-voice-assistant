@@ -35,7 +35,7 @@ class ChatGptPlanScreen extends StatefulWidget {
     required this.loadHistory,required this.saveHistory,required this.instructions,
     required this.memoryContext,required this.syncTurn,required this.loadArchives,
     required this.archiveHistory,required this.personalisedInstructions,
-    this.startNew=false,this.startSearch=false,this.startAttach=false,this.draft='',this.embedded=false,this.active=true,this.startConnect=false});
+    this.startNew=false,this.startSearch=false,this.startAttach=false,this.draft='',this.embedded=false,this.active=true,this.startConnect=false,this.signInStage});
   final Future<Map<String,dynamic>> Function() authorize;
   final Future<void> Function() disconnect;
   final Future<List<Map<String,String>>> Function() loadHistory;
@@ -49,6 +49,7 @@ class ChatGptPlanScreen extends StatefulWidget {
   final bool startNew,startSearch,startAttach;
   final String draft;
   final bool embedded, active, startConnect;
+  final ValueNotifier<String>? signInStage;
   @override
   State<ChatGptPlanScreen> createState()=>_ChatGptPlanScreenState();
 }
@@ -63,6 +64,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
   List<Map<String,String>> _history=[];
   final List<_Attachment> _attachments=[];
   String? _model,_error,_pending;
+  bool _connecting=false;
   String _partial='';
   bool _busy=false,_useMemory=false,_speak=true,_autoModel=true,_listening=false,_initialApplied=false;
   bool get _canSend=>_composer.text.trim().isNotEmpty||_attachments.isNotEmpty;
@@ -88,9 +90,11 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
   void _notice(String message){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));}
   Future<void> _connect() async {
     if(_busy)return;
-    setState((){_busy=true;_error=null;});
+    widget.signInStage?.value='Opening ChatGPT sign-in…';
+    setState((){_busy=true;_connecting=true;_error=null;});
     try{
       final grant=await widget.authorize();
+      widget.signInStage?.value='Approval verified. Checking available ChatGPT models…';
       final client=ChatGptPlanClient(accessToken:grant['access_token'] as String,
         grantedScopes:(grant['scope'] as String).split(RegExp(r'\s+')).toSet());
       final models=await client.models();
@@ -102,13 +106,15 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       if(mounted)setState(()=>_error='Sign-in expired. Return here and start again.');
     } on StateError catch(e) {
       final message=e.message.toString();
-      const safeMessages={'Authorization declined or failed.','ChatGPT plan permission not granted.','No models available.','Identity claims do not match authorization.','Incomplete or mismatched authorization.','Sign-in already in progress.'};
-      final safe=safeMessages.contains(message)||RegExp(r'^Token exchange returned HTTP \d{3}\.$').hasMatch(message);
+      const safeMessages={'Cannot verify identity keys.','No unique trusted signing key.','Unsupported identity signature.','Identity signature invalid.','Authorization declined or failed.','ChatGPT plan permission not granted.','No models available.','Identity claims do not match authorization.','Incomplete or mismatched authorization.','Sign-in already in progress.'};
+      final safe=safeMessages.contains(message)||RegExp(r'^(Token exchange|ChatGPT plan request) returned HTTP \d{3}\.$').hasMatch(message);
       if(mounted)setState(()=>_error=safe?message:'Sign-in could not be verified. Please try again.');
+    } on FormatException {
+      if(mounted)setState(()=>_error='ChatGPT returned an unexpected sign-in or model response.');
     } catch(_) {
       if(mounted)setState(()=>_error='Could not connect. Check account permission and internet, then try again.');
     }
-    finally{if(mounted)setState(()=>_busy=false);}
+    finally{if(mounted)setState((){_busy=false;_connecting=false;});}
     if(!mounted||_client==null||_initialApplied)return;
     _initialApplied=true;
     if(widget.startNew)await _newConversation();
@@ -402,6 +408,10 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       ]),
     ]),body:SafeArea(child:Column(children:[
       if(_busy)const LinearProgressIndicator(minHeight:2),
+      if(_connecting&&widget.signInStage!=null)ValueListenableBuilder<String>(
+        valueListenable:widget.signInStage!,builder:(context,stage,_)=>
+          Padding(padding:const EdgeInsets.all(12),child:Semantics(liveRegion:true,child:Text(stage))),
+      ),
       if(_listening)SizedBox(height:36,width:230,child:BacyPresence(active:true,energy:_micEnergy)),
       if(_error!=null)Padding(padding:const EdgeInsets.all(12),child:Text(_error!,style:TextStyle(color:colors.error))),
       Expanded(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),

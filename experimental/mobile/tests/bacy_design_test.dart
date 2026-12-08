@@ -1,5 +1,6 @@
 import 'package:voice_assistant/chatgpt_plan/bacy_offline_preferences.dart';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'dart:typed_data';
 import 'package:voice_assistant/chatgpt_plan/bacy_voice_turn.dart';
 import 'package:voice_assistant/chatgpt_plan/bacy_offline_guard.dart';
@@ -57,6 +58,31 @@ void main() {
     }finally{await dir.delete(recursive:true);}
   });
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('browser return and account approval are separate sign-in states', () async {
+    final stages=<String>[];
+    final browser=_RealLocalHttp().createHttpClient(null)..findProxy=(_)=>'DIRECT';
+    try {
+      final attempt=ChatGptPlanLogin().signIn(
+        stableHostId:'urn:uuid:127c88c2-d680-4231-b136-eb424f649cea',
+        onStage:stages.add,
+        sha256:(bytes)=>sha256.convert(bytes).bytes,
+        openSystemBrowser:(authorization) async {
+          final parameters=authorization.queryParameters;
+          final callback=Uri.parse(parameters['redirect_uri']!).replace(queryParameters:{
+            'state':parameters['state']!, 'error':'access_denied',
+          });
+          final request=await browser.getUrl(callback);
+          final response=await request.close();
+          expect(response.statusCode,200);
+          await response.drain<void>();
+        },
+        validateIdentity:(_,__,___) async => fail('Must not validate a declined sign-in'),
+        persistSecurely:(_) async => fail('Must not save a declined sign-in'),
+      );
+      await expectLater(attempt,throwsA(isA<StateError>()));
+      expect(stages,['Waiting for you to approve in Chrome…','Browser returned. Checking ChatGPT approval…']);
+    } finally { browser.close(force:true); }
+  });
   test('real loopback callback checks full authority, state, path and method',()async{
     final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
     final redirect=Uri.parse('http://127.0.0.1:'+server.port.toString()+'/auth/callback');

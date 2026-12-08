@@ -31,10 +31,12 @@ class ChatGptPlanLogin {
     required Future<void> Function(String, String, String) validateIdentity,
     required Future<void> Function(Map<String, dynamic>) persistSecurely,
     String? savedClientId,
+    void Function(String)? onStage,
   }) async {
     if (_busy) throw StateError('Sign-in already in progress.');
     _busy = true;
     HttpServer? server;
+    Future<void>? delivery;
     StreamSubscription<HttpRequest>? subscription;
     try {
       final listener = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -61,8 +63,18 @@ class ChatGptPlanLogin {
         final returned = redirect.replace(query: uri.query);
         response.headers.contentType=ContentType.html;
         response.headers.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
-        response.write('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BACY</title><style>body{font-family:system-ui,sans-serif;background:#f6f7fa;color:#1a1d23;margin:0;padding:48px 24px}main{max-width:420px;margin:15vh auto}h1{font-size:28px;letter-spacing:-1px}p{line-height:1.6}</style><main><h1>Back to BACY</h1><p>Your response was received. Return to BACY to finish connecting your account.</p></main></html>');
-        try { await response.close(); } catch (_) { /* Browser may close its tab. */ }
+        const orbit = bool.fromEnvironment('BACY_ORBIT_PREVIEW');
+        // This link only foregrounds the app. The OAuth code stays on loopback
+        // and is never included in a custom-scheme link.
+        const back = 'intent://return#Intent;scheme=bacyorbit;package=za.co.bacy10.personalassistant.orbit;end';
+        final declined=uri.queryParameters.containsKey('error');
+        response.write('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BACY</title>'
+          '<style>body{font:16px system-ui;background:#101622;color:#eef3ff;margin:0;padding:48px 24px}main{max-width:420px;margin:12vh auto}p{line-height:1.6}a{display:inline-block;padding:12px 16px;color:#101622;background:#bed3ff;border-radius:8px}</style>'
+          '<main><h1>Return to BACY</h1><p>${declined ? 'Sign-in was not approved.' : 'BACY received the browser response. Check the app to see whether sign-in finished.'}</p>'
+          '${orbit ? '<a href="$back">Open BACY Orbit</a>' : ''}</main></html>');
+        // A slow or closed browser response must not delay the exchange.
+        delivery=response.close().then<void>((_){}).timeout(const Duration(seconds:3))
+          .catchError((Object _) { /* Browser may close its tab. */ });
         if (!callback.isCompleted) callback.complete(returned);
       }, onError: (Object error, StackTrace stack) {
         if (!callback.isCompleted) callback.completeError(StateError('Local callback failed.'));
@@ -72,15 +84,19 @@ class ChatGptPlanLogin {
       // Attach an error handler immediately while the browser opens.
       final pending = callback.future.timeout(const Duration(minutes: 5));
       unawaited(pending.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
+      onStage?.call('Waiting for you to approve in Chrome…');
       await openSystemBrowser(attempt.authorizationUri(sha256));
       final returned = await pending;
+      onStage?.call('Browser returned. Checking ChatGPT approval…');
       final credentials = await attempt.exchange(
         callback: returned, validateIdentity: validateIdentity,
       );
+      onStage?.call('Saving this account securely…');
       await persistSecurely(credentials);
       return credentials;
     } finally {
       try {
+        await delivery;
         await subscription?.cancel();
         await server?.close(force: true);
       } finally {

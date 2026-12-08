@@ -6,6 +6,7 @@ on:
       - 'experimental/mobile/**'
       - 'tools/bacy10_chatgpt_plan_upgrade.py'
       - 'tools/bacy10_bundle_kokoro.py'
+      - 'tools/bacy10_orbit_candidate.py'
       - 'tools/bacy10_bundle_asr.py'
       - 'tools/bacy10_bundle_complete.py'
       - 'tools/bacy10_build_livekit_package.py'
@@ -32,6 +33,9 @@ jobs:
         run: |
           python -m compileall -q tools
           python tools/bacy10_build_livekit_package.py --experimental-chatgpt --output source
+      - name: Label Orbit as a separate test install
+        if: github.ref == 'refs/heads/work/bacy-orbit-surface'
+        run: python tools/bacy10_orbit_candidate.py source/mobile
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -60,10 +64,10 @@ jobs:
         working-directory: source/mobile
         env:
           BACY_GOOGLE_SERVER_CLIENT_ID: ${{ vars.BACY_GOOGLE_SERVER_CLIENT_ID }}
-        run: flutter build apk --release --dart-define=BACY_GOOGLE_SERVER_CLIENT_ID="$BACY_GOOGLE_SERVER_CLIENT_ID"
+        run: flutter build apk --release --dart-define=BACY_GOOGLE_SERVER_CLIENT_ID="$BACY_GOOGLE_SERVER_CLIENT_ID" --dart-define=BACY_ORBIT_PREVIEW=${{ github.ref == 'refs/heads/work/bacy-orbit-surface' }}
       - uses: actions/upload-artifact@v4
         with:
-          name: BACY10-COMPLETE-OFFLINE-ANDROID
+          name: ${{ github.ref == 'refs/heads/work/bacy-orbit-surface' && 'BACY-ORBIT-4.0.1-ANDROID' || 'BACY10-COMPLETE-OFFLINE-ANDROID' }}
           path: source/mobile/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 7
           if-no-files-found: error

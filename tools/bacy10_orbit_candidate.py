@@ -1,0 +1,29 @@
+"""Mark Orbit CI builds as a separate Android test install; no signing-key edits."""
+from pathlib import Path
+import sys
+
+def replace(path: Path, old: str, new: str) -> None:
+    contents = path.read_text(encoding="utf-8")
+    if contents.count(old) != 1:
+        raise RuntimeError(f"Candidate identity anchor changed in {path.name}")
+    path.write_text(contents.replace(old, new, 1), encoding="utf-8")
+
+def prepare(mobile: Path) -> None:
+    replace(mobile / "pubspec.yaml", "version: 4.0.0+44", "version: 4.0.1+45")
+    gradle = mobile / "android/app/build.gradle"
+    replace(gradle, 'applicationId = "za.co.bacy10.personalassistant"',
+            'applicationId = "za.co.bacy10.personalassistant.orbit"')
+    manifest = mobile / "android/app/src/main/AndroidManifest.xml"
+    replace(manifest, 'android:label="BACY-10"', 'android:label="BACY Orbit"')
+    replace(manifest, 'android:launchMode="singleTop"', 'android:launchMode="singleTask"')
+    replace(manifest, '            <!-- Specifies an Android theme', '''            <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="bacyorbit" android:host="return" />
+            </intent-filter>
+            <!-- Specifies an Android theme''')
+
+if __name__ == "__main__":
+    prepare(Path(sys.argv[1]))

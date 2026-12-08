@@ -19,6 +19,7 @@ class ChatGptPlanDevice {
   static const _registrationKey = 'bacy_chatgpt_registration_v1';
   static const _grantKey = 'bacy_chatgpt_grant_v1';
   final _login = ChatGptPlanLogin();
+  final _signInStage = ValueNotifier<String>('');
   String? _historyKey;
 
   Future<String> _hostId() async {
@@ -45,6 +46,7 @@ class ChatGptPlanDevice {
     String? verifiedSubject;
     final grant = await _login.signIn(
       stableHostId: await _hostId(), savedClientId: oldClient,
+      onStage: (stage) => _signInStage.value=stage,
       openSystemBrowser: (uri) async {
         if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
           throw StateError('Could not open system browser.');
@@ -202,5 +204,5 @@ class ChatGptPlanDevice {
     saveHistory: saveHistory, instructions: instructions,
     memoryContext: memoryContext, syncTurn: syncTurn,
     loadArchives: loadArchives, archiveHistory: archiveHistory, personalisedInstructions: personalisedInstructions,
-    startNew: newConversation, startSearch: search, startAttach: attach, draft:draft, embedded:embedded, active:active, startConnect:startConnect);
+    startNew: newConversation, startSearch: search, startAttach: attach, draft:draft, embedded:embedded, active:active, startConnect:startConnect, signInStage:_signInStage);
 }
