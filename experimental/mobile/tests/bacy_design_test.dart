@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:voice_assistant/chatgpt_plan/bacy_offline_guard.dart';
 import 'package:voice_assistant/chatgpt_plan/chatgpt_plan_login.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,21 @@ import 'package:voice_assistant/chatgpt_plan/bacy_exports.dart';
 class _RealLocalHttp extends HttpOverrides {}
 
 void main() {
+  test('offline native operation interruption survives a new guard instance',()async{
+    final dir=await Directory.systemTemp.createTemp('bacy-guard-test');
+    try{
+      final file=File(dir.path+'/native-operation.pending');
+      final first=BacyOfflineGuard(file);
+      expect(await first.interrupted(),isNull);
+      for(final phase in ['Qwen model loading','Gemma model loading','Offline speech recognition','Offline speech synthesis']){
+        await first.begin(phase);
+        final restarted=BacyOfflineGuard(file);
+        expect(await restarted.interrupted(),phase);
+        await restarted.finish();
+        expect(await restarted.interrupted(),isNull);
+      }
+    }finally{await dir.delete(recursive:true);}
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   test('real loopback callback checks full authority, state, path and method',()async{
     final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);

@@ -13,6 +13,7 @@ import '../support/bacy10_memory.dart';
 import 'chatgpt_plan_voice.dart';
 import 'bacy_offline_mic.dart';
 import 'bacy_gemma.dart';
+import 'bacy_offline_guard.dart';
 import 'package:file_picker/file_picker.dart';
 
 class BacyOfflineScreen extends StatefulWidget {
@@ -27,9 +28,12 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   static const _digest = '6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e';
   static const _storage = FlutterSecureStorage();
   final _memory = BacyOfflineMemory();
-  LlamaController _llama = LlamaController();
+  LlamaController? _controller;
+  LlamaController get _llama=>_controller??=LlamaController();
+  BacyOfflineGuard? _guard;
+  bool _recovering=false;
   final _gemma=BacyGemma();
-  bool _usingGemma=false,_llamaLoaded=false;
+  bool _usingGemma=false;
   final _voice = ChatGptPlanVoice();
   final _mic=BacyOfflineMic();
   bool _recording=false;
@@ -52,15 +56,18 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       final folder=Directory('${directory.path}/bacy-offline');
       await folder.create(recursive:true);
       final model=File('${folder.path}/qwen2.5-1.5b-instruct-q4_k_m.gguf');
+      _guard=BacyOfflineGuard(File(folder.path+'/native-operation.pending'));
+      final interrupted=await _guard!.interrupted();
       final installed=await _valid(model);
       await _memory.migrate();
       final history=await _memory.recent();
       if(!mounted)return;
       setState((){_model=model;_installed=installed;_messages.addAll(history);
-        _status=installed?'Opening offline mode…':'Preparing the included model…';});
+        _recovering=interrupted!=null;
+        _status=_recovering?'Last offline operation was interrupted. Choose a brain to retry manually.':(installed?'Opening offline mode…':'Preparing the included model…');});
     }catch(_){if(mounted)setState(()=>_status='Could not read offline storage.');}
     finally{if(mounted)setState(()=>_loading=false);}
-    if(mounted&&_model!=null){
+    if(mounted&&_model!=null&&!_recovering){
       final advanced=await _storage.read(key:'bacy_preferred_local_model');
       if(!mounted)return;
       if(advanced=='gemma'&&await _gemma.installed()&&mounted){
@@ -73,13 +80,13 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
     if(model==null||_busy||_installed)return;
     setState((){_busy=true;_progress=0;_status='Preparing the included model…';});
     final temp=File(model.path+'.part');
-    IOSink? sink;
+    RandomAccessFile? sink;
     try{
       final manifest=jsonDecode(await rootBundle.loadString('assets/bacy_local/manifest.json')) as Map;
       if(manifest['sha256']!=_digest||manifest['size']!=_size||manifest['parts'] is! int)throw StateError('Invalid bundled manifest');
       final count=manifest['parts'] as int;
       if(count<1||count>150)throw StateError('Invalid bundle');
-      sink=temp.openWrite();
+      sink=await temp.open(mode:FileMode.write);
       var total=0;
       for(var index=0;index<count;index++){
         if(_disposed)throw StateError('Closed');
@@ -87,10 +94,10 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         final bytes=data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes);
         total+=bytes.length;
         if(total>_size)throw StateError('Invalid bundle size');
-        sink.add(bytes);
-        await sink.flush();
+        await sink.writeFrom(bytes);
         if(mounted)setState(()=>_progress=(total/_size).clamp(0.0,1.0).toDouble());
       }
+      await sink.flush();
       await sink.close();sink=null;
       if(total!=_size||!await _valid(temp))throw StateError('Model integrity check failed');
       if(_disposed)throw StateError('Closed');
@@ -107,21 +114,25 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   Future<void> _open() async {
     final model=_model;
     if(model==null||!_installed||_busy)return;
-    setState((){_busy=true;_status='Loading local intelligence…';});
+    setState((){_busy=true;_ready=false;_status='Loading Qwen in compatibility mode…';});
     try{
-      await _llama.loadModel(modelPath:model.path,threads:4,contextSize:4096,gpuLayers:0);
-      _llamaLoaded=true;
+      await _guard?.begin('Qwen model loading');
+      await _llama.loadModel(modelPath:model.path,threads:2,contextSize:2048,gpuLayers:0);
+      _recovering=false;
       if(mounted)setState((){_ready=true;_status='Offline · on your device';});
-    }catch(_){if(mounted)setState(()=>_status='Could not load the model. Close other apps and retry.');}
-    finally{if(mounted)setState(()=>_busy=false);}
+    }catch(_){if(mounted)setState(()=>_status='Qwen could not load. Close other apps, then choose a brain to retry.');}
+    finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _openGemma()async{
     if(_busy||_recording||!mounted)return;
     setState((){_busy=true;_ready=false;_status='Loading Gemma 4 E4B…';});
     var fallback=false;
     try{
-      if(_llamaLoaded){await _llama.stop();await _llama.dispose();_llamaLoaded=false;_llama=LlamaController();}
+      await _guard?.begin('Gemma model loading');
+      final controller=_controller;
+      if(controller!=null){await controller.stop();await controller.dispose();_controller=null;}
       await _gemma.open();
+      _recovering=false;
       await _storage.write(key:'bacy_preferred_local_model',value:'gemma');
       if(mounted)setState((){_usingGemma=true;_ready=true;_status='Gemma 4 · offline';});
     }catch(_){
@@ -129,7 +140,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       await _storage.write(key:'bacy_preferred_local_model',value:'qwen');
       fallback=true;
       if(mounted)setState((){_usingGemma=false;_status='Gemma could not load. Opening the included fast model.';});
-    }finally{if(mounted)setState(()=>_busy=false);}
+    }finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
     if(fallback&&mounted){if(_installed){await _open();}else{await _install();}}
   }
   Future<void> _chooseBrain()async{
@@ -146,7 +157,8 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
     if(!mounted||choice==null)return;
     if(choice=='qwen'){
       if(!_usingGemma&&_ready)return;
-      await _gemma.unload();
+      await _guard?.begin('Gemma engine unloading');
+      try{await _gemma.unload();}finally{await _guard?.finish();}
       await _storage.write(key:'bacy_preferred_local_model',value:'qwen');
       if(!mounted)return;
       setState((){_usingGemma=false;_ready=false;});
@@ -194,13 +206,14 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
     _recordLimit?.cancel();
     setState((){_recording=false;_busy=true;_status='Transcribing on your device…';});
     try{
+      await _guard?.begin('Offline speech recognition');
       final text=await _mic.stop();
       if(mounted)setState((){
         if(text.isNotEmpty){_composer.text=(_composer.text.trim()+' '+text).trim();_composer.selection=TextSelection.collapsed(offset:_composer.text.length);}
         _status=text.isEmpty?'No speech detected. Try again.':'Review your message, then send.';
       });
     }catch(_){if(mounted)setState(()=>_status='Offline transcription failed. Try again.');}
-    finally{if(mounted)setState(()=>_busy=false);}
+    finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _send() async {
     final input=_composer.text.trim();
@@ -213,7 +226,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       final profile=await _storage.read(key:'bacy_design_personalisation_v1')??'';
       const base='You are BACY 10, a helpful personal AI assistant running offline. Be natural, concise and honest. You have no live internet or external tools. Do not claim to perform external actions. Protect personal information and avoid facilitating serious harm.';
       final history=<ChatMessage>[];
-      var budget=_usingGemma?16000:4000;
+      var budget=_usingGemma?16000:2400;
       for(final m in _messages.reversed){
         final content=m['content']??'';
         if(content.length>budget)break;
@@ -226,6 +239,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       final factContext=BacyRecall.context(input,facts.entries.map((e)=>{'role':'fact','content':'${e.key}: ${e.value}'}),budget:650,limit:3);
       final prompt=base+(profile.isEmpty?'':' Owner communication preferences: '+BacyRecall.clip(profile,500))+factContext+recall;
       final output=StringBuffer();
+      await _guard?.begin(_usingGemma?'Gemma generation':'Qwen generation');
       Stream<String> tokens;
       if(_usingGemma){
         final earlier=history.take(history.length-1).map((m)=>{'role':m.role,'content':m.content}).toList();
@@ -239,6 +253,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         output.write(token);
         if(mounted)setState(()=>_partial=output.toString());
       }
+      await _guard?.finish();
       if(!mounted)return;
       final answer=output.toString().trim();
       if(answer.isEmpty)throw StateError('Empty local response');
@@ -247,17 +262,20 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         if(mounted&&_messages.length>100)setState(()=>_messages.removeRange(0,_messages.length-100));
       }catch(_){if(mounted)setState(()=>_status='Response generated, but local history could not be saved.');}
       if(_speaking&&mounted){
-        try{await _voice.speak(answer);}catch(_){if(mounted)setState(()=>_status='Text generated; local speech failed.');}
+        try{await _guard?.begin('Offline speech synthesis');await _voice.speak(answer);}catch(_){if(mounted)setState(()=>_status='Text generated; local speech failed.');}finally{await _guard?.finish();}
       }
     }catch(_){if(mounted)setState((){_partial='';_status='Local generation failed. Try a shorter message.';});}
-    finally{if(mounted)setState(()=>_busy=false);}
+    finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _cleanup() async {
-    try{await _llama.stop();}catch(_){}
-    try{await _llama.dispose();}catch(_){}
-    await _gemma.close();
-    await _mic.close();
-    await _voice.close();
+    final controller=_controller;
+    await _guard?.begin('Offline engine shutdown');
+    try{
+      if(controller!=null){try{await controller.stop();}catch(_){}try{await controller.dispose();}catch(_){}}
+      try{await _gemma.close();}catch(_){}
+      try{await _mic.close();}catch(_){}
+      try{await _voice.close();}catch(_){}
+    }finally{await _guard?.finish();}
   }
   @override
   void dispose(){

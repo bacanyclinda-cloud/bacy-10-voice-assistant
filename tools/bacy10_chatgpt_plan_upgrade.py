@@ -14,7 +14,7 @@ def apply(root: Path) -> None:
         "chatgpt_model_policy.dart", "chatgpt_plan_login.dart",
         "chatgpt_plan_screen.dart", "chatgpt_oidc_validation.dart",
         "chatgpt_plan_device.dart", "chatgpt_plan_voice.dart",
-        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_offline_mic.dart", "bacy_gemma.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart", "bacy_google.dart", "bacy_google_screen.dart", "bacy_phone_media.dart", "bacy_tasks.dart", "bacy_exports.dart", "bacy_media_client.dart", "bacy_creation_screen.dart",
+        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_offline_mic.dart", "bacy_gemma.dart", "bacy_offline_guard.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart", "bacy_google.dart", "bacy_google_screen.dart", "bacy_phone_media.dart", "bacy_tasks.dart", "bacy_exports.dart", "bacy_media_client.dart", "bacy_creation_screen.dart",
     )
     target.mkdir(parents=True, exist_ok=True)
     for filename in files:
@@ -223,4 +223,30 @@ def apply(root: Path) -> None:
     )
     if count != 1:
         raise RuntimeError("Android minSdk anchor changed")
+    # Keep the release JNI entrypoints and Kotlin callbacks for local inference.
+    # Native code can resolve callback names directly; Dart cannot catch SIGABRT.
+    rules = gradle.parent / "proguard-rules.pro"
+    existing = rules.read_text(encoding="utf-8") if rules.exists() else ""
+    keep = """# BACY local inference JNI
+-keep class com.write4me.llama_flutter_android.** { *; }
+-keep class kotlin.jvm.functions.Function1
+-keepclassmembers class * implements kotlin.jvm.functions.Function1 {
+    public java.lang.Object invoke(java.lang.Object);
+}
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+"""
+    if keep not in existing:
+        rules.write_text(existing + "\n" + keep, encoding="utf-8")
+    if "proguard-rules.pro" not in text:
+        release = r"(?m)^([ \t]*)release\s*\{"
+        def preserve_jni(match):
+            line = ('proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+                    if gradle.suffix == ".kts" else
+                    'proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"')
+            return match.group(0) + "\n" + match.group(1) + "    " + line
+        text, count = re.subn(release, preserve_jni, text)
+        if count != 1:
+            raise RuntimeError("Android release configuration changed; cannot safely attach JNI keep rules")
     gradle.write_text(text, encoding="utf-8")
