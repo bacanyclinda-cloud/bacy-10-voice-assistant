@@ -45,21 +45,26 @@ void main() {
     expect(BacyAppearanceStore.state.value.mode,BacyTheme.lavender);
     expect(BacyAppearanceStore.state.value.accent,value.accent);
   });
-  testWidgets('navigation opens and retains the mounted original content', (tester) async {
+  testWidgets('new home, voice and workspace retain original voice surface', (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme:BacyDesign.theme(BacyTheme.warmWhite,const Color(0xFF676F60),Brightness.light),
       home:const BacyModernShell(child:Text('Original voice surface')),
     ));
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, Boss.'),findsOneWidget);
+    expect(find.text('Original voice surface',skipOffstage:false),findsOneWidget);
+    await tester.tap(find.byTooltip('Voice'));
+    await tester.pumpAndSettle();
     expect(find.text('Original voice surface'),findsOneWidget);
+    await tester.tap(find.byTooltip('Workspace'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your workspace'),findsOneWidget);
+    expect(find.text('Creation'),findsOneWidget);
     await tester.tap(find.byTooltip('Open navigation'));
     await tester.pumpAndSettle();
     expect(find.text('New conversation'),findsOneWidget);
-    expect(find.text('Connected applications'),findsOneWidget);
-    expect(find.text('Files and documents'),findsOneWidget);
-    expect(find.text('Your profile'),findsOneWidget);
     await tester.tap(find.byTooltip('Close navigation'));
     await tester.pumpAndSettle();
-    expect(find.text('Original voice surface'),findsOneWidget);
     expect(tester.takeException(),isNull);
   });
   testWidgets('plugin settings use the actual stored three-slot configuration', (tester) async {

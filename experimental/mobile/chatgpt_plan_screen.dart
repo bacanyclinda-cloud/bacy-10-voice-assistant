@@ -34,7 +34,7 @@ class ChatGptPlanScreen extends StatefulWidget {
     required this.loadHistory,required this.saveHistory,required this.instructions,
     required this.memoryContext,required this.syncTurn,required this.loadArchives,
     required this.archiveHistory,required this.personalisedInstructions,
-    this.startNew=false,this.startSearch=false,this.startAttach=false});
+    this.startNew=false,this.startSearch=false,this.startAttach=false,this.draft=''});
   final Future<Map<String,dynamic>> Function() authorize;
   final Future<void> Function() disconnect;
   final Future<List<Map<String,String>>> Function() loadHistory;
@@ -46,12 +46,14 @@ class ChatGptPlanScreen extends StatefulWidget {
   final Future<void> Function(List<Map<String,String>>) archiveHistory;
   final Future<String> Function() personalisedInstructions;
   final bool startNew,startSearch,startAttach;
+  final String draft;
   @override
   State<ChatGptPlanScreen> createState()=>_ChatGptPlanScreenState();
 }
 
 class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
-  final _composer=TextEditingController();
+  late final _composer=TextEditingController(text:widget.draft);
+  double _micEnergy=0;
   final _speech=stt.SpeechToText();
   final _voice=ChatGptPlanVoice();
   ChatGptPlanClient? _client;
@@ -246,10 +248,11 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
     if(_busy)return;
     if(_speech.isListening){await _speech.stop();return;}
     try{
-      final ready=await _speech.initialize(onStatus:(status){if(mounted)setState(()=>_listening=status=='listening');},
+      final ready=await _speech.initialize(onStatus:(status){if(mounted)setState((){_listening=status=='listening';if(!_listening)_micEnergy=0;});},
         onError:(_){if(mounted)setState(()=>_listening=false);_notice('Speech recognition unavailable.');});
       if(!ready||!mounted)return;
       await _speech.listen(onResult:(result){if(mounted)setState(()=>_composer.text=result.recognizedWords);},
+        onSoundLevelChange:(level){if(mounted&&_listening)setState(()=>_micEnergy=(level/10).clamp(0.0,1.8).toDouble());},
         listenOptions:stt.SpeechListenOptions(partialResults:true));
     }catch(_){_notice('Microphone recognition could not start.');}
   }
@@ -332,13 +335,13 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       return Center(child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox(width: dimension, height: dimension, child: const BacyPresence()),
+          SizedBox(width: dimension, height: 90, child: BacyPresence(animate:_listening,active:_listening,energy:_micEnergy)),
           const SizedBox(height: 8),
-          Text('What’s on your mind?', textAlign: TextAlign.center,
+          Text('How can I help?', textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.headlineSmall),
           if (!connected) ...[
             const SizedBox(height: 12),
-            Text('Connect your ChatGPT account to start a private conversation. Plan usage limits apply.',
+            Text('Sign in to start an online conversation. Your draft stays here until you send it.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
             const SizedBox(height: 18),
@@ -372,6 +375,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       ]),
     ]),body:SafeArea(child:Column(children:[
       if(_busy)const LinearProgressIndicator(minHeight:2),
+      if(_listening)SizedBox(height:36,width:230,child:BacyPresence(active:true,energy:_micEnergy)),
       if(_error!=null)Padding(padding:const EdgeInsets.all(12),child:Text(_error!,style:TextStyle(color:colors.error))),
       Expanded(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),
         child:!connected||displayed.isEmpty?_emptyPresence(connected:connected):
@@ -380,7 +384,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
             return _bubble(m['content']??'',m['role']=='user',streaming:_partial.isNotEmpty&&index==displayed.length-1);
           }),
       ))),
-      if(connected)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),child:Padding(
+      if(connected||widget.draft.isNotEmpty)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),child:Padding(
         padding:const EdgeInsets.fromLTRB(12,4,12,10),child:Container(
           decoration:BoxDecoration(color:colors.surfaceContainer,borderRadius:BorderRadius.circular(25),
             border:Border.all(color:colors.outlineVariant.withValues(alpha:.45))),
@@ -397,7 +401,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
                 decoration:const InputDecoration(hintText:'Message BACY',filled:false,border:InputBorder.none,
                   enabledBorder:InputBorder.none,focusedBorder:InputBorder.none,contentPadding:EdgeInsets.symmetric(vertical:12)))),
               AnimatedSwitcher(duration:duration,child:_canSend?IconButton.filled(key:const ValueKey('send'),
-                tooltip:'Send message',onPressed:_busy?null:_send,icon:const Icon(Icons.arrow_upward_rounded)):
+                tooltip:connected?'Send message':'Sign in to send',onPressed:_busy?null:connected?_send:_connect,icon:const Icon(Icons.arrow_upward_rounded)):
                 IconButton(key:const ValueKey('mic'),tooltip:_listening?'Stop listening':'Dictate message',
                   onPressed:_busy?null:_mic,icon:Icon(_listening?Icons.mic_off_rounded:Icons.mic_none_rounded))),
             ]),

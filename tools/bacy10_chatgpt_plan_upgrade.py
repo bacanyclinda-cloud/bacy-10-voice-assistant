@@ -107,7 +107,7 @@ def apply(root: Path) -> None:
     test_dir.mkdir(exist_ok=True)
     shutil.copy2(source / "tests" / "bacy_design_test.dart", test_dir / "bacy_design_test.dart")
 
-    # Keep the original LiveKit orb implementation as a selectable fallback.
+    # Keep the original LiveKit visual as a selectable fallback; default to an open line field.
     # Only the painter changes: live audio, readiness and microphone state stay real.
     orb = mobile / "lib" / "widgets" / "bacy_live_orb.dart"
     text = orb.read_text(encoding="utf-8")
@@ -129,7 +129,7 @@ def apply(root: Path) -> None:
     anchor = "const SizedBox(width: 322, height: 322, child: BacyLiveOrb())"
     if text.count(anchor) == 1:
         text = text.replace(anchor, """SizedBox.square(
-              dimension: (MediaQuery.sizeOf(context).shortestSide * .88).clamp(180.0, 420.0).toDouble(),
+              dimension: (MediaQuery.sizeOf(context).shortestSide * .72).clamp(160.0, 320.0).toDouble(),
               child: const BacyLiveOrb())""", 1)
         welcome.write_text(text, encoding="utf-8")
 

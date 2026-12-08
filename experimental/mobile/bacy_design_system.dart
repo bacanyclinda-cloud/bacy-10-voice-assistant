@@ -20,7 +20,7 @@ class BacyDesign {
       BacyTheme.lavender => const Color(0xFFF5F1FC),
       BacyTheme.graphite => const Color(0xFF222427),
       BacyTheme.midnight => const Color(0xFF08090B),
-      _ => dark ? const Color(0xFF161719) : const Color(0xFFFAFAF8),
+      _ => dark ? const Color(0xFF161719) : const Color(0xFFF5F5F4),
     };
     final surface = dark ? (mode == BacyTheme.midnight ?
       const Color(0xFF151618) : const Color(0xFF303236)) : Colors.white;
@@ -34,7 +34,8 @@ class BacyDesign {
       materialTapTargetSize: MaterialTapTargetSize.padded);
     return base.copyWith(
       textTheme: base.textTheme.copyWith(
-        headlineSmall: base.textTheme.headlineSmall?.copyWith(fontSize: 26, fontWeight: FontWeight.w600, letterSpacing: -.7),
+        headlineSmall: base.textTheme.headlineSmall?.copyWith(fontSize: 26, fontWeight: FontWeight.w500, letterSpacing: -.7),
+        headlineMedium: base.textTheme.headlineMedium?.copyWith(fontSize: 30, fontWeight: FontWeight.w500, letterSpacing: -.9),
         titleLarge: base.textTheme.titleLarge?.copyWith(fontSize: 21, fontWeight: FontWeight.w600, letterSpacing: -.4),
         bodyLarge: base.textTheme.bodyLarge?.copyWith(fontSize: 16, height: 1.5),
         bodyMedium: base.textTheme.bodyMedium?.copyWith(fontSize: 14, height: 1.45)),
@@ -80,7 +81,7 @@ class BacyAppearanceStore {
   static Future<void> save(BacyAppearance value) async {
     await _storage.write(key: 'bacy_design_theme_v1', value: value.mode.name);
     await _storage.write(key: 'bacy_design_accent_v1', value: value.accent.toARGB32().toString());
-    await _storage.write(key: 'bacy_design_presence_v1', value: value.modernPresence ? 'silver' : 'classic');
+    await _storage.write(key: 'bacy_design_presence_v1', value: value.modernPresence ? 'lines' : 'classic');
     state.value = value;
   }
 }
