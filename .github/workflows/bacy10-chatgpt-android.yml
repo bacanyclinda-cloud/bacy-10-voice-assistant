@@ -47,6 +47,9 @@ jobs:
       - name: Analyze code
         working-directory: source/mobile
         run: flutter analyze --no-fatal-infos
+      - name: Test modern BACY UI and theme regression cases
+        working-directory: source/mobile
+        run: flutter test test/bacy_design_test.dart
       - name: Build APK
         working-directory: source/mobile
         run: flutter build apk --release
