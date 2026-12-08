@@ -1,7 +1,10 @@
 // Experimental screen, not yet part of the released APK.
 // Use a validated account-specific OAuth credential provider.
 // No mock messages, LiveKit, backend proxy or paid API-key fallback.
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'chatgpt_plan_voice.dart';
 import 'chatgpt_plan_client.dart';
 import 'chatgpt_model_policy.dart';
 
@@ -31,9 +34,16 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
   String? _error;
   bool _busy = false;
   bool _useMemory = false;
+  bool _speak = true;
+  bool _autoModel = true;
+  bool _listening = false;
+  final _voice = ChatGptPlanVoice();
+  final _speech = stt.SpeechToText();
 
   @override
   void dispose() {
+    unawaited(_voice.close());
+    unawaited(_speech.cancel());
     _composer.dispose();
     super.dispose();
   }
@@ -66,17 +76,51 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
     }
   }
 
+  Future<void> _mic() async {
+    if (_busy) return;
+    if (_speech.isListening) { await _speech.stop(); return; }
+    try {
+      final ready = await _speech.initialize(
+        onStatus: (status) { if (mounted) setState(() => _listening = status == 'listening'); },
+        onError: (error) { if (mounted) setState(() { _listening = false; _error = 'Speech recognition unavailable.'; }); },
+      );
+      if (!ready || !mounted) return;
+      await _speech.listen(onResult: (result) {
+        if (mounted) setState(() => _composer.text = result.recognizedWords);
+      }, listenOptions: stt.SpeechListenOptions(partialResults: true));
+    } catch (_) {
+      if (mounted) setState(() { _listening = false; _error = 'Microphone recognition could not start.'; });
+    }
+  }
+
+  String _selectedModel(String message, String manual) {
+    if (!_autoModel) return manual;
+    String? find(RegExp pattern) {
+      for (final item in _models) {
+        final slug = item['slug'];
+        if (slug != null && pattern.hasMatch(slug)) return slug;
+      }
+      return null;
+    }
+    final fast = find(RegExp(r'mini|instant|light|nano', caseSensitive: false)) ?? manual;
+    final advanced = find(RegExp(r'think|reason|pro', caseSensitive: false)) ?? manual;
+    return ChatGptModelPolicy(accountCatalog: _models, everydayModel: fast,
+      reasoningModel: advanced).select(message);
+  }
+
   Future<void> _send() async {
     final client = _client;
     final model = _model;
     final message = _composer.text.trim();
     if (_busy || client == null || model == null || message.isEmpty) return;
+    await _speech.stop();
+    if (!mounted || _busy) return;
     final pending = [..._history, {'role': 'user', 'content': message}];
     setState(() { _busy = true; _partial = ''; _error = null; });
     try {
       final context = _useMemory ? await widget.memoryContext(message) : '';
       final answer = await client.respond(
-        model: model, history: ChatGptModelPolicy.recentContext(pending),
+        model: _selectedModel(message, model), history: ChatGptModelPolicy.recentContext(pending),
         instructions: widget.instructions + context,
         onDelta: (delta) {
           if (mounted) setState(() => _partial += delta);
@@ -92,6 +136,10 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       } catch (_) {
         if (mounted) setState(() => _error =
           'Response received, but saving conversation history failed.');
+      }
+      if (_speak && mounted) {
+        try { await _voice.speak(answer); }
+        catch (_) { if (mounted) setState(() => _error = 'Text response received; local voice failed.'); }
       }
     } catch (_) {
       if (mounted) setState(() {
@@ -138,11 +186,15 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
         if (connected) Padding(padding: const EdgeInsets.all(12),
           child: DropdownButton<String>(
             isExpanded: true, value: _model,
-            onChanged: _busy ? null : (value) => setState(() => _model = value),
+            onChanged: _busy || _autoModel ? null : (value) => setState(() => _model = value),
             items: _models.map((m) => DropdownMenuItem<String>(
               value: m['slug'], child: Text(m['display_name'] ?? m['slug']!),
             )).toList(),
           )),
+        if (connected) SwitchListTile.adaptive(title: const Text('Automatic model selection'),
+          value: _autoModel, onChanged: _busy ? null : (v) => setState(() => _autoModel = v)),
+        if (connected) SwitchListTile.adaptive(title: const Text('Kokoro voice (local)'),
+          value: _speak, onChanged: _busy ? null : (v) => setState(() => _speak = v)),
         if (connected) SwitchListTile.adaptive(
           title: const Text('Use existing BACY memory'),
           subtitle: const Text('Send relevant saved facts to OpenAI and sync new turns to BACY cloud memory.'),
@@ -165,6 +217,8 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
               minLines: 1, maxLines: 5, decoration: const InputDecoration(
                 hintText: 'Message BACY 10', border: OutlineInputBorder()),
             )),
+            IconButton(onPressed: _busy ? null : _mic,
+              icon: Icon(_listening ? Icons.mic_off : Icons.mic), tooltip: 'Dictate message using device recognition'),
             IconButton(onPressed: _busy ? null : _send,
               icon: const Icon(Icons.send), tooltip: 'Send'),
           ])),
