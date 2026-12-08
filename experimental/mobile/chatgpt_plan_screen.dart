@@ -151,10 +151,40 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       if(mounted)setState(()=>_attachments.add(_Attachment(file.name,content,bytes.length)));
     }catch(_){_notice('Unable to read the selected file as UTF-8 text.');}
   }
+  Future<void> _checkBuild() async {
+    if (_busy) return;
+    final client=HttpClient()..connectionTimeout=const Duration(seconds:12);
+    setState(()=>_busy=true);
+    try {
+      final request=await client.postUrl(Uri.https(
+        'bacy10-shared-mcp.loopsecure-bacanyclinda.workers.dev','/mcp'));
+      request.followRedirects=false;
+      request.headers.contentType=ContentType.json;
+      request.headers.set(HttpHeaders.acceptHeader,'application/json, text/event-stream');
+      request.write(jsonEncode({'jsonrpc':'2.0','id':1,'method':'tools/call',
+        'params':{'name':'bacy_build_status','arguments':<String,dynamic>{}}}));
+      final response=await request.close().timeout(const Duration(seconds:20));
+      if(response.statusCode!=200)throw StateError('Gateway unavailable');
+      final body=await response.transform(utf8.decoder).join().timeout(const Duration(seconds:20));
+      final rpc=jsonDecode(body) as Map;
+      final result=rpc['result'] as Map;
+      if(result['isError']==true)throw StateError('Tool unavailable');
+      final content=(result['content'] as List).first as Map;
+      final data=jsonDecode(content['text'] as String) as Map;
+      if(!mounted)return;
+      await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Live BACY build status'),
+        content:Text('Status: ${data['status']??'Unknown'}\nResult: ${data['conclusion']??'Not completed'}\nUpdated: ${data['updatedAt']??'Unavailable'}\n\nSource: public GitHub Actions via BACY gateway'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+    }catch(_){_notice('Live build status could not be retrieved.');}
+    finally{client.close(force:true);if(mounted)setState(()=>_busy=false);}
+  }
   Future<void> _tools() async {
     final action=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
       ListTile(leading:const Icon(Icons.attach_file_rounded),title:const Text('Attach a file'),
         subtitle:const Text('Text, code, Markdown, JSON or CSV · up to 16 KB each'),onTap:()=>Navigator.pop(ctx,'file')),
+      ListTile(leading:const Icon(Icons.cloud_done_outlined),title:const Text('Check BACY build'),
+        subtitle:const Text('Live public GitHub status · no login required'),onTap:()=>Navigator.pop(ctx,'build')),
       ListTile(leading:const Icon(Icons.extension_outlined),title:const Text('Add a plugin'),
         subtitle:const Text('Manage authorised BACY connections'),onTap:()=>Navigator.pop(ctx,'plugin')),
       ListTile(leading:const Icon(Icons.tune_rounded),title:const Text('Conversation settings'),onTap:()=>Navigator.pop(ctx,'settings')),
@@ -162,6 +192,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
     ])));
     if(!mounted)return;
     if(action=='file')await _pickFile();
+    if(action=='build')await _checkBuild();
     if(action=='plugin')bacyOpen(context,const BacyPluginSettings());
     if(action=='settings')await _settings();
   }
