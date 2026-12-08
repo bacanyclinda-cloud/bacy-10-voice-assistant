@@ -61,7 +61,8 @@ class BacyDesign {
 class BacyAppearance {
   final BacyTheme mode;
   final Color accent;
-  const BacyAppearance(this.mode, this.accent);
+  final bool modernPresence;
+  const BacyAppearance(this.mode, this.accent, {this.modernPresence = true});
 }
 
 class BacyAppearanceStore {
@@ -72,12 +73,14 @@ class BacyAppearanceStore {
       final name = await _storage.read(key: 'bacy_design_theme_v1');
       final raw = await _storage.read(key: 'bacy_design_accent_v1');
       final mode = BacyTheme.values.where((m) => m.name == name).firstOrNull ?? BacyTheme.system;
-      state.value = BacyAppearance(mode, Color(int.tryParse(raw ?? '') ?? 0xFF676F60));
+      final modern = await _storage.read(key: 'bacy_design_presence_v1');
+      state.value = BacyAppearance(mode, Color(int.tryParse(raw ?? '') ?? 0xFF676F60), modernPresence: modern != 'classic');
     } catch (_) { /* keep system defaults */ }
   }
   static Future<void> save(BacyAppearance value) async {
     await _storage.write(key: 'bacy_design_theme_v1', value: value.mode.name);
     await _storage.write(key: 'bacy_design_accent_v1', value: value.accent.toARGB32().toString());
+    await _storage.write(key: 'bacy_design_presence_v1', value: value.modernPresence ? 'silver' : 'classic');
     state.value = value;
   }
 }
