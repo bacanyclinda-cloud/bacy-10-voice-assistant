@@ -95,7 +95,6 @@ class _BacyModernShellState extends State<BacyModernShell> {
                   onTap: () => _go(const BacyPersonalisation()), trailing: const Icon(Icons.chevron_right_rounded))),
               ])))),
           )),
-        ),
       ]),
     ));
   }
