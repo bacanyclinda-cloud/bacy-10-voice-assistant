@@ -128,7 +128,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Profile'),findsOneWidget);
       expect(find.text('Offline AI'),findsOneWidget);
-      expect(find.text('Privacy'),findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Privacy'),100,
+        scrollable:find.ancestor(of:find.text('Profile'),matching:find.byType(Scrollable)));
+      await tester.tap(find.text('Privacy'));
+      await tester.pumpAndSettle();
+      expect(find.text('Privacy and security'),findsOneWidget);
       expect(tester.takeException(),isNull);
     });
   }
