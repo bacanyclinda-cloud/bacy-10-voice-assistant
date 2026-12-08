@@ -1,0 +1,22 @@
+name: BACY shared MCP tests
+on:
+  push:
+    branches: [feature/chatgpt-plan-integration]
+    paths:
+      - 'cloud/bacy10-shared-mcp-worker*'
+      - '.github/workflows/bacy10-shared-mcp.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test cloud/bacy10-shared-mcp-worker.test.mjs
