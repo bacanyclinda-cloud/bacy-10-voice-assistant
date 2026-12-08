@@ -6,6 +6,7 @@ on:
       - 'experimental/mobile/**'
       - 'tools/bacy10_chatgpt_plan_upgrade.py'
       - 'tools/bacy10_bundle_kokoro.py'
+      - 'tools/bacy10_bundle_asr.py'
       - 'tools/bacy10_bundle_complete.py'
       - 'tools/bacy10_build_livekit_package.py'
       - '.github/workflows/bacy10-chatgpt-android.yml'
@@ -44,6 +45,8 @@ jobs:
         run: python tools/bacy10_bundle_kokoro.py source/mobile
       - name: Bundle complete local model and fonts
         run: python tools/bacy10_bundle_complete.py source/mobile
+      - name: Bundle offline English speech recognition
+        run: python tools/bacy10_bundle_asr.py source/mobile
       - name: Resolve dependencies
         working-directory: source/mobile
         run: flutter pub get

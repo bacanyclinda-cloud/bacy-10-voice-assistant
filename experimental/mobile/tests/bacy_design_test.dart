@@ -10,12 +10,14 @@ import 'package:voice_assistant/chatgpt_plan/bacy_modern_shell.dart';
 import 'package:archive/archive.dart';
 import 'package:voice_assistant/chatgpt_plan/bacy_exports.dart';
 
+class _RealLocalHttp extends HttpOverrides {}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test('real loopback callback checks full authority, state, path and method',()async{
     final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
     final redirect=Uri.parse('http://127.0.0.1:'+server.port.toString()+'/auth/callback');
-    final client=HttpClient()..findProxy=(_)=>'DIRECT';
+    final client=_RealLocalHttp().createHttpClient(null)..findProxy=(_)=>'DIRECT';
     final subscription=server.listen((request)async{
       final accepted=ChatGptPlanLogin.validCallback(request,redirect,'expected-state');
       request.response.statusCode=accepted?200:400;

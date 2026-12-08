@@ -11,6 +11,7 @@ import 'bacy_presence.dart';
 import 'bacy_long_memory.dart';
 import '../support/bacy10_memory.dart';
 import 'chatgpt_plan_voice.dart';
+import 'bacy_offline_mic.dart';
 
 class BacyOfflineScreen extends StatefulWidget {
   const BacyOfflineScreen({super.key,this.draft=''});
@@ -26,6 +27,9 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   final _memory = BacyOfflineMemory();
   final _llama = LlamaController();
   final _voice = ChatGptPlanVoice();
+  final _mic=BacyOfflineMic();
+  bool _recording=false;
+  Timer? _recordLimit;
   final _composer = TextEditingController();
   final _messages = <Map<String,String>>[];
   File? _model;
@@ -100,9 +104,33 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
     }catch(_){if(mounted)setState(()=>_status='Could not load the model. Close other apps and retry.');}
     finally{if(mounted)setState(()=>_busy=false);}
   }
+  Future<void> _toggleMic()async{
+    if(!_ready||_busy)return;
+    if(!_recording){
+      setState(()=>_busy=true);
+      try{
+        await _mic.start();
+        if(!mounted)return;
+        setState((){_recording=true;_status='Listening offline · tap to stop';});
+        _recordLimit=Timer(const Duration(seconds:30),(){if(mounted&&_recording)unawaited(_toggleMic());});
+      }catch(_){if(mounted)setState(()=>_status='Could not start the microphone. Check permissions.');}
+      finally{if(mounted)setState(()=>_busy=false);}
+      return;
+    }
+    _recordLimit?.cancel();
+    setState((){_recording=false;_busy=true;_status='Transcribing on your device…';});
+    try{
+      final text=await _mic.stop();
+      if(mounted)setState((){
+        if(text.isNotEmpty){_composer.text=(_composer.text.trim()+' '+text).trim();_composer.selection=TextSelection.collapsed(offset:_composer.text.length);}
+        _status=text.isEmpty?'No speech detected. Try again.':'Review your message, then send.';
+      });
+    }catch(_){if(mounted)setState(()=>_status='Offline transcription failed. Try again.');}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
   Future<void> _send() async {
     final input=_composer.text.trim();
-    if(!_ready||_busy||input.isEmpty)return;
+    if(!_ready||_busy||_recording||input.isEmpty)return;
     if(input.length>1600){setState(()=>_status='Keep offline messages under 1,600 characters.');return;}
     setState((){_busy=true;_status='Thinking on device…';_partial='';_composer.clear();
       _messages.add({'role':'user','content':input});});
@@ -146,16 +174,17 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   Future<void> _cleanup() async {
     try{await _llama.stop();}catch(_){}
     try{await _llama.dispose();}catch(_){}
+    await _mic.close();
     await _voice.close();
   }
   @override
   void dispose(){
-    _disposed=true;unawaited(_cleanup());_composer.dispose();super.dispose();
+    _recordLimit?.cancel();_disposed=true;unawaited(_cleanup());_composer.dispose();super.dispose();
   }
   @override
   Widget build(BuildContext context){
     final theme=Theme.of(context);
-    return PopScope(canPop:!_busy,child:Scaffold(
+    return PopScope(canPop:!_busy&&!_recording,child:Scaffold(
       appBar:AppBar(title:const Text('Offline'),actions:[
         IconButton(tooltip:_speaking?'Mute local voice':'Enable local voice',onPressed:_busy?null:()=>setState(()=>_speaking=!_speaking),
           icon:Icon(_speaking?Icons.volume_up_outlined:Icons.volume_off_outlined)),
@@ -184,7 +213,8 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         if(_ready)Padding(padding:const EdgeInsets.all(12),child:Row(children:[
           Expanded(child:TextField(controller:_composer,enabled:!_busy,maxLines:4,minLines:1,
             maxLength:1600,decoration:const InputDecoration(hintText:'Ask offline',counterText:''))),
-          IconButton.filled(onPressed:_busy?null:_send,tooltip:'Send offline message',icon:const Icon(Icons.arrow_upward_rounded)),
+          IconButton(onPressed:_busy?null:_toggleMic,tooltip:_recording?'Stop recording':'Speak offline',icon:Icon(_recording?Icons.stop_circle_outlined:Icons.mic_none_rounded)),
+          IconButton.filled(onPressed:_busy||_recording?null:_send,tooltip:'Send offline message',icon:const Icon(Icons.arrow_upward_rounded)),
         ])),
       ])),
     ));
