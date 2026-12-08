@@ -12,7 +12,7 @@ class BacyMedia {
 class BacyMediaClient {
   static const host='generativelanguage.googleapis.com';
   static const imageModel='gemini-3.1-flash-image';
-  static const videoModel='gemini-omni-flash-preview';
+  static const videoModel='gemini-omni-1.2-flash';
   Future<bool> configured()async=>(await BacyProviderSettings.read('gemini_api_key')).isNotEmpty;
   Future<Map<String,dynamic>> _post(String path,Map<String,dynamic> payload)async{
     final key=await BacyProviderSettings.read('gemini_api_key');
@@ -62,7 +62,7 @@ class BacyMediaClient {
   Future<BacyMedia> video(String prompt,{bool portrait=false})async{
     final data=await _post('/v1beta/interactions',{
       'model':videoModel,'input':prompt,
-      'response_format':{'type':'video','aspect_ratio':portrait?'9:16':'16:9'}
+      'response_format':{'type':'video','duration':'6s','resolution':'360p','aspect_ratio':portrait?'9:16':'16:9','delivery':'inline'}
     });
     if(data['status']!='completed')throw StateError('The video request did not return a completed result. Check your provider activity before retrying.');
     for(final step in (data['steps'] as List? ?? const []).whereType<Map>()){

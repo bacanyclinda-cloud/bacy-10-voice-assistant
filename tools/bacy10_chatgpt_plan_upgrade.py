@@ -14,7 +14,7 @@ def apply(root: Path) -> None:
         "chatgpt_model_policy.dart", "chatgpt_plan_login.dart",
         "chatgpt_plan_screen.dart", "chatgpt_oidc_validation.dart",
         "chatgpt_plan_device.dart", "chatgpt_plan_voice.dart",
-        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart", "bacy_tasks.dart",
+        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart", "bacy_tasks.dart", "bacy_exports.dart", "bacy_media_client.dart", "bacy_creation_screen.dart",
     )
     target.mkdir(parents=True, exist_ok=True)
     for filename in files:
@@ -32,6 +32,8 @@ def apply(root: Path) -> None:
         "speech_to_text": "^7.0.0",
         "file_picker": "^10.3.3",
         "llama_flutter_android": "0.2.6",
+        "pdf": "^3.11.3",
+        "archive": "^4.0.7",
     }
     if content.count("\ndependencies:\n") != 1:
         raise RuntimeError("Unexpected mobile dependency layout")

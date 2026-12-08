@@ -5,8 +5,20 @@ import 'package:voice_assistant/chatgpt_plan/bacy_design_system.dart';
 import 'package:voice_assistant/chatgpt_plan/bacy_long_memory.dart';
 import 'package:voice_assistant/chatgpt_plan/bacy_modern_shell.dart';
 
+import 'package:archive/archive.dart';
+import 'package:voice_assistant/chatgpt_plan/bacy_exports.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('local creation produces real PDF and OOXML ZIP documents', () async {
+    final pdf=await BacyExports.pdf('BACY','Test document');
+    expect(String.fromCharCodes(pdf.take(4)), '%PDF');
+    final doc=ZipDecoder().decodeBytes(BacyExports.docx('BACY','Test & text'));
+    expect(doc.files.any((f)=>f.name=='word/document.xml'),isTrue);
+    final sheet=ZipDecoder().decodeBytes(BacyExports.xlsx('a\tb\n1\t2'));
+    expect(sheet.files.any((f)=>f.name=='xl/worksheets/sheet1.xml'),isTrue);
+    expect(BacyExports.xml('<a>&'),'&lt;a&gt;&amp;');
+  });
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
     BacyAppearanceStore.state.value = const BacyAppearance(BacyTheme.system, Color(0xFF676F60));

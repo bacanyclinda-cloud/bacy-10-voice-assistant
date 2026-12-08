@@ -11,6 +11,7 @@ import 'chatgpt_plan_voice.dart';
 import 'bacy_design_system.dart';
 import 'bacy_presence.dart';
 import 'bacy_modern_shell.dart';
+import 'bacy_creation_screen.dart';
 
 class _Attachment {
   final String name, text;
@@ -209,6 +210,8 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
     final action=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
       ListTile(leading:const Icon(Icons.attach_file_rounded),title:const Text('Attach a file'),
         subtitle:const Text('PDF, Word, images, spreadsheets, text and code'),onTap:()=>Navigator.pop(ctx,'file')),
+      ListTile(leading:const Icon(Icons.auto_awesome_outlined),title:const Text('Creation studio'),
+        subtitle:const Text('Generate PDF, Word, Excel, image or video'),onTap:()=>Navigator.pop(ctx,'create')),
       ListTile(leading:const Icon(Icons.cloud_done_outlined),title:const Text('Check BACY build'),
         subtitle:const Text('Live public GitHub status · no login required'),onTap:()=>Navigator.pop(ctx,'build')),
       ListTile(leading:const Icon(Icons.extension_outlined),title:const Text('Add a plugin'),
@@ -219,6 +222,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
     if(!mounted)return;
     if(action=='file')await _pickFile();
     if(action=='build')await _checkBuild();
+    if(action=='create')bacyOpen(context,BacyCreationScreen(initialText:_history.isNotEmpty&&_history.last['role']=='assistant'?_history.last['content']??'':_composer.text));
     if(action=='plugin')bacyOpen(context,const BacyAppDirectory());
     if(action=='settings')await _settings();
   }

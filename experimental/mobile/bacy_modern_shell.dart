@@ -1,5 +1,6 @@
 import 'bacy_plugin_oauth.dart';
 import 'bacy_tasks.dart';
+import 'bacy_creation_screen.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -88,6 +89,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
                   _item(Icons.extension_outlined, 'Connected applications', () => _go(const BacyAppDirectory())),
                   _item(Icons.hub_outlined, 'Memory workspace', () => _go(legacyPage(const BacyMemoryScreen()))),
                   _item(Icons.attach_file_rounded, 'Files and documents', () => _go(chatPage(attach: true))),
+                  _item(Icons.auto_awesome_outlined, 'Creation studio', () => _go(const BacyCreationScreen())),
                   _item(Icons.history_rounded, 'Conversation history', () => _go(chatPage(search: true))),
                   _item(Icons.checklist_rounded, 'Tasks', () => _go(const BacyTasksScreen())),
                   _item(Icons.repeat_rounded, 'Routines', () => _go(const BacyTasksScreen(routines:true))),
