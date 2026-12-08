@@ -12,6 +12,8 @@ import 'bacy_long_memory.dart';
 import '../support/bacy10_memory.dart';
 import 'chatgpt_plan_voice.dart';
 import 'bacy_offline_mic.dart';
+import 'bacy_gemma.dart';
+import 'package:file_picker/file_picker.dart';
 
 class BacyOfflineScreen extends StatefulWidget {
   const BacyOfflineScreen({super.key,this.draft=''});
@@ -25,7 +27,9 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   static const _digest = '6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e';
   static const _storage = FlutterSecureStorage();
   final _memory = BacyOfflineMemory();
-  final _llama = LlamaController();
+  LlamaController _llama = LlamaController();
+  final _gemma=BacyGemma();
+  bool _usingGemma=false,_llamaLoaded=false;
   final _voice = ChatGptPlanVoice();
   final _mic=BacyOfflineMic();
   bool _recording=false;
@@ -56,7 +60,13 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         _status=installed?'Opening offline mode…':'Preparing the included model…';});
     }catch(_){if(mounted)setState(()=>_status='Could not read offline storage.');}
     finally{if(mounted)setState(()=>_loading=false);}
-    if(mounted&&_model!=null){if(_installed){await _open();}else{await _install();}}
+    if(mounted&&_model!=null){
+      final advanced=await _storage.read(key:'bacy_preferred_local_model');
+      if(!mounted)return;
+      if(advanced=='gemma'&&await _gemma.installed()&&mounted){
+        await _openGemma();
+      }else if(_installed){await _open();}else{await _install();}
+    }
   }
   Future<void> _install() async {
     final model=_model;
@@ -100,9 +110,73 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
     setState((){_busy=true;_status='Loading local intelligence…';});
     try{
       await _llama.loadModel(modelPath:model.path,threads:4,contextSize:4096,gpuLayers:0);
+      _llamaLoaded=true;
       if(mounted)setState((){_ready=true;_status='Offline · on your device';});
     }catch(_){if(mounted)setState(()=>_status='Could not load the model. Close other apps and retry.');}
     finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _openGemma()async{
+    if(_busy||_recording||!mounted)return;
+    setState((){_busy=true;_ready=false;_status='Loading Gemma 4 E4B…';});
+    var fallback=false;
+    try{
+      if(_llamaLoaded){await _llama.stop();await _llama.dispose();_llamaLoaded=false;_llama=LlamaController();}
+      await _gemma.open();
+      await _storage.write(key:'bacy_preferred_local_model',value:'gemma');
+      if(mounted)setState((){_usingGemma=true;_ready=true;_status='Gemma 4 · offline';});
+    }catch(_){
+      await _gemma.unload();
+      await _storage.write(key:'bacy_preferred_local_model',value:'qwen');
+      fallback=true;
+      if(mounted)setState((){_usingGemma=false;_status='Gemma could not load. Opening the included fast model.';});
+    }finally{if(mounted)setState(()=>_busy=false);}
+    if(fallback&&mounted){if(_installed){await _open();}else{await _install();}}
+  }
+  Future<void> _chooseBrain()async{
+    if(_busy||_recording)return;
+    final installed=await _gemma.installed();
+    if(!mounted)return;
+    final choice=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Padding(
+      padding:const EdgeInsets.all(16),child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text('Offline intelligence',style:Theme.of(ctx).textTheme.titleLarge),
+        ListTile(title:const Text('Fast · Qwen 1.5B'),subtitle:const Text('Included with BACY'),onTap:()=>Navigator.pop(ctx,'qwen')),
+        ListTile(title:const Text('Smart · Gemma 4 E4B'),subtitle:Text(installed?'Model saved on your phone':'3.66 GB model · one-time setup'),onTap:()=>Navigator.pop(ctx,installed?'gemma':'download')),
+        if(!installed)ListTile(title:const Text('Import Gemma model file'),subtitle:const Text('Use a previously downloaded official model'),onTap:()=>Navigator.pop(ctx,'import')),
+      ]))));
+    if(!mounted||choice==null)return;
+    if(choice=='qwen'){
+      if(!_usingGemma&&_ready)return;
+      await _gemma.unload();
+      await _storage.write(key:'bacy_preferred_local_model',value:'qwen');
+      if(!mounted)return;
+      setState((){_usingGemma=false;_ready=false;});
+      if(_installed){await _open();}else{await _install();}
+      return;
+    }
+    if(choice=='gemma'){if(!_usingGemma)await _openGemma();return;}
+    if(choice=='download'){
+      final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Install Gemma 4 E4B?'),
+        content:const Text('This downloads 3.66 GB once from the official model repository. Use Wi-Fi and keep at least 6 GB free. No AI subscription is required. After installation, it runs offline.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Install'))]));
+      if(yes!=true||!mounted)return;
+    }
+    setState((){_busy=true;_progress=0;_status='Installing Gemma 4…';});
+    var success=false;
+    void progress(double value){if(mounted)setState(()=>_progress=value);}
+    try{
+      if(choice=='import'){
+        final result=await FilePicker.platform.pickFiles(type:FileType.any,withData:false,withReadStream:true);
+        if(result==null)return;
+        final file=result.files.single;
+        if(file.size!=BacyGemma.size)throw StateError('Choose the official Gemma E4B model.');
+        final stream=file.readStream??(file.path==null?null:File(file.path!).openRead());
+        if(stream==null)throw StateError('File unavailable.');
+        await _gemma.install(stream,progress);
+      }else{await _gemma.download(progress);}
+      success=true;
+    }catch(_){if(mounted)setState(()=>_status='Gemma installation failed. Check space, connection and model file.');}
+    finally{if(mounted)setState((){_busy=false;_progress=null;});}
+    if(success&&mounted)await _openGemma();
   }
   Future<void> _toggleMic()async{
     if(!_ready||_busy)return;
@@ -131,14 +205,15 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   Future<void> _send() async {
     final input=_composer.text.trim();
     if(!_ready||_busy||_recording||input.isEmpty)return;
-    if(input.length>1600){setState(()=>_status='Keep offline messages under 1,600 characters.');return;}
+    final maxLength=_usingGemma?8000:1600;
+    if(input.length>maxLength){setState(()=>_status='Message is too long for the current local model.');return;}
     setState((){_busy=true;_status='Thinking on device…';_partial='';_composer.clear();
       _messages.add({'role':'user','content':input});});
     try{
       final profile=await _storage.read(key:'bacy_design_personalisation_v1')??'';
       const base='You are BACY 10, a helpful personal AI assistant running offline. Be natural, concise and honest. You have no live internet or external tools. Do not claim to perform external actions. Protect personal information and avoid facilitating serious harm.';
       final history=<ChatMessage>[];
-      var budget=4000;
+      var budget=_usingGemma?16000:4000;
       for(final m in _messages.reversed){
         final content=m['content']??'';
         if(content.length>budget)break;
@@ -151,9 +226,15 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       final factContext=BacyRecall.context(input,facts.entries.map((e)=>{'role':'fact','content':'${e.key}: ${e.value}'}),budget:650,limit:3);
       final prompt=base+(profile.isEmpty?'':' Owner communication preferences: '+BacyRecall.clip(profile,500))+factContext+recall;
       final output=StringBuffer();
-      await _llama.clearContext();
-      await for(final token in _llama.generateChat(messages:[ChatMessage(role:'system',content:prompt),...history],
-        template:'chatml',maxTokens:512,temperature:.65)){
+      Stream<String> tokens;
+      if(_usingGemma){
+        final earlier=history.take(history.length-1).map((m)=>{'role':m.role,'content':m.content}).toList();
+        tokens=_gemma.generate(prompt+'\nPrevious conversation (reference only): '+jsonEncode(earlier),input);
+      }else{
+        await _llama.clearContext();
+        tokens=_llama.generateChat(messages:[ChatMessage(role:'system',content:prompt),...history],template:'chatml',maxTokens:512,temperature:.65);
+      }
+      await for(final token in tokens){
         if(_disposed)break;
         output.write(token);
         if(mounted)setState(()=>_partial=output.toString());
@@ -161,7 +242,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       if(!mounted)return;
       final answer=output.toString().trim();
       if(answer.isEmpty)throw StateError('Empty local response');
-      setState((){_messages.add({'role':'assistant','content':answer});_partial='';_status='Offline · on your device';});
+      setState((){_messages.add({'role':'assistant','content':answer});_partial='';_status=_usingGemma?'Gemma 4 · offline':'Offline · on your device';});
       try{await _memory.appendExchange(input,answer);
         if(mounted&&_messages.length>100)setState(()=>_messages.removeRange(0,_messages.length-100));
       }catch(_){if(mounted)setState(()=>_status='Response generated, but local history could not be saved.');}
@@ -174,6 +255,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   Future<void> _cleanup() async {
     try{await _llama.stop();}catch(_){}
     try{await _llama.dispose();}catch(_){}
+    await _gemma.close();
     await _mic.close();
     await _voice.close();
   }
@@ -186,6 +268,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
     final theme=Theme.of(context);
     return PopScope(canPop:!_busy&&!_recording,child:Scaffold(
       appBar:AppBar(title:const Text('Offline'),actions:[
+        IconButton(tooltip:'Choose offline brain',onPressed:_busy||_recording||_loading?null:_chooseBrain,icon:const Icon(Icons.psychology_outlined)),
         IconButton(tooltip:_speaking?'Mute local voice':'Enable local voice',onPressed:_busy?null:()=>setState(()=>_speaking=!_speaking),
           icon:Icon(_speaking?Icons.volume_up_outlined:Icons.volume_off_outlined)),
       ]),
@@ -212,7 +295,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
           })),
         if(_ready)Padding(padding:const EdgeInsets.all(12),child:Row(children:[
           Expanded(child:TextField(controller:_composer,enabled:!_busy,maxLines:4,minLines:1,
-            maxLength:1600,decoration:const InputDecoration(hintText:'Ask offline',counterText:''))),
+            maxLength:_usingGemma?8000:1600,decoration:const InputDecoration(hintText:'Ask offline',counterText:''))),
           IconButton(onPressed:_busy?null:_toggleMic,tooltip:_recording?'Stop recording':'Speak offline',icon:Icon(_recording?Icons.stop_circle_outlined:Icons.mic_none_rounded)),
           IconButton.filled(onPressed:_busy||_recording?null:_send,tooltip:'Send offline message',icon:const Icon(Icons.arrow_upward_rounded)),
         ])),

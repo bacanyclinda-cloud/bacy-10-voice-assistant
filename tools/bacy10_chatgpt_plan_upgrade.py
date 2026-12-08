@@ -14,7 +14,7 @@ def apply(root: Path) -> None:
         "chatgpt_model_policy.dart", "chatgpt_plan_login.dart",
         "chatgpt_plan_screen.dart", "chatgpt_oidc_validation.dart",
         "chatgpt_plan_device.dart", "chatgpt_plan_voice.dart",
-        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_offline_mic.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart", "bacy_google.dart", "bacy_google_screen.dart", "bacy_phone_media.dart", "bacy_tasks.dart", "bacy_exports.dart", "bacy_media_client.dart", "bacy_creation_screen.dart",
+        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_offline_mic.dart", "bacy_gemma.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart", "bacy_google.dart", "bacy_google_screen.dart", "bacy_phone_media.dart", "bacy_tasks.dart", "bacy_exports.dart", "bacy_media_client.dart", "bacy_creation_screen.dart",
     )
     target.mkdir(parents=True, exist_ok=True)
     for filename in files:
@@ -40,6 +40,7 @@ def apply(root: Path) -> None:
         "google_sign_in": "7.2.0",
         "video_player": "^2.10.0",
         "record": "6.1.2",
+        "flutter_litert_lm": "0.3.0",
     }
     if content.count("\ndependencies:\n") != 1:
         raise RuntimeError("Unexpected mobile dependency layout")
