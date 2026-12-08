@@ -13,7 +13,7 @@ def apply(root: Path) -> None:
         "chatgpt_plan_client.dart", "chatgpt_plan_oauth.dart",
         "chatgpt_model_policy.dart", "chatgpt_plan_login.dart",
         "chatgpt_plan_screen.dart", "chatgpt_oidc_validation.dart",
-        "chatgpt_plan_device.dart",
+        "chatgpt_plan_device.dart", "chatgpt_plan_voice.dart",
     )
     target.mkdir(parents=True, exist_ok=True)
     for filename in files:
@@ -25,6 +25,10 @@ def apply(root: Path) -> None:
         "jose": "^0.3.5+2",
         "url_launcher": "^6.3.1",
         "flutter_secure_storage": "^9.2.4",
+        "path_provider": "^2.1.5",
+        "sherpa_onnx": "1.12.20",
+        "audioplayers": "^6.1.0",
+        "speech_to_text": "^7.0.0",
     }
     if content.count("\ndependencies:\n") != 1:
         raise RuntimeError("Unexpected mobile dependency layout")
@@ -40,7 +44,7 @@ def apply(root: Path) -> None:
     if text.count(anchor) != 1:
         raise RuntimeError("ChatGPT settings insertion anchor changed; inspect generated UI")
     panel = """_panel('ChatGPT plan · experimental',[
-        _note('Connect your eligible ChatGPT plan directly from this phone. Plan limits apply. Existing voice mode is unchanged. This test chat stores its own encrypted history.'),
+        _note('Connect your eligible ChatGPT plan directly from this phone. Plan limits apply. Kokoro voice runs on-device. You can opt into existing BACY memory. This test chat stores its own encrypted history.'),
         OutlinedButton(
           onPressed: busy ? null : () => Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => ChatGptPlanDevice().screen(
