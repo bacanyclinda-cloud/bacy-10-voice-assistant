@@ -1,0 +1,55 @@
+name: BACY-10 ChatGPT Android test
+on:
+  push:
+    branches: [feature/chatgpt-plan-integration]
+    paths:
+      - 'experimental/mobile/**'
+      - 'tools/bacy10_chatgpt_plan_upgrade.py'
+      - 'tools/bacy10_build_livekit_package.py'
+      - '.github/workflows/bacy10-chatgpt-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bacy10-chatgpt-test
+  cancel-in-progress: true
+jobs:
+  android:
+    if: github.ref == 'refs/heads/feature/chatgpt-plan-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate original Android source with optional ChatGPT chat
+        run: |
+          python -m compileall -q tools
+          python tools/bacy10_build_livekit_package.py --experimental-chatgpt --output source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.2'
+          channel: stable
+          cache: true
+      - name: Resolve dependencies
+        working-directory: source/mobile
+        run: flutter pub get
+      - name: Analyze code
+        working-directory: source/mobile
+        run: flutter analyze --no-fatal-infos
+      - name: Build APK
+        working-directory: source/mobile
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BACY10-CHATGPT-ANDROID-TEST
+          path: source/mobile/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 7
+          if-no-files-found: error
