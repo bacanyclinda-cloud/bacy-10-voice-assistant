@@ -20,14 +20,14 @@ class BacyDesign {
       BacyTheme.lavender => const Color(0xFFF5F1FC),
       BacyTheme.graphite => const Color(0xFF222427),
       BacyTheme.midnight => const Color(0xFF08090B),
-      _ => dark ? const Color(0xFF161719) : const Color(0xFFF5F6F8),
+      _ => dark ? const Color(0xFF161719) : const Color(0xFFF6F7FA),
     };
     final surface = dark ? (mode == BacyTheme.midnight ?
       const Color(0xFF151618) : const Color(0xFF303236)) : Colors.white;
     final scheme = ColorScheme.fromSeed(seedColor: accent,
       brightness: dark ? Brightness.dark : Brightness.light)
       .copyWith(surface: background, surfaceContainer: surface,
-        onSurface: dark ? const Color(0xFFF4F4F3) : const Color(0xFF222323));
+        onSurface: dark ? const Color(0xFFF4F4F3) : const Color(0xFF1A1D23));
     final base = ThemeData(useMaterial3: true, colorScheme: scheme,
       scaffoldBackgroundColor: background, canvasColor: background,
       fontFamily: 'BacyInter', visualDensity: VisualDensity.standard,
@@ -38,7 +38,7 @@ class BacyDesign {
         headlineMedium: base.textTheme.headlineMedium?.copyWith(fontSize: 30, fontWeight: FontWeight.w500, letterSpacing: -.9),
         titleLarge: base.textTheme.titleLarge?.copyWith(fontSize: 21, fontWeight: FontWeight.w600, letterSpacing: -.4),
         bodyLarge: base.textTheme.bodyLarge?.copyWith(fontSize: 16, height: 1.5),
-        bodyMedium: base.textTheme.bodyMedium?.copyWith(fontSize: 14, height: 1.45)),
+        bodyMedium: base.textTheme.bodyMedium?.copyWith(fontSize: 14, height: 1.48)),
       appBarTheme: AppBarTheme(backgroundColor: background, foregroundColor: scheme.onSurface,
         surfaceTintColor: Colors.transparent, elevation: 0, centerTitle: false),
       iconTheme: IconThemeData(color: scheme.onSurface, size: 22),
@@ -57,7 +57,7 @@ class BacyDesign {
       filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(48, 48),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)))),
       listTileTheme: ListTileThemeData(minTileHeight: 54, iconColor: scheme.onSurfaceVariant,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3)));
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5)));
   }
 }
 
@@ -70,7 +70,7 @@ class BacyAppearance {
 
 class BacyAppearanceStore {
   static const _storage = FlutterSecureStorage();
-  static final state = ValueNotifier(const BacyAppearance(BacyTheme.system, Color(0xFF485D79)));
+  static final state = ValueNotifier(const BacyAppearance(BacyTheme.system, Color(0xFF263750)));
   static Future<void> load() async {
     try {
       final name = await _storage.read(key: 'bacy_design_theme_v1');
