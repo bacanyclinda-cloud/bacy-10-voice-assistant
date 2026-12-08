@@ -96,3 +96,7 @@ def apply(root: Path) -> None:
     text = text.replace(old, "  WidgetsFlutterBinding.ensureInitialized();\n"
                             "  await BacyAppearanceStore.load();\n" + old, 1)
     main.write_text("import 'chatgpt_plan/bacy_design_system.dart';\n" + text, encoding="utf-8")
+
+    test_dir = mobile / "test"
+    test_dir.mkdir(exist_ok=True)
+    shutil.copy2(source / "tests" / "bacy_design_test.dart", test_dir / "bacy_design_test.dart")
