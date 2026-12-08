@@ -17,21 +17,22 @@ def fetch(url,limit):
     if not data or len(data)>limit:
         raise RuntimeError("Unexpected upstream asset size")
     return data
-def main(mobile):
+def main(mobile, separate_model=False):
     root=mobile/"assets/bacy_local"
     root.mkdir(parents=True,exist_ok=False)
-    digest=hashlib.sha256()
     total=count=0
-    with urllib.request.urlopen(BASE+MODEL,timeout=120) as response:
-        while chunk:=response.read(8*1024*1024):
-            total+=len(chunk)
-            if total>SIZE: raise RuntimeError("Model too large")
-            digest.update(chunk)
-            (root/f"part-{count:03d}.bin").write_bytes(chunk)
-            count+=1
-    if total!=SIZE or digest.hexdigest()!=DIGEST:
-        raise RuntimeError("Bundled model integrity failure")
-    (root/"manifest.json").write_text(json.dumps({"size":total,"sha256":DIGEST,"parts":count}))
+    if not separate_model:
+        digest=hashlib.sha256()
+        with urllib.request.urlopen(BASE+MODEL,timeout=120) as response:
+            while chunk:=response.read(8*1024*1024):
+                total+=len(chunk)
+                if total>SIZE: raise RuntimeError("Model too large")
+                digest.update(chunk)
+                (root/f"part-{count:03d}.bin").write_bytes(chunk)
+                count+=1
+        if total!=SIZE or digest.hexdigest()!=DIGEST:
+            raise RuntimeError("Bundled model integrity failure")
+        (root/"manifest.json").write_text(json.dumps({"size":total,"sha256":DIGEST,"parts":count}))
     (root/"LICENSE.txt").write_bytes(fetch("https://www.apache.org/licenses/LICENSE-2.0.txt",50000))
     (root/"NOTICE.txt").write_text("Qwen project. Qwen2.5-1.5B-Instruct-GGUF, Apache 2.0. "+BASE+MODEL+"\n")
     fonts=mobile/"assets/bacy_fonts"
@@ -60,5 +61,5 @@ def main(mobile):
     if "\n  fonts:\n" in text: text=text.replace("\n  fonts:\n","\n  fonts:\n"+font_assets,1)
     else: text=text.replace(anchor,"\n  fonts:\n"+font_assets+anchor,1)
     pubspec.write_text(text)
-    print(f"Verified bundled model: {total} bytes, {count} chunks. Inter bundled.")
-if __name__=="__main__": main(Path(sys.argv[1]).resolve())
+    print("Qwen downloads separately; Inter bundled." if separate_model else f"Verified bundled model: {total} bytes, {count} chunks. Inter bundled.")
+if __name__=="__main__": main(Path(sys.argv[1]).resolve(), "--separate-model" in sys.argv[2:])

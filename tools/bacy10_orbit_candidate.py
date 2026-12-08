@@ -9,7 +9,7 @@ def replace(path: Path, old: str, new: str) -> None:
     path.write_text(contents.replace(old, new, 1), encoding="utf-8")
 
 def prepare(mobile: Path) -> None:
-    replace(mobile / "pubspec.yaml", "version: 4.0.0+44", "version: 4.0.2+46")
+    replace(mobile / "pubspec.yaml", "version: 4.0.0+44", "version: 4.0.3+47")
     gradle = mobile / "android/app/build.gradle"
     replace(gradle, 'applicationId = "za.co.bacy10.personalassistant"',
             'applicationId = "za.co.bacy10.personalassistant.orbit"')

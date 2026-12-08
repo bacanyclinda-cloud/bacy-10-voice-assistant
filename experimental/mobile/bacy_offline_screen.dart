@@ -46,6 +46,9 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
   Timer? _recordLimit,_downloadPoll;
   bool _checkingDownload=false;
   String? _downloadStatus;
+  String? _qwenDownloadStatus;
+  static const _qwenSeparate=bool.fromEnvironment('BACY_QWEN_SEPARATE');
+  static const _qwenDownloads=MethodChannel('bacy10/qwen-download');
   final _composer = TextEditingController();
   final _messages = <Map<String,String>>[];
   File? _model;
@@ -63,6 +66,17 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
     if(_checkingDownload||!mounted)return;
     _checkingDownload=true;
     try{
+      if(_qwenSeparate){
+        final qwen=await _qwenDownloads.invokeMapMethod<String,dynamic>('status');
+        final bytes=qwen?['bytes'];
+        final status=switch(qwen?['state']){
+          'pending' => 'Downloading Qwen · ${bytes is int ? (100*bytes/_size).clamp(0,100).floor() : 0}%',
+          'ready' => _installed?null:'Qwen downloaded. Tap Open Qwen.',
+          'failed' => 'Qwen download stopped. Tap Open Qwen to retry.',
+          _ => null,
+        };
+        if(mounted&&status!=_qwenDownloadStatus)setState(()=>_qwenDownloadStatus=status);
+      }
       final state=await _gemma.downloadStatus();
       final bytes=state['bytes'];
       final next=switch(state['state']){
@@ -77,7 +91,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
     finally{_checkingDownload=false;}
   }
   Future<bool> _valid(File file) async {
-    if(!await file.exists())return false;
+    if(!await file.exists()||await file.length()!=_size)return false;
     return (await sha256.bind(file.openRead()).first).toString()==_digest;
   }
   Future<void> _init() async {
@@ -97,7 +111,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       setState((){_model=model;_installed=installed;_messages.addAll(history);
         _recovering=interrupted!=null&&!voiceInterrupted;
         if(voiceInterrupted)_speaking=false;
-        _status=_recovering?'Last offline operation was interrupted. Choose a brain to retry manually.':(installed?'Opening offline mode…':'Preparing the included model…');});
+        _status=_recovering?'Last offline operation was interrupted. Choose a brain to retry manually.':(installed?'Opening offline mode…':_qwenSeparate?'Download Qwen once to use it offline.':'Preparing the included model…');});
     }catch(_){if(mounted)setState(()=>_status='Could not read offline storage.');}
     finally{if(mounted)setState(()=>_loading=false);}
     if(mounted&&_model!=null&&!_recovering){
@@ -109,7 +123,41 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       }else if(_installed){await _open();}else{await _install();}
     }
   }
+  Future<void> _prepareDownloadedQwen() async {
+    if(!mounted||_busy||_installed||!widget.active)return;
+    setState(()=>_busy=true);
+    try{
+      final transfer=await _qwenDownloads.invokeMapMethod<String,dynamic>('status');
+      final state=transfer?['state'];
+      final path=transfer?['path'];
+      if(state=='ready'&&path is String){
+        final file=File(path);
+        if(mounted)setState(()=>_status='Checking the downloaded Qwen model…');
+        if(!await _valid(file)){
+          await _qwenDownloads.invokeMethod<void>('discard');
+          if(mounted)setState(()=>_status='Qwen failed verification. Tap Open Qwen to download again.');
+          return;
+        }
+        if(mounted)setState((){_model=file;_installed=true;});
+      }else if(state!='pending'&&mounted){
+        final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+          title:const Text('Download Qwen?'),
+          content:const Text('A one-time 1.12 GB Wi-Fi download. After it finishes, Qwen can talk without internet.'),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Download'))]));
+        if(yes==true&&mounted&&widget.active){
+          final started=await _qwenDownloads.invokeMapMethod<String,dynamic>('start');
+          if(started==null||started['state']=='failed')throw StateError('Download did not start.');
+          if(mounted)setState(()=>_status='Qwen is downloading over Wi-Fi. You can leave this screen.');
+        }
+      }
+    }catch(_){
+      if(mounted)setState(()=>_status='Could not open Qwen. Check Wi-Fi and free storage.');
+    }finally{if(mounted)setState(()=>_busy=false);}
+    if(mounted&&_installed&&widget.active&&!_usingGemma)await _open();
+  }
   Future<void> _install() async {
+    if(_qwenSeparate){await _prepareDownloadedQwen();return;}
     final model=_model;
     if(model==null||_busy||_installed)return;
     setState((){_busy=true;_progress=0;_status='Preparing the included model…';});
@@ -173,7 +221,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       await _gemma.unload();
       await _storage.write(key:'bacy_preferred_local_model',value:'qwen');
       fallback=true;
-      if(mounted)setState((){_usingGemma=false;_status='Gemma could not load. Opening the included fast model.';});
+      if(mounted)setState((){_usingGemma=false;_status='Gemma could not load. Try Qwen or choose another model.';});
     }finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
     if(fallback&&mounted){if(_installed){await _open();}else{await _install();}}
   }
@@ -211,7 +259,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
     final choice=requested??await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Padding(
       padding:const EdgeInsets.all(16),child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text('Offline intelligence',style:Theme.of(ctx).textTheme.titleLarge),
-        ListTile(title:const Text('Fast · Qwen 1.5B'),subtitle:const Text('Included with BACY'),onTap:()=>Navigator.pop(ctx,'qwen')),
+        ListTile(title:const Text('Fast · Qwen 1.5B'),subtitle:Text(_qwenSeparate?'One-time Wi-Fi download':'Included with BACY'),onTap:()=>Navigator.pop(ctx,'qwen')),
         ListTile(title:const Text('Smart · Gemma 4 E4B'),subtitle:Text(installed?'Model saved on your phone':'3.66 GB model · one-time setup'),onTap:()=>Navigator.pop(ctx,installed?'gemma':'download')),
         if(!installed)ListTile(title:const Text('Import Gemma model file'),subtitle:const Text('Use a previously downloaded official model'),onTap:()=>Navigator.pop(ctx,'import')),
       ]))));
@@ -459,7 +507,10 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       ]),
       body:SafeArea(child:Column(children:[
         Padding(padding:const EdgeInsets.all(12),child:Text(_status,textAlign:TextAlign.center)),
-        if(_downloadStatus!=null)Text(_downloadStatus!,textAlign:TextAlign.center),
+        if(_qwenSeparate&&!_installed&&!_usingGemma&&widget.preferredBrain!='gemma')
+        TextButton(onPressed:_busy?null:()=>_chooseBrain('qwen'),
+          child:Text(_qwenDownloadStatus??'Open Qwen')),
+      if(_downloadStatus!=null)Text(_downloadStatus!,textAlign:TextAlign.center),
         if(_busy||_loading)LinearProgressIndicator(value:_progress),
         Expanded(child:!_ready?Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),
           child:Column(mainAxisSize:MainAxisSize.min,children:[
