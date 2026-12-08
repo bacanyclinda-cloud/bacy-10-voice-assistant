@@ -9,6 +9,7 @@ import 'chatgpt_plan_client.dart';
 import 'chatgpt_model_policy.dart';
 import 'chatgpt_plan_voice.dart';
 import 'bacy_design_system.dart';
+import 'bacy_presence.dart';
 import 'bacy_modern_shell.dart';
 
 class _Attachment {
@@ -262,6 +263,28 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
           ]),
         ]))));
   }
+  Widget _emptyPresence({required bool connected}) => LayoutBuilder(
+    builder: (context, constraints) {
+      final dimension = (constraints.maxHeight * (connected ? .62 : .50))
+        .clamp(90.0, (constraints.maxWidth - 32).clamp(90.0, 440.0)).toDouble();
+      return Center(child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          SizedBox(width: dimension, height: dimension, child: const BacyPresence()),
+          const SizedBox(height: 8),
+          Text('What’s on your mind?', textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.headlineSmall),
+          if (!connected) ...[
+            const SizedBox(height: 12),
+            Text('Connect your ChatGPT account to start a private conversation. Plan usage limits apply.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            const SizedBox(height: 18),
+            FilledButton(onPressed: _busy ? null : _connect, child: const Text('Continue with ChatGPT')),
+          ],
+        ]),
+      ));
+    });
   @override
   Widget build(BuildContext context){
     final colors=Theme.of(context).colorScheme;
@@ -289,12 +312,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       if(_busy)const LinearProgressIndicator(minHeight:2),
       if(_error!=null)Padding(padding:const EdgeInsets.all(12),child:Text(_error!,style:TextStyle(color:colors.error))),
       Expanded(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),
-        child:!connected?Center(child:SingleChildScrollView(padding:const EdgeInsets.all(28),child:Column(mainAxisSize:MainAxisSize.min,children:[
-          Text('What’s on your mind?',textAlign:TextAlign.center,style:Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height:12),Text('Connect your ChatGPT account to start a private conversation. Plan usage limits apply.',
-            textAlign:TextAlign.center,style:TextStyle(color:colors.onSurfaceVariant)),
-          const SizedBox(height:24),FilledButton(onPressed:_busy?null:_connect,child:const Text('Continue with ChatGPT')),
-        ]))):displayed.isEmpty?Center(child:Text('What’s on your mind?',style:Theme.of(context).textTheme.headlineSmall)):
+        child:!connected||displayed.isEmpty?_emptyPresence(connected:connected):
           ListView.builder(reverse:true,padding:const EdgeInsets.fromLTRB(18,16,18,8),itemCount:displayed.length,itemBuilder:(_,i){
             final index=displayed.length-1-i;final m=displayed[index];
             return _bubble(m['content']??'',m['role']=='user',streaming:_partial.isNotEmpty&&index==displayed.length-1);
