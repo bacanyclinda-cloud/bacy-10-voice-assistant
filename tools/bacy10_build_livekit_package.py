@@ -614,6 +614,7 @@ Gemini Live is configured with GOOGLE_API_KEY, not with the leaked OpenAI key.
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=Path("build/BACY10-LIVEKIT-FULL-SOURCE"))
+    parser.add_argument("--experimental-chatgpt", action="store_true", help="Include the isolated device-side ChatGPT plan chat prototype")
     args = parser.parse_args()
     output = args.output.resolve()
     if output.exists():
@@ -658,6 +659,9 @@ def main() -> None:
     # Add the existing read-only Gmail bridge without embedding owner contact details.
     apply_gmail_tools(output)
     apply_agent_presence_fix(output)
+    if args.experimental_chatgpt:
+        from bacy10_chatgpt_plan_upgrade import apply as apply_chatgpt_plan
+        apply_chatgpt_plan(output)
     # V4 package identity: do not ship an APK still labelled as V3.8.
     pubspec = output / "mobile" / "pubspec.yaml"
     pubspec_text = pubspec.read_text(encoding="utf-8")
