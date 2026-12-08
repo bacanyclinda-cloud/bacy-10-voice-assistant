@@ -78,17 +78,42 @@ jobs:
           tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
           test -n "$tools"
           "${tools%/*}/aapt" dump badging "$apk" > /tmp/orbit-badging
-          grep -F "package: name='za.co.bacy10.personalassistant.orbit' versionCode='47' versionName='4.0.3'" /tmp/orbit-badging
+          grep -F "package: name='za.co.bacy10.personalassistant.orbit' versionCode='48' versionName='4.0.4'" /tmp/orbit-badging
           "$tools" verify --verbose "$apk"
+          python - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              libs = [i for i in z.infolist() if i.filename.startswith("lib/") and i.filename.endswith(".so")]
+              assert any(i.filename.startswith("lib/arm64-v8a/") for i in libs), "ARM64 unavailable"
+              assert all(i.compress_type == zipfile.ZIP_DEFLATED for i in libs), "Expected native library extraction packaging"
+          PY
           unzip -tq "$apk"
           unzip -Z1 "$apk" > /tmp/orbit-apk-files
           if grep -Eq "assets/bacy_local/part-[0-9]+\.bin" /tmp/orbit-apk-files; then exit 1; fi
           test "$(stat -c%s "$apk")" -lt 550000000
-          cp "$apk" BACY-Orbit-4.0.3.apk
+          cp "$apk" BACY-Orbit-4.0.4.apk
+      - name: Allow Android emulator acceleration
+        if: github.ref == 'refs/heads/work/bacy-orbit-surface'
+        run: sudo chmod a+rw /dev/kvm
+      - name: Install and launch the exact Orbit APK on Android 16
+        if: github.ref == 'refs/heads/work/bacy-orbit-surface'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb install --no-streaming BACY-Orbit-4.0.4.apk
+            adb shell pm path za.co.bacy10.personalassistant.orbit
+            adb shell monkey -p za.co.bacy10.personalassistant.orbit -c android.intent.category.LAUNCHER 1
+            sleep 6
+            adb shell pidof za.co.bacy10.personalassistant.orbit
       - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/work/bacy-orbit-surface'
         with:
-          path: BACY-Orbit-4.0.3.apk
+          path: BACY-Orbit-4.0.4.apk
           archive: false
           retention-days: 7
           if-no-files-found: error

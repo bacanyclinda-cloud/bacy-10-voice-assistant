@@ -9,10 +9,14 @@ def replace(path: Path, old: str, new: str) -> None:
     path.write_text(contents.replace(old, new, 1), encoding="utf-8")
 
 def prepare(mobile: Path) -> None:
-    replace(mobile / "pubspec.yaml", "version: 4.0.0+44", "version: 4.0.3+47")
+    replace(mobile / "pubspec.yaml", "version: 4.0.0+44", "version: 4.0.4+48")
     gradle = mobile / "android/app/build.gradle"
     replace(gradle, 'applicationId = "za.co.bacy10.personalassistant"',
             'applicationId = "za.co.bacy10.personalassistant.orbit"')
+    # Ask Android to extract native libraries at install instead of loading
+    # them directly from the APK; this is an isolated compatibility candidate.
+    config = gradle.read_text(encoding="utf-8")
+    gradle.write_text(config + "\nandroid { packagingOptions { jniLibs { useLegacyPackaging = true } } }\n", encoding="utf-8")
     manifest = mobile / "android/app/src/main/AndroidManifest.xml"
     replace(manifest, 'android:label="BACY-10"', 'android:label="BACY Orbit"')
     replace(manifest, 'android:launchMode="singleTop"', 'android:launchMode="singleTask"')
