@@ -1,0 +1,48 @@
+name: Inspect BACY Orbit ARM64 compatibility
+on:
+  push:
+    branches: [work/bacy-orbit-surface]
+    paths: ['.github/workflows/bacy10-orbit-arm64-check.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: '16213189278'
+          run-id: '48158068454'
+          github-token: ${{ github.token }}
+          path: orbit-artifact
+          skip-decompress: true
+      - name: Inspect exact APK ARM64 native libraries
+        run: |
+          set -euo pipefail
+          apk=orbit-artifact/BACY-Orbit-4.0.3.apk
+          echo 'f5db14be64f3a2a2fb51ecbb37587d2d8b747e42c26979dbc782a951b69ea0ac  orbit-artifact/BACY-Orbit-4.0.3.apk' | sha256sum -c -
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          "${signer%/*}/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -E 'android:(extractNativeLibs|authorities|debuggable|sharedUserId|targetSdkVersion)' || true
+          if "${signer%/*}/zipalign" -c -P 16 4 "$apk"; then echo '16 KiB ZIP alignment passes'; else echo '16 KiB ZIP alignment fails'; fi
+          python - <<'PY'
+          import pathlib, subprocess, tempfile, zipfile
+          with zipfile.ZipFile("orbit-artifact/BACY-Orbit-4.0.3.apk") as z, tempfile.TemporaryDirectory() as temp:
+              arm = sorted(n for n in z.namelist() if n.startswith("lib/arm64-v8a/") and n.endswith(".so"))
+              assert arm, "No arm64 libraries"
+              small = []
+              for n in arm:
+                  p = pathlib.Path(temp) / pathlib.Path(n).name
+                  p.write_bytes(z.read(n))
+                  head = subprocess.check_output(["readelf", "-hW", str(p)], text=True)
+                  assert "AArch64" in head, n
+                  prog = subprocess.check_output(["readelf", "-lW", str(p)], text=True)
+                  align = [int(row.split()[-1], 16) for row in prog.splitlines() if row.strip().startswith("LOAD ")]
+                  assert align, n
+                  if min(align) < 16384:
+                      small.append(n)
+                  p.unlink()
+              print(f"ARM64 shared libraries: {len(arm)}")
+              print(f"ARM64 libraries with a load segment below 16 KiB alignment: {small}")
+          PY
