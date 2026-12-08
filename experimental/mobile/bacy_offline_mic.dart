@@ -46,21 +46,21 @@ class BacyOfflineMic {
     }
     return root.path;
   }
-  Future<void> start()async{
+  Future<void> start({void Function(Uint8List)? onAudio})async{
     if(_closed||_active)throw StateError('Microphone unavailable.');
     if(!await _record.hasPermission())throw StateError('Microphone permission is required.');
     _bytes.clear();
     final stream=await _record.startStream(const RecordConfig(encoder:AudioEncoder.pcm16bits,sampleRate:16000,numChannels:1));
     _active=true;
     _subscription=stream.listen((data){
-      if(_active&&_bytes.length+data.length<=16000*2*30)_bytes.add(data);
+      if(_active&&_bytes.length+data.length<=16000*2*30){_bytes.add(data);onAudio?.call(data);}
     });
   }
   Future<String> stop()async{
     if(!_active)return '';
+    _active=false;
     try{
       await _record.stop();
-      _active=false;
       await _subscription?.cancel();
       _subscription=null;
       final bytes=_bytes.takeBytes();
@@ -76,6 +76,12 @@ class BacyOfflineMic {
       _active=false;
       await _subscription?.cancel();_subscription=null;_bytes.clear();
     }
+  }
+  Future<void> cancel()async{
+    if(!_active)return;
+    _active=false;
+    try{await _record.stop();}
+    finally{await _subscription?.cancel();_subscription=null;_bytes.clear();}
   }
   Future<void> close()async{
     _closed=true;_active=false;

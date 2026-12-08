@@ -15,6 +15,7 @@ import 'bacy_offline_mic.dart';
 import 'bacy_gemma.dart';
 import 'bacy_offline_guard.dart';
 import 'bacy_offline_preferences.dart';
+import 'bacy_voice_turn.dart';
 import 'package:file_picker/file_picker.dart';
 
 class BacyOfflineScreen extends StatefulWidget {
@@ -24,7 +25,7 @@ class BacyOfflineScreen extends StatefulWidget {
   State<BacyOfflineScreen> createState() => _BacyOfflineScreenState();
 }
 
-class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
+class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindingObserver {
   static const _size=1117320736;
   static const _digest = '6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e';
   static const _storage = FlutterSecureStorage();
@@ -37,7 +38,8 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   bool _usingGemma=false;
   final _voice = ChatGptPlanVoice();
   final _mic=BacyOfflineMic();
-  bool _recording=false;
+  bool _recording=false,_voiceSession=false,_foreground=true;
+  int _voiceEpoch=0;
   Timer? _recordLimit,_downloadPoll;
   bool _checkingDownload=false;
   String? _downloadStatus;
@@ -49,7 +51,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   String _status='Checking local model…',_partial='';
   @override
   void initState(){
-    super.initState();_composer.text=widget.draft;unawaited(_init());
+    super.initState();WidgetsBinding.instance.addObserver(this);_composer.text=widget.draft;unawaited(_init());
     unawaited(_refreshDownload());
     _downloadPoll=Timer.periodic(const Duration(seconds:3),(_) => unawaited(_refreshDownload()));
   }
@@ -222,6 +224,91 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
     finally{if(mounted)setState((){_busy=false;_progress=null;});}
     if(success&&mounted)await _openGemma();
   }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed){_foreground=true;return;}
+    if(state==AppLifecycleState.paused||state==AppLifecycleState.hidden||state==AppLifecycleState.detached){
+      _foreground=false;
+      if(_voiceSession)unawaited(_endVoiceSession());
+    }
+  }
+  Future<void> _endVoiceSession()async{
+    _voiceEpoch++;
+    _recordLimit?.cancel();
+    if(mounted)setState((){_voiceSession=false;_recording=false;_status='Offline voice ended.';});
+    try{await _mic.cancel();}catch(_){}
+    try{await _voice.interrupt();}catch(_){}
+  }
+  Future<void> _toggleVoiceSession()async{
+    if(_voiceSession){await _endVoiceSession();return;}
+    if(!_ready||_busy||_recording||!_foreground)return;
+    setState((){_voiceSession=true;_speaking=true;});
+    await _listenForVoiceTurn(++_voiceEpoch);
+  }
+  bool _currentVoice(int epoch)=>mounted&&_foreground&&_voiceSession&&epoch==_voiceEpoch;
+  Future<void> _listenForVoiceTurn(int epoch)async{
+    if(!_currentVoice(epoch))return;
+    final turn=BacyVoiceTurn();
+    var ending=false;
+    setState((){_busy=true;_status='Opening microphone…';});
+    try{
+      await _mic.start(onAudio:(pcm){
+        if(ending||!_currentVoice(epoch)||!_recording)return;
+        final result=turn.add(pcm);
+        if(result==BacyVoiceEdge.continueListening)return;
+        ending=true;
+        unawaited(_finishVoiceTurn(epoch,withSpeech:result==BacyVoiceEdge.endSpeech));
+      });
+      if(!_currentVoice(epoch)){try{await _mic.cancel();}catch(_){}return;}
+      setState((){_recording=true;_status='Listening offline…';});
+      _recordLimit=Timer(const Duration(seconds:31),(){
+        if(ending||!_currentVoice(epoch))return;
+        ending=true;
+        unawaited(_finishVoiceTurn(epoch,withSpeech:false));
+      });
+    }catch(_){
+      if(_currentVoice(epoch)){
+        await _endVoiceSession();
+        if(mounted)setState(()=>_status='Microphone unavailable. Check Android permissions.');
+      }
+    }finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _finishVoiceTurn(int epoch,{required bool withSpeech})async{
+    if(!_currentVoice(epoch))return;
+    _recordLimit?.cancel();
+    if(!withSpeech){
+      await _endVoiceSession();
+      if(mounted)setState(()=>_status='No speech heard. Start voice again to continue.');
+      return;
+    }
+    setState((){_recording=false;_busy=true;_status='Transcribing on your device…';});
+    var transcript='';
+    try{
+      await _guard?.begin('Offline speech recognition');
+      transcript=await _mic.stop();
+    }catch(_){
+      if(_currentVoice(epoch))await _endVoiceSession();
+    }finally{
+      await _guard?.finish();
+      if(mounted)setState(()=>_busy=false);
+    }
+    if(!_currentVoice(epoch))return;
+    if(transcript.trim().isEmpty){
+      await _endVoiceSession();
+      if(mounted)setState(()=>_status='Could not understand that. Start voice to try again.');
+      return;
+    }
+    final spoken=await _send(transcript,epoch);
+    if(_currentVoice(epoch)){
+      if(spoken){
+        // Let the speaker tail settle before re-opening the microphone.
+        await Future<void>.delayed(const Duration(milliseconds:220));
+        if(_currentVoice(epoch))await _listenForVoiceTurn(epoch);
+      }else{
+        await _endVoiceSession();
+      }
+    }
+  }
   Future<void> _toggleMic()async{
     if(!_ready||_busy)return;
     if(!_recording){
@@ -247,12 +334,12 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
     }catch(_){if(mounted)setState(()=>_status='Offline transcription failed. Try again.');}
     finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
   }
-  Future<void> _send() async {
-    final input=_composer.text.trim();
-    if(!_ready||_busy||_recording||input.isEmpty)return;
+  Future<bool> _send([String? spokenInput, int? voiceEpoch]) async {
+    final input=(spokenInput??_composer.text).trim();
+    if(!_ready||_busy||_recording||input.isEmpty)return false;
     final maxLength=_usingGemma?8000:1600;
-    if(input.length>maxLength){setState(()=>_status='Message is too long for the current local model.');return;}
-    setState((){_busy=true;_status='Thinking on device…';_partial='';_composer.clear();
+    if(input.length>maxLength){setState(()=>_status='Message is too long for the current local model.');return false;}
+    setState((){_busy=true;_status='Thinking on device…';_partial='';if(spokenInput==null)_composer.clear();
       _messages.add({'role':'user','content':input});});
     try{
       final profile=await _storage.read(key:'bacy_design_personalisation_v1')??'';
@@ -291,17 +378,18 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         }
       }
       await _guard?.finish();
-      if(!mounted)return;
+      if(!mounted)return false;
       final answer=output.toString().trim();
       if(answer.isEmpty)throw StateError('Empty local response');
       setState((){_messages.add({'role':'assistant','content':answer});_partial='';_status=_usingGemma?'Gemma 4 · offline':'Offline · on your device';});
       try{await _memory.appendExchange(input,answer);
         if(mounted&&_messages.length>100)setState(()=>_messages.removeRange(0,_messages.length-100));
       }catch(_){if(mounted)setState(()=>_status='Response generated, but local history could not be saved.');}
-      if(_speaking&&mounted){
-        try{await _guard?.begin('Offline speech synthesis');await _voice.speak(answer);}catch(_){if(mounted)setState(()=>_status='Text generated; local speech failed.');}finally{await _guard?.finish();}
+      if(_speaking&&mounted&&(voiceEpoch==null||_currentVoice(voiceEpoch))){
+        try{await _guard?.begin('Offline speech synthesis');await _voice.speak(answer);}catch(_){if(mounted)setState(()=>_status='Text generated; local speech failed.');return false;}finally{await _guard?.finish();}
       }
-    }catch(_){if(mounted)setState((){_partial='';_status='Local generation failed. Try a shorter message.';});}
+      return true;
+    }catch(_){if(mounted)setState((){_partial='';_status='Local generation failed. Try a shorter message.';});return false;}
     finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _cleanup() async {
@@ -316,13 +404,16 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   }
   @override
   void dispose(){
-    _recordLimit?.cancel();_downloadPoll?.cancel();_disposed=true;unawaited(_cleanup());_composer.dispose();super.dispose();
+    WidgetsBinding.instance.removeObserver(this);_voiceEpoch++;_recordLimit?.cancel();_downloadPoll?.cancel();_disposed=true;unawaited(_cleanup());_composer.dispose();super.dispose();
   }
   @override
   Widget build(BuildContext context){
     final theme=Theme.of(context);
     return PopScope(canPop:!_busy&&!_recording,child:Scaffold(
       appBar:AppBar(title:const Text('Offline'),actions:[
+        IconButton(tooltip:_voiceSession?'End hands-free offline voice':'Start hands-free offline voice',
+          onPressed:_voiceSession||(_ready&&!_busy&&!_recording)?_toggleVoiceSession:null,
+          icon:Icon(_voiceSession?Icons.call_end_outlined:Icons.record_voice_over_outlined)),
         IconButton(tooltip:'Choose offline brain',onPressed:_busy||_recording||_loading?null:_chooseBrain,icon:const Icon(Icons.psychology_outlined)),
         IconButton(tooltip:_speaking?'Mute local voice':'Enable local voice',onPressed:_busy?null:()=>setState(()=>_speaking=!_speaking),
           icon:Icon(_speaking?Icons.volume_up_outlined:Icons.volume_off_outlined)),
@@ -352,8 +443,8 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         if(_ready)Padding(padding:const EdgeInsets.all(12),child:Row(children:[
           Expanded(child:TextField(controller:_composer,enabled:!_busy,maxLines:4,minLines:1,
             maxLength:_usingGemma?8000:1600,decoration:const InputDecoration(hintText:'Ask offline',counterText:''))),
-          IconButton(onPressed:_busy?null:_toggleMic,tooltip:_recording?'Stop recording':'Speak offline',icon:Icon(_recording?Icons.stop_circle_outlined:Icons.mic_none_rounded)),
-          IconButton.filled(onPressed:_busy||_recording?null:_send,tooltip:'Send offline message',icon:const Icon(Icons.arrow_upward_rounded)),
+          IconButton(onPressed:_busy||_voiceSession?null:_toggleMic,tooltip:_recording?'Stop recording':'Speak offline',icon:Icon(_recording?Icons.stop_circle_outlined:Icons.mic_none_rounded)),
+          IconButton.filled(onPressed:_busy||_recording||_voiceSession?null:()=>_send(),tooltip:'Send offline message',icon:const Icon(Icons.arrow_upward_rounded)),
         ])),
       ])),
     ));

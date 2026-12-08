@@ -35,6 +35,7 @@ class ChatGptPlanVoice {
   final _player = AudioPlayer();
   static Future<String>? _assets;
   bool _closed = false;
+  int _speechEpoch = 0;
   bool _speaking = false;
   Completer<void>? _playbackDone;
 
@@ -88,20 +89,21 @@ class ChatGptPlanVoice {
   Future<void> speak(String text) async {
     if (_closed || _speaking || text.trim().isEmpty) return;
     _speaking = true;
+    final epoch = ++_speechEpoch;
     Directory? temp;
     try {
       final root = await _sharedAssets();
-      if (_closed) return;
+      if (_closed || epoch != _speechEpoch) return;
       final cache = await getTemporaryDirectory();
       temp = await cache.createTemp('bacy-voice-');
       final spoken = String.fromCharCodes(text.runes.take(4000));
       final parts = RegExp(r'.{1,500}(?:[.!?]\s+|\s+|$)|.{1,500}', dotAll: true)
           .allMatches(spoken).map((m) => m.group(0)!.trim()).where((s) => s.isNotEmpty);
       for (final part in parts) {
-        if (_closed) break;
+        if (_closed || epoch != _speechEpoch) break;
         final file = '${temp.path}/speech.wav';
         await Isolate.run(() => _synthesize(root, file, part));
-        if (_closed) break;
+        if (_closed || epoch != _speechEpoch) break;
         final done = Completer<void>();
         _playbackDone = done;
         final listener = _player.onPlayerComplete.listen((_) {
@@ -121,6 +123,13 @@ class ChatGptPlanVoice {
       if (temp != null && await temp.exists()) await temp.delete(recursive: true);
       _speaking = false;
     }
+  }
+
+  Future<void> interrupt() async {
+    _speechEpoch++;
+    final done = _playbackDone;
+    if (done != null && !done.isCompleted) done.complete();
+    if (!_closed) await _player.stop();
   }
 
   Future<void> close() async {

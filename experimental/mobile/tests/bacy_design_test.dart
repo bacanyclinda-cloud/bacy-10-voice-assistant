@@ -1,5 +1,7 @@
 import 'package:voice_assistant/chatgpt_plan/bacy_offline_preferences.dart';
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:voice_assistant/chatgpt_plan/bacy_voice_turn.dart';
 import 'package:voice_assistant/chatgpt_plan/bacy_offline_guard.dart';
 import 'package:voice_assistant/chatgpt_plan/chatgpt_plan_login.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +17,20 @@ import 'package:voice_assistant/chatgpt_plan/bacy_exports.dart';
 class _RealLocalHttp extends HttpOverrides {}
 
 void main() {
+  test('hands-free voice waits for speech then a long pause', () {
+    Uint8List pcm(int frames,int sample) {
+      final bytes=ByteData(frames*640);
+      for(var i=0;i<bytes.lengthInBytes;i+=2){bytes.setInt16(i,sample,Endian.little);}
+      return bytes.buffer.asUint8List();
+    }
+    final turn=BacyVoiceTurn();
+    expect(turn.add(pcm(50,0)),BacyVoiceEdge.continueListening);
+    expect(turn.add(pcm(20,1800)),BacyVoiceEdge.continueListening);
+    expect(turn.add(pcm(54,0)),BacyVoiceEdge.continueListening);
+    expect(turn.add(pcm(1,0)),BacyVoiceEdge.endSpeech);
+    expect(BacyVoiceTurn().add(pcm(600,0)),BacyVoiceEdge.noSpeech);
+  });
+
   test('offline profile maps real saved preferences and bounds Qwen by reply style', () {
     final p=BacyOfflinePreferences.fromJson('{"address":"Basani","style":"casual and direct","length":"brief","unrelated":"secret"}');
     expect(p.prompt,contains('Address the owner as: Basani'));
