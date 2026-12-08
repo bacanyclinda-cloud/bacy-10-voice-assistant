@@ -32,8 +32,11 @@ def apply(root: Path) -> None:
         "speech_to_text": "^7.0.0",
         "file_picker": "^10.3.3",
         "llama_flutter_android": "0.2.6",
-        "pdf": "^3.11.3",
-        "archive": "^4.0.7",
+        # Pin compatible versions: image 4.11.0 calls archive.decodeLazy,
+        # which does not exist in archive 4.0.9 on Flutter 3.38.2.
+        "pdf": "3.11.3",
+        "archive": "4.0.9",
+        "image": "4.5.4",
     }
     if content.count("\ndependencies:\n") != 1:
         raise RuntimeError("Unexpected mobile dependency layout")
