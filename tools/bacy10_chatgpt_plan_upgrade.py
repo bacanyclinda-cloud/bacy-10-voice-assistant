@@ -14,7 +14,7 @@ def apply(root: Path) -> None:
         "chatgpt_model_policy.dart", "chatgpt_plan_login.dart",
         "chatgpt_plan_screen.dart", "chatgpt_oidc_validation.dart",
         "chatgpt_plan_device.dart", "chatgpt_plan_voice.dart",
-        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart",
+        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_long_memory.dart",
     )
     target.mkdir(parents=True, exist_ok=True)
     for filename in files:
@@ -31,6 +31,7 @@ def apply(root: Path) -> None:
         "audioplayers": "^6.1.0",
         "speech_to_text": "^7.0.0",
         "file_picker": "^10.3.3",
+        "llama_flutter_android": "0.2.6",
     }
     if content.count("\ndependencies:\n") != 1:
         raise RuntimeError("Unexpected mobile dependency layout")
@@ -126,3 +127,18 @@ def apply(root: Path) -> None:
               dimension: (MediaQuery.sizeOf(context).shortestSide * .88).clamp(180.0, 420.0).toDouble(),
               child: const BacyLiveOrb())""", 1)
         welcome.write_text(text, encoding="utf-8")
+
+    # Expose the existing local profile without initiating cloud requests.
+    memory = mobile / "lib" / "support" / "bacy10_memory.dart"
+    text = memory.read_text(encoding="utf-8")
+    anchor = "  static Future<Map<String,String>> readAll() async {"
+    if text.count(anchor) != 1:
+        raise RuntimeError("Existing memory interface changed")
+    text = text.replace(anchor, """  static Future<Map<String,String>> readLocal() async {
+    final facts = await _local();
+    facts.removeWhere((key, value) => value == _deleted);
+    return facts;
+  }
+
+""" + anchor, 1)
+    memory.write_text(text, encoding="utf-8")
