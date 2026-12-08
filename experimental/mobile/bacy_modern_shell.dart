@@ -10,6 +10,7 @@ import '../screens/bacy10_owner_instructions_screen.dart';
 import '../screens/bacy10_connections_catalog_screen.dart';
 import 'chatgpt_plan_device.dart';
 import 'bacy_design_system.dart';
+import 'bacy_offline_screen.dart';
 
 const _instructions = 'You are BACY 10, a personal assistant. Be natural, concise and truthful. Apply the owner’s saved communication preferences where relevant. Never claim an action succeeded unless confirmed.';
 const _native = MethodChannel('bacy10/assistant');
@@ -80,6 +81,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
                 ])),
                 Expanded(child: ListView(padding: const EdgeInsets.symmetric(horizontal: 7), children: [
                   _item(Icons.add_comment_outlined, 'New conversation', () => _go(chatPage(newConversation: true))),
+                  _item(Icons.cloud_off_outlined, 'Offline conversation', () => _go(const BacyOfflineScreen())),
                   _item(Icons.search_rounded, 'Search conversations', () => _go(chatPage(search: true))),
                   _item(Icons.extension_outlined, 'Connected applications', () => _go(const BacyPluginSettings())),
                   _item(Icons.hub_outlined, 'Memory workspace', () => _go(legacyPage(const BacyMemoryScreen()))),
@@ -116,6 +118,7 @@ class BacyModernSettings extends StatelessWidget {
       _section(context, 'Assistant', [
         _row(context, Icons.graphic_eq_rounded, 'Voice and audio', 'Existing voice choices and providers', legacyPage(const BacyProviderSettingsScreen())),
         _row(context, Icons.psychology_outlined, 'Memory and intelligence', 'Existing private memories', legacyPage(const BacyMemoryScreen())),
+        _row(context, Icons.cloud_off_outlined, 'Offline intelligence', 'Download and use the private local model', const BacyOfflineScreen()),
         _row(context, Icons.extension_outlined, 'Connected applications', 'Add a plugin or manage existing MCP servers', const BacyPluginSettings()),
       ]),
       _section(context, 'Device and account', [
