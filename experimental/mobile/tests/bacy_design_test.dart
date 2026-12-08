@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:voice_assistant/chatgpt_plan/chatgpt_plan_client.dart';
 import 'package:voice_assistant/chatgpt_plan/bacy_offline_preferences.dart';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
@@ -18,6 +20,38 @@ import 'package:voice_assistant/chatgpt_plan/bacy_exports.dart';
 class _RealLocalHttp extends HttpOverrides {}
 
 void main() {
+  Stream<String> events(List<Map<String, Object?>> frames) =>
+      Stream.fromIterable([for (final frame in frames) ...['data: ${jsonEncode(frame)}', '']]);
+
+  test('ChatGPT displays a completed answer even when no deltas arrive', () async {
+    final answer = await readChatGptText(events([
+      {'type': 'response.completed', 'response': {'output': [
+        {'type': 'reasoning'},
+        {'type': 'message', 'content': [{'type': 'output_text', 'text': 'Ready to talk.'}]},
+      ]}},
+    ]));
+    expect(answer, 'Ready to talk.');
+  });
+
+  test('ChatGPT streams text and preserves the final refusal rather than losing the reply', () async {
+    final streamed = <String>[];
+    final answer = await readChatGptText(events([
+      {'type': 'response.refusal.delta', 'delta': 'I can’t'},
+      {'type': 'response.completed', 'response': {'output': [
+        {'type': 'message', 'content': [{'type': 'refusal', 'refusal': 'I can’t do that.'}]},
+      ]}},
+    ]), onDelta: streamed.add);
+    expect(streamed, ['I can’t']);
+    expect(answer, 'I can’t do that.');
+  });
+
+  test('ChatGPT does not mark an interrupted stream as a successful reply', () async {
+    await expectLater(readChatGptText(events([
+      {'type': 'response.output_text.delta', 'delta': 'Not finished'},
+      {'type': 'response.incomplete'},
+    ])), throwsStateError);
+  });
+
   test('hands-free voice waits for speech then a long pause', () {
     Uint8List pcm(int frames,int sample) {
       final bytes=ByteData(frames*640);

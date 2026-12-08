@@ -5,6 +5,71 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+class ChatGptPlanHttpException extends StateError {
+  final int statusCode;
+  ChatGptPlanHttpException(this.statusCode)
+      : super('ChatGPT plan request returned HTTP $statusCode.');
+}
+
+/// Consume Responses SSE and keep provider failures separate from empty text.
+/// Never expose provider payloads in errors or logs.
+Future<String> readChatGptText(Stream<String> lines,
+    {void Function(String)? onDelta}) async {
+  final data = <String>[];
+  final output = <String, StringBuffer>{};
+  await for (final line in lines) {
+    if (line.startsWith('data:')) {
+      data.add(line.substring(5).replaceFirst(RegExp(r'^ '), ''));
+      continue;
+    }
+    if (line.isNotEmpty || data.isEmpty) continue;
+    final payload = data.join('\n');
+    data.clear();
+    if (payload == '[DONE]') break;
+    final event = jsonDecode(payload);
+    if (event is! Map) throw const FormatException('Invalid response event.');
+    final type = event['type'];
+    if (type == 'response.output_text.delta' ||
+        type == 'response.refusal.delta') {
+      final delta = event['delta'];
+      if (delta is! String || delta.isEmpty) continue;
+      final key = "${event['output_index']}:${event['content_index']}";
+      (output[key] ??= StringBuffer()).write(delta);
+      onDelta?.call(delta);
+    } else if (type == 'response.completed') {
+      final response = event['response'];
+      final items = response is Map ? response['output'] : null;
+      final finalParts = <String>[];
+      if (items is List) {
+        for (final item in items.whereType<Map>()) {
+          final parts = item['content'];
+          if (item['type'] != 'message' || parts is! List) continue;
+          for (final part in parts.whereType<Map>()) {
+            final value = switch (part['type']) {
+              'output_text' => part['text'],
+              'refusal' => part['refusal'],
+              _ => null,
+            };
+            if (value is String && value.trim().isNotEmpty) {
+              finalParts.add(value);
+            }
+          }
+        }
+      }
+      final answer = finalParts.isEmpty
+          ? output.values.map((part) => part.toString()).join('\n')
+          : finalParts.join('\n');
+      if (answer.trim().isEmpty) {
+        throw const FormatException('ChatGPT returned no displayable reply.');
+      }
+      return answer;
+    } else if (const ['response.failed', 'response.incomplete', 'error'].contains(type)) {
+      throw StateError('ChatGPT response did not complete.');
+    }
+  }
+  throw StateError('ChatGPT stream ended before completion.');
+}
+
 class ChatGptPlanClient {
   static const _scope = 'chatgpt.tokens.use.direct';
   final String _accessToken;
@@ -31,7 +96,7 @@ class ChatGptPlanClient {
     final response = await request.close().timeout(const Duration(seconds: 60));
     if (response.statusCode != 200) {
       // Do not log response bodies or authorization material.
-      throw StateError('ChatGPT plan request returned HTTP ${response.statusCode}.');
+      throw ChatGptPlanHttpException(response.statusCode);
     }
     return response;
   }
@@ -73,7 +138,6 @@ class ChatGptPlanClient {
       throw ArgumentError('A model and valid local conversation history are required.');
     }
     final client = _client();
-    final output = StringBuffer();
     try {
       final response = await _request(client, 'POST', '/v1/responses', body: {
         'model': model,
@@ -88,31 +152,9 @@ class ChatGptPlanClient {
         'store': false,
         'stream': true,
       });
-      final data = <String>[];
-      await for (final line in response.transform(utf8.decoder)
-          .transform(const LineSplitter()).timeout(const Duration(seconds: 90))) {
-        if (line.startsWith('data:')) {
-          final value = line.substring(5);
-          data.add(value.startsWith(' ') ? value.substring(1) : value);
-        } else if (line.isEmpty && data.isNotEmpty) {
-          final payload = data.join('\n');
-          data.clear();
-          if (payload == '[DONE]') break;
-          final event = jsonDecode(payload);
-          if (event is! Map) throw const FormatException('Invalid response event.');
-          final type = event['type'];
-          if (type == 'response.output_text.delta' && event['delta'] is String) {
-            final delta = event['delta'] as String;
-            output.write(delta);
-            onDelta?.call(delta);
-          } else if (type == 'response.completed') {
-            return output.toString();
-          } else if (const ['response.failed', 'response.incomplete', 'error'].contains(type)) {
-            throw StateError('ChatGPT response did not complete.');
-          }
-        }
-      }
-      throw StateError('ChatGPT stream ended before completion.');
+      return await readChatGptText(response.transform(utf8.decoder)
+          .transform(const LineSplitter()).timeout(const Duration(seconds: 35)),
+          onDelta: onDelta);
     } finally {
       client.close(force: true);
     }

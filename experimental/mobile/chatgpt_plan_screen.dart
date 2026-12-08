@@ -66,6 +66,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> with WidgetsBindi
   bool _voiceCall=false,_foreground=true;
   Timer? _voiceLimit;
   ChatGptPlanClient? _client;
+  Future<void> _memorySyncQueue=Future<void>.value();
   List<Map<String,String>> _models=[];
   List<Map<String,String>> _history=[];
   final List<_Attachment> _attachments=[];
@@ -109,9 +110,13 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> with WidgetsBindi
         grantedScopes:(grant['scope'] as String).split(RegExp(r'\s+')).toSet());
       final models=await client.models();
       if(models.isEmpty)throw StateError('No models available.');
-      final history=await widget.loadHistory();
+      List<Map<String,String>> history=[];
+      var historyUnavailable=false;
+      try{history=await widget.loadHistory().timeout(const Duration(seconds:2));}
+      catch(_){historyUnavailable=true;}
       if(!mounted)return;
       setState((){_client=client;_models=models;_model=models.first['slug'];_history=history;});
+      if(historyUnavailable)_notice('ChatGPT is connected, but local history could not be loaded.');
     } on TimeoutException {
       if(mounted)setState(()=>_error='Sign-in expired. Return here and start again.');
     } on StateError catch(e) {
@@ -382,6 +387,8 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> with WidgetsBindi
       if(_speech.isListening)await _speech.stop();
       final profile=await widget.personalisedInstructions();
       final memory=_useMemory?await widget.memoryContext(message):'';
+      if(!mounted)return false;
+      if(turn!=null&&!_currentTurn(turn)){setState(()=>_pending=null);return false;}
       final voiceHint=spoken==null?'':' For speech, default to one or two short sentences unless the request needs more.';
       final answer=await client.respond(model:_selectedModel(message,model),
         history:ChatGptModelPolicy.recentContext(pending),instructions:widget.instructions+profile+memory+voiceHint,
@@ -401,8 +408,14 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> with WidgetsBindi
       Future<void> save() async {
         try{
           await widget.saveHistory(complete);
-          if(_useMemory&&attached.isEmpty)await widget.syncTurn(message,answer);
-        }catch(_){_notice('Response received, but history or memory could not be saved.');}
+        }catch(_){_notice('Response received, but history could not be saved.');}
+      }
+      if(_useMemory&&attached.isEmpty){
+        final sync=widget.syncTurn;
+        _memorySyncQueue=_memorySyncQueue.then((_)async{
+          try{await sync(message,answer).timeout(const Duration(seconds:15));}
+          catch(_){_notice('Response received, but cloud memory did not sync.');}
+        });
       }
       // Start speech without waiting for storage or optional cloud memory sync.
       final saving=save();
@@ -413,8 +426,24 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> with WidgetsBindi
       }
       await saving;
       return voiced;
+    }on ChatGptPlanHttpException catch(e){
+      final reason=switch(e.statusCode){
+        401=>'ChatGPT sign-in expired. Use Disconnect ChatGPT, then connect again.',
+        403=>'This account did not authorize the selected ChatGPT model.',
+        429=>'ChatGPT is at its usage limit. Try later or select another brain.',
+        >=500=>'ChatGPT is temporarily unavailable. Try again in a moment.',
+        _=>'ChatGPT rejected the request (HTTP ${e.statusCode}).',
+      };
+      if(mounted)setState((){_partial='';_pending=null;_error=reason;});
+      return false;
+    }on SocketException{
+      if(mounted)setState((){_partial='';_pending=null;_error='Could not reach ChatGPT. Check your internet connection.';});
+      return false;
+    }on TimeoutException{
+      if(mounted)setState((){_partial='';_pending=null;_error='ChatGPT took too long to reply. Try again.';});
+      return false;
     }catch(_){
-      if(mounted)setState((){_partial='';_pending=null;_error='Could not complete response. Check your connection or plan allowance.';});
+      if(mounted)setState((){_partial='';_pending=null;_error='ChatGPT did not return a complete reply. Try again.';});
       return false;
     }finally{if(mounted)setState(()=>_busy=false);}
   }

@@ -414,13 +414,20 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       final answer=output.toString().trim();
       if(answer.isEmpty)throw StateError('Empty local response');
       setState((){_messages.add({'role':'assistant','content':answer});_partial='';_status=_usingGemma?'Gemma 4 · offline':'Offline · on your device';});
-      try{await _memory.appendExchange(input,answer);
-        if(mounted&&_messages.length>100)setState(()=>_messages.removeRange(0,_messages.length-100));
-      }catch(_){if(mounted)setState(()=>_status='Response generated, but local history could not be saved.');}
-      if(_speaking&&mounted&&(voiceEpoch==null||_currentVoice(voiceEpoch))){
-        try{await _guard?.begin('Offline speech synthesis');await _voice.speak(answer);}catch(_){if(mounted)setState(()=>_status='Text generated; local speech failed.');return false;}finally{await _guard?.finish();}
+      Future<void> save() async {
+        try{await _memory.appendExchange(input,answer);
+          if(mounted&&_messages.length>100)setState(()=>_messages.removeRange(0,_messages.length-100));
+        }catch(_){if(mounted)setState(()=>_status='Response generated, but local history could not be saved.');}
       }
-      return true;
+      final saving=save();
+      var voiced=true;
+      if(_speaking&&mounted&&(voiceEpoch==null||_currentVoice(voiceEpoch))){
+        try{await _guard?.begin('Offline speech synthesis');await _voice.speak(answer);}
+        catch(_){voiced=false;if(mounted)setState(()=>_status='Text generated; local speech failed.');}
+        finally{await _guard?.finish();}
+      }
+      await saving;
+      return voiced;
     }catch(_){if(mounted)setState((){_partial='';_status='Local generation failed. Try a shorter message.';});return false;}
     finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
   }
