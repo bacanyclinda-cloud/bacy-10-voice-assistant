@@ -143,12 +143,15 @@ void main() {
     expect(find.text('Original voice surface'),findsOneWidget);
     await tester.tap(find.byTooltip('Tools and settings'));
     await tester.pumpAndSettle();
-    for(final name in ['Connected apps','MCP plugins','Wi-Fi','Settings']){
+    for(final name in ['Connected apps','Wi-Fi','Settings']){
       expect(find.text(name),findsOneWidget);
     }
-    await tester.tap(find.text('MCP plugins'));
+    await tester.tap(find.text('Connected apps'));
     await tester.pumpAndSettle();
-    expect(find.text('Connect BACY public tools'),findsOneWidget);
+    expect(find.text('Google'),findsOneWidget);
+    expect(find.text('Connect'),findsNWidgets(3));
+    expect(find.text('Test connection'),findsNothing);
+    expect(find.text('Official guide'),findsNothing);
     expect(tester.takeException(),isNull);
   });
   testWidgets('plugin settings use the actual stored three-slot configuration', (tester) async {

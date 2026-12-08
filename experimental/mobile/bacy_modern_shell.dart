@@ -12,13 +12,11 @@ import '../support/bacy10_provider_settings.dart';
 import '../screens/bacy10_memory_screen.dart';
 import '../screens/bacy10_provider_settings_screen.dart';
 import '../screens/bacy10_owner_instructions_screen.dart';
-import '../screens/bacy10_connections_catalog_screen.dart';
 import 'chatgpt_plan_device.dart';
 import 'bacy_design_system.dart';
 import 'bacy_offline_screen.dart';
 import '../controllers/app_ctrl.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 const _instructions = 'You are BACY 10, a personal assistant. Be natural, concise and truthful. Apply the owner’s saved communication preferences where relevant. Never claim an action succeeded unless confirmed.';
 const _native = MethodChannel('bacy10/assistant');
@@ -27,9 +25,9 @@ void bacyOpen(BuildContext context, Widget page) {
   Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 }
 Widget legacyPage(Widget page) => page;
-Widget chatPage({bool newConversation = false, bool search = false, bool attach = false, String draft = '', bool embedded = false, bool active = true}) =>
+Widget chatPage({bool newConversation = false, bool search = false, bool attach = false, String draft = '', bool embedded = false, bool active = true, bool startConnect = false}) =>
   ChatGptPlanDevice().screen(instructions: _instructions,
-    newConversation: newConversation, search: search, attach: attach, draft: draft, embedded:embedded, active:active);
+    newConversation: newConversation, search: search, attach: attach, draft: draft, embedded:embedded, active:active, startConnect:startConnect);
 
 class BacyModernShell extends StatefulWidget {
   const BacyModernShell({super.key, required this.child});
@@ -61,7 +59,6 @@ class _BacyModernShellState extends State<BacyModernShell> {
         child:Column(mainAxisSize:MainAxisSize.min,children:[
           for(final row in [
             ('apps',Icons.link_rounded,'Connected apps'),
-            ('mcp',Icons.extension_outlined,'MCP plugins'),
             ('wifi',Icons.wifi_rounded,'Wi-Fi'),
             ('files',Icons.folder_open_outlined,'Your files'),
             ('create',Icons.edit_note_rounded,'Create'),
@@ -83,7 +80,6 @@ class _BacyModernShellState extends State<BacyModernShell> {
     }
     final page=switch(next){
       'apps'=>const BacyAppDirectory(),
-      'mcp'=>const BacyPluginSettings(),
       'files'=>const BacyPhoneMedia(),
       'create'=>const BacyCreationScreen(),
       'memory'=>const BacyMemoryScreen(),
@@ -185,14 +181,9 @@ class _BacyAppDirectoryState extends State<BacyAppDirectory> {
   }
   void _notice(String text){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));}
   Future<void> _connect()async{
-    final accepted=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:const Text('Connect Supabase'),
-      content:const Text('Supabase will open in your browser. Review the requested account permissions before authorizing. BACY currently targets read-only documentation; automatic tool execution is not enabled yet.'),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
-        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Continue'))]));
-    if(accepted!=true||!mounted)return;
+    if(_busy||!mounted)return;
     setState(()=>_busy=true);
-    try{await _login.connect();await _load();_notice('Authorisation saved on this device. Tool access still needs verification.');}
+    try{await _login.connect();await _load();_notice('Supabase authorisation saved.');}
     catch(_){_notice('Could not complete provider sign-in. No connection was confirmed.');}
     finally{if(mounted)setState(()=>_busy=false);}
   }
@@ -203,48 +194,27 @@ class _BacyAppDirectoryState extends State<BacyAppDirectory> {
     finally{if(mounted)setState(()=>_busy=false);}
   }
   @override
-  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Connected applications')),
-    body:ListView(padding:const EdgeInsets.all(18),children:[
-      Text('Your apps',style:Theme.of(context).textTheme.headlineSmall),
-      const SizedBox(height:8),const Text('Choose an app, sign in and approve its permissions. BACY saves supported authorisations securely.'),
-      const SizedBox(height:12),
+  Widget build(BuildContext context)=>Scaffold(
+    appBar:AppBar(title:const Text('Connected apps')),
+    body:ListView(padding:const EdgeInsets.fromLTRB(12,12,12,24),children:[
+      const Padding(padding:EdgeInsets.fromLTRB(14,8,14,16),
+        child:Text('Choose an app. Sign in there and approve what BACY can access.')),
       if(_busy||_loading)const LinearProgressIndicator(),
       ListTile(leading:const Icon(Icons.forum_outlined),title:const Text('ChatGPT'),
-        subtitle:const Text('Sign in and check access'),
-        onTap:()=>bacyOpen(context,chatPage())),
-      ListTile(leading:const Icon(Icons.extension_outlined),title:const Text('MCP plugins'),
-        subtitle:const Text('Manage approved servers for the voice agent'),
-        onTap:()=>bacyOpen(context,const BacyPluginSettings())),
-      ListTile(leading:const Icon(Icons.hub_outlined),title:const Text('BACY build monitoring'),
-        subtitle:const Text('Public project status · no account required'),
-        trailing:TextButton(onPressed:()=>bacyOpen(context,const BacyPluginSettings()),child:const Text('Set up'))),
+        subtitle:const Text('Sign in with your account'),
+        trailing:TextButton(onPressed:()=>bacyOpen(context,chatPage(startConnect:true)),child:const Text('Connect'))),
       ListTile(leading:const Icon(Icons.account_circle_outlined),title:const Text('Google'),
-        subtitle:const Text('Gmail, Drive, Calendar, Contacts, Photos, YouTube'),
+        subtitle:const Text('Gmail, Drive, Calendar, Contacts, Photos and YouTube'),
         trailing:TextButton(onPressed:()=>bacyOpen(context,const BacyGoogleScreen()),child:const Text('Connect'))),
-      ListTile(leading:const Icon(Icons.photo_library_outlined),title:const Text('Phone files'),subtitle:const Text('Open photos, videos and documents'),onTap:()=>bacyOpen(context,const BacyPhoneMedia())),
-      ListTile(leading:const Icon(Icons.chat_outlined),title:const Text('WhatsApp'),
-        subtitle:const Text('Personal pairing with BACY is not supported'),
-        trailing:TextButton(onPressed:()=>launchUrl(Uri.https('faq.whatsapp.com','/1324084875126592/'),
-          mode:LaunchMode.externalApplication),child:const Text('Official guide'))),
-      for(final app in BacyPluginProvider.catalog.where((a)=>!['Gmail','Google Drive','Google Calendar','Google Contacts'].contains(a.name)))
-        ListTile(leading:CircleAvatar(child:Text(app.name.substring(0,1))),title:Text(app.name),
-          subtitle:Text(app.description+(!app.loginSupported?' · Setup required':_saved?' · Authorisation saved':' · Browser sign-in')),
-          trailing:app.loginSupported?TextButton(onPressed:_busy||_loading?null:(_saved?_disconnect:_connect),child:Text(_saved?'Disconnect':'Connect')):
-          const Text('Not ready')),
-      if(_saved)ListTile(leading:const Icon(Icons.verified_user_outlined),
-        title:const Text('Verify Supabase tools'),subtitle:const Text('Check live availability of documentation search'),
-        onTap:_busy?null:()async{
-          setState(()=>_busy=true);
-          try{
-            final tools=await _login.verifyTools();
-            _notice(tools.isEmpty?'Connected server did not expose the expected documentation tool.':'Provider verified: '+tools.join(', '));
-          }catch(_){_notice('Tool access could not be verified. Reconnect if authorisation has expired.');}
-          finally{if(mounted)setState(()=>_busy=false);}
-        }),
-      const SizedBox(height:20),
-      ExpansionTile(title:const Text('Advanced connections'),children:[
-        ListTile(title:const Text('Manage existing developer connections'),
-          onTap:()=>bacyOpen(context,const BacyPluginSettings())),
+      ListTile(leading:const Icon(Icons.dns_outlined),title:const Text('Supabase'),
+        subtitle:Text(_saved?'Authorised on this device':'Read-only documentation access'),
+        trailing:TextButton(onPressed:_busy||_loading?null:(_saved?_disconnect:_connect),
+          child:Text(_saved?'Disconnect':'Connect'))),
+      const ListTile(leading:Icon(Icons.chat_outlined),title:Text('WhatsApp'),
+        subtitle:Text('Personal account pairing is not available in BACY.')),
+      const SizedBox(height:16),
+      ExpansionTile(title:const Text('Advanced'),children:[
+        ListTile(title:const Text('Saved server settings'),onTap:()=>bacyOpen(context,const BacyPluginSettings())),
       ]),
     ]));
 }
@@ -256,7 +226,6 @@ class BacyPluginSettings extends StatefulWidget {
 }
 class _BacyPluginSettingsState extends State<BacyPluginSettings> {
   final _slots = <String>['','',''];
-  final _verified=<int,int>{};
   bool _loading = true, _enabled = false, _busy = false;
   String _key(int slot) => slot == 0 ? 'mcp_url' : 'mcp_url_${slot+1}';
   String _tokenKey(int slot) => slot == 0 ? 'mcp_bearer' : 'mcp_bearer_${slot+1}';
@@ -307,7 +276,6 @@ class _BacyPluginSettingsState extends State<BacyPluginSettings> {
       if(endpoint!=_slots[slot]||result['clear']==true)await BacyProviderSettings.save(_tokenKey(slot),'');
       if(bearer.isNotEmpty)await BacyProviderSettings.save(_tokenKey(slot),bearer);
       await BacyProviderSettings.save(_key(slot),endpoint);
-      _verified.remove(slot);
       await _load();
       _notice('Saved configuration. Enable plugins and reconnect the existing voice agent to use it.');
     }catch(_){_notice('Plugin configuration could not be saved.');}
@@ -320,19 +288,8 @@ class _BacyPluginSettingsState extends State<BacyPluginSettings> {
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Remove'))]));
     if(approved!=true||!mounted)return;
     setState(()=>_busy=true);
-    try{_verified.remove(slot);await BacyProviderSettings.save(_key(slot),'');await BacyProviderSettings.save(_tokenKey(slot),'');await _load();}
+    try{await BacyProviderSettings.save(_key(slot),'');await BacyProviderSettings.save(_tokenKey(slot),'');await _load();}
     catch(_){_notice('Could not remove the plugin.');}
-    finally{if(mounted)setState(()=>_busy=false);}
-  }
-  Future<void> _checkServer(int slot) async {
-    if(_busy)return;
-    setState(()=>_busy=true);
-    try{
-      final names=await BacyMcpProbe.tools(Uri.parse(_slots[slot]),
-        await BacyProviderSettings.read(_tokenKey(slot)));
-      if(mounted)setState(()=>_verified[slot]=names.length);
-    }on StateError catch(e){if(mounted)setState(()=>_verified.remove(slot));_notice(e.message.toString());}
-    catch(_){if(mounted)setState(()=>_verified.remove(slot));_notice('Server could not be reached.');}
     finally{if(mounted)setState(()=>_busy=false);}
   }
   static const _sharedGateway = 'https://bacy10-shared-mcp.loopsecure-bacanyclinda.workers.dev/mcp';
@@ -350,10 +307,10 @@ class _BacyPluginSettingsState extends State<BacyPluginSettings> {
     setState(() => _busy = true);
     try {
       final names=await BacyMcpProbe.tools(Uri.parse(_sharedGateway));
+      if(names.isEmpty)throw StateError("No tools reported.");
       // No private credential is required for this public read-only endpoint.
       await BacyProviderSettings.save(_tokenKey(slot), '');
       await BacyProviderSettings.save(_key(slot), _sharedGateway);
-      if(mounted)setState(()=>_verified[slot]=names.length);
       await _load();
       _notice('Public gateway verified. Enable plugins and reconnect voice to use it.');
     } catch (_) {
@@ -382,11 +339,8 @@ class _BacyPluginSettingsState extends State<BacyPluginSettings> {
       const SizedBox(height:8),
       for(int i=0;i<_slots.length;i++)if(_slots[i].isNotEmpty)
         ListTile(leading:const Icon(Icons.extension_outlined),title:Text(Uri.tryParse(_slots[i])?.host??'Configured MCP server'),
-          subtitle:Text(_verified.containsKey(i)?'${_verified[i]} tools listed · not run':'Saved · not verified'),onTap:_busy?null:()=>_edit(i),
-          trailing:PopupMenuButton<String>(tooltip:'Plugin options',
-            onSelected:(v){if(v=='test'){_checkServer(i);}else{_remove(i);}},
-            itemBuilder:(_)=>const [PopupMenuItem(value:'test',child:Text('Test connection')),
-              PopupMenuItem(value:'remove',child:Text('Remove plugin'))])),
+          subtitle:const Text('Saved server'),onTap:_busy?null:()=>_edit(i),
+          trailing:IconButton(tooltip:'Remove plugin',onPressed:_busy?null:()=>_remove(i),icon:const Icon(Icons.close_rounded))),
       if(!_loading&&_slots.every((slot)=>slot.isEmpty))const ListTile(title:Text('No MCP servers configured')),
       const SizedBox(height:12),
       FilledButton.icon(onPressed:_loading||_busy||!_slots.contains('')?null:()=>_edit(_slots.indexOf('')),
@@ -396,9 +350,6 @@ class _BacyPluginSettingsState extends State<BacyPluginSettings> {
         icon:const Icon(Icons.hub_outlined),label:const Text('Connect BACY public tools')),
       const Padding(padding:EdgeInsets.all(10),child:Text('Shared gateway currently reads public BACY build status only. Private account tools require separate authorisation.')),
       if(!_slots.contains(''))const Padding(padding:EdgeInsets.all(10),child:Text('All three existing MCP slots are occupied.')),
-      const SizedBox(height:12),
-      OutlinedButton.icon(onPressed:()=>bacyOpen(context,legacyPage(const BacyConnectionsCatalogScreen())),
-        icon:const Icon(Icons.extension_outlined),label:const Text('Browse supported setup guides')),
     ]));
 }
 

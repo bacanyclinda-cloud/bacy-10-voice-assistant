@@ -35,7 +35,7 @@ class ChatGptPlanScreen extends StatefulWidget {
     required this.loadHistory,required this.saveHistory,required this.instructions,
     required this.memoryContext,required this.syncTurn,required this.loadArchives,
     required this.archiveHistory,required this.personalisedInstructions,
-    this.startNew=false,this.startSearch=false,this.startAttach=false,this.draft='',this.embedded=false,this.active=true});
+    this.startNew=false,this.startSearch=false,this.startAttach=false,this.draft='',this.embedded=false,this.active=true,this.startConnect=false});
   final Future<Map<String,dynamic>> Function() authorize;
   final Future<void> Function() disconnect;
   final Future<List<Map<String,String>>> Function() loadHistory;
@@ -48,7 +48,7 @@ class ChatGptPlanScreen extends StatefulWidget {
   final Future<String> Function() personalisedInstructions;
   final bool startNew,startSearch,startAttach;
   final String draft;
-  final bool embedded, active;
+  final bool embedded, active, startConnect;
   @override
   State<ChatGptPlanScreen> createState()=>_ChatGptPlanScreenState();
 }
@@ -66,6 +66,13 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
   String _partial='';
   bool _busy=false,_useMemory=false,_speak=true,_autoModel=true,_listening=false,_initialApplied=false;
   bool get _canSend=>_composer.text.trim().isNotEmpty||_attachments.isNotEmpty;
+  @override
+  void initState(){
+    super.initState();
+    if(widget.startConnect) WidgetsBinding.instance.addPostFrameCallback((_){
+      if(mounted)unawaited(_connect());
+    });
+  }
   @override
   void didUpdateWidget(covariant ChatGptPlanScreen oldWidget){
     super.didUpdateWidget(oldWidget);

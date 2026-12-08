@@ -30,11 +30,13 @@ class _BacyGoogleScreenState extends State<BacyGoogleScreen>{
   void _open(String service)=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>_GoogleDataScreen(service:service)));
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Google')),body:ListView(padding:const EdgeInsets.all(20),children:[
     Text(api.account==null?'One Google account':api.account!.email,style:Theme.of(context).textTheme.headlineSmall),
-    const SizedBox(height:10),const Text('Choose what to share. Google will ask you to approve access.'),
+    const SizedBox(height:10),const Text('Google will ask you to approve permissions after sign-in.'),
     if(!api.configured)const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('Google developer registration is required for this build. No account is connected.')),
+    ExpansionTile(title:const Text('Choose what to share'),children:[
     for(final name in BacyGoogle.scopes.keys)CheckboxListTile(value:selected.contains(name),onChanged:busy?null:(v)=>setState((){if(v==true){selected.add(name);}else{selected.remove(name);}}),title:Text(name),subtitle:granted.contains(name)?const Text('Authorised'):null),
+    ]),
     FilledButton(onPressed:busy||!api.configured||selected.isEmpty?null:()=>_run(()async{
-      await api.connect(selected.map((s)=>BacyGoogle.scopes[s]!).toList());await _refresh();status='Permissions checked.';
+      await api.connect(selected.map((s)=>BacyGoogle.scopes[s]!).toList());await _refresh();status=granted.isEmpty?'No access granted.':'Google authorised.';
     }),child:Text(api.account==null?'Connect Google':'Update permissions')),
     if(api.account!=null)TextButton(onPressed:busy?null:()=>_run(()async{await api.disconnect();granted.clear();status='Disconnected.';}),child:const Text('Disconnect')),
     if(busy)const LinearProgressIndicator(),if(status.isNotEmpty)Text(status),

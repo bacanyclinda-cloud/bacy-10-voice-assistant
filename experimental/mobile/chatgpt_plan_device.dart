@@ -197,10 +197,10 @@ class ChatGptPlanDevice {
     return values.isEmpty ? '' : '\nOwner communication preferences: ' + jsonEncode(values);
   }
 
-  Widget screen({required String instructions, bool newConversation = false, bool search = false, bool attach = false, String draft = '', bool embedded = false, bool active = true}) => ChatGptPlanScreen(
+  Widget screen({required String instructions, bool newConversation = false, bool search = false, bool attach = false, String draft = '', bool embedded = false, bool active = true, bool startConnect = false}) => ChatGptPlanScreen(
     authorize: authorize, disconnect: disconnect, loadHistory: loadHistory,
     saveHistory: saveHistory, instructions: instructions,
     memoryContext: memoryContext, syncTurn: syncTurn,
     loadArchives: loadArchives, archiveHistory: archiveHistory, personalisedInstructions: personalisedInstructions,
-    startNew: newConversation, startSearch: search, startAttach: attach, draft:draft, embedded:embedded, active:active);
+    startNew: newConversation, startSearch: search, startAttach: attach, draft:draft, embedded:embedded, active:active, startConnect:startConnect);
 }
