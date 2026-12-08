@@ -1,0 +1,305 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../support/bacy10_memory.dart';
+import '../support/bacy10_provider_settings.dart';
+import '../screens/bacy10_memory_screen.dart';
+import '../screens/bacy10_provider_settings_screen.dart';
+import '../screens/bacy10_owner_instructions_screen.dart';
+import '../screens/bacy10_connections_catalog_screen.dart';
+import 'chatgpt_plan_device.dart';
+import 'bacy_design_system.dart';
+
+const _instructions = 'You are BACY 10, a personal assistant. Be natural, concise and truthful. Apply the owner’s saved communication preferences where relevant. Never claim an action succeeded unless confirmed.';
+const _native = MethodChannel('bacy10/assistant');
+
+void bacyOpen(BuildContext context, Widget page) {
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+}
+Widget legacyPage(Widget page) => Theme(data: BacyDesign.theme(BacyTheme.midnight,
+  const Color(0xFF92B5A4), Brightness.dark), child: page);
+Widget chatPage({bool newConversation = false, bool search = false}) =>
+  ChatGptPlanDevice().screen(instructions: _instructions,
+    newConversation: newConversation, search: search);
+
+class BacyModernShell extends StatefulWidget {
+  const BacyModernShell({super.key, required this.child});
+  final Widget child;
+  @override
+  State<BacyModernShell> createState() => _BacyModernShellState();
+}
+
+class _BacyModernShellState extends State<BacyModernShell> {
+  bool _open = false;
+  void _toggle() { HapticFeedback.selectionClick(); setState(() => _open = !_open); }
+  void _go(Widget page) {
+    setState(() => _open = false);
+    bacyOpen(context, page);
+  }
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final width = MediaQuery.sizeOf(context).width;
+    final panel = (width * .84).clamp(230.0, 340.0).toDouble();
+    final motion = MediaQuery.disableAnimationsOf(context) ? Duration.zero : BacyDesign.motion;
+    return PopScope(canPop: !_open, onPopInvokedWithResult: (didPop, _) {
+      if (!didPop && _open) setState(() => _open = false);
+    }, child: Scaffold(
+      body: Stack(children: [
+        AnimatedPositioned(duration: motion, curve: BacyDesign.curve,
+          top: _open ? 18 : 0, bottom: _open ? 18 : 0,
+          left: _open ? panel - 24 : 0, width: width,
+          child: ClipRRect(borderRadius: BorderRadius.circular(_open ? 28 : 0),
+            child: Column(children: [
+              SafeArea(bottom: false, child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(children: [
+                  IconButton(tooltip: 'Open navigation', onPressed: _toggle, icon: const Icon(Icons.menu_rounded)),
+                  Text('BACY 10', style: theme.textTheme.titleLarge),
+                  const Spacer(),
+                  IconButton(tooltip: 'Open chat', onPressed: () => _go(chatPage()), icon: const Icon(Icons.chat_bubble_outline_rounded)),
+                  IconButton(tooltip: 'Settings', onPressed: () => _go(const BacyModernSettings()), icon: const Icon(Icons.tune_rounded)),
+                ]),
+              )),
+              Expanded(child: widget.child),
+            ]),
+          )),
+        if (_open) Positioned.fill(child: ExcludeSemantics(child: GestureDetector(
+          onTap: _toggle, child: ColoredBox(color: Colors.black.withValues(alpha: .14))))),
+        AnimatedPositioned(duration: motion, curve: BacyDesign.curve,
+          left: _open ? 10 : -panel - 20, top: 10, bottom: 10, width: panel - 20,
+          child: IgnorePointer(ignoring: !_open, child: ExcludeSemantics(excluding: !_open,
+            child: Material(color: colors.surfaceContainer, elevation: 3,
+              shadowColor: Colors.black26, borderRadius: BorderRadius.circular(26),
+              clipBehavior: Clip.antiAlias, child: SafeArea(child: Column(children: [
+                Padding(padding: const EdgeInsets.fromLTRB(18,12,8,12), child: Row(children: [
+                  Text('BACY 10', style: theme.textTheme.titleLarge),
+                  const Spacer(), IconButton(onPressed: _toggle, tooltip: 'Close navigation', icon: const Icon(Icons.close_rounded)),
+                ])),
+                Expanded(child: ListView(padding: const EdgeInsets.symmetric(horizontal: 7), children: [
+                  _item(Icons.add_comment_outlined, 'New conversation', () => _go(chatPage(newConversation: true))),
+                  _item(Icons.search_rounded, 'Search conversations', () => _go(chatPage(search: true))),
+                  _item(Icons.extension_outlined, 'Connected applications', () => _go(const BacyPluginSettings())),
+                  _item(Icons.hub_outlined, 'Memory workspace', () => _go(legacyPage(const BacyMemoryScreen()))),
+                  _item(Icons.attach_file_rounded, 'Files and documents', () => _go(chatPage())),
+                  _item(Icons.history_rounded, 'Conversation history', () => _go(chatPage(search: true))),
+                  _item(Icons.notifications_none_rounded, 'Notifications', () => _go(const BacyPermissionSettings())),
+                  _item(Icons.settings_outlined, 'Settings', () => _go(const BacyModernSettings())),
+                ])),
+                Padding(padding: const EdgeInsets.all(8), child: ListTile(
+                  leading: CircleAvatar(backgroundColor: colors.primaryContainer,
+                    foregroundColor: colors.onPrimaryContainer, child: const Icon(Icons.person_outline_rounded)),
+                  title: const Text('Your profile'), subtitle: const Text('Personalise BACY'),
+                  onTap: () => _go(const BacyPersonalisation()), trailing: const Icon(Icons.chevron_right_rounded))),
+              ])))),
+          )),
+        ),
+      ]),
+    ));
+  }
+  Widget _item(IconData icon, String title, VoidCallback action) => ListTile(
+    leading: Icon(icon), title: Text(title), onTap: action,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)));
+}
+
+class BacyModernSettings extends StatelessWidget {
+  const BacyModernSettings({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Settings')),
+    body: ListView(padding: const EdgeInsets.all(16), children: [
+      _section(context, 'Make it yours', [
+        _row(context, Icons.person_outline, 'Personalisation', 'Name, tone and communication preferences', const BacyPersonalisation()),
+        _row(context, Icons.palette_outlined, 'Appearance', 'Theme and custom accent', const BacyThemeSettings()),
+      ]),
+      _section(context, 'Assistant', [
+        _row(context, Icons.graphic_eq_rounded, 'Voice and audio', 'Existing voice choices and providers', legacyPage(const BacyProviderSettingsScreen())),
+        _row(context, Icons.psychology_outlined, 'Memory and intelligence', 'Existing private memories', legacyPage(const BacyMemoryScreen())),
+        _row(context, Icons.extension_outlined, 'Connected applications', 'Add a plugin or manage existing MCP servers', const BacyPluginSettings()),
+      ]),
+      _section(context, 'Device and account', [
+        _row(context, Icons.notifications_none_rounded, 'Notifications', 'Android notification settings', const BacyPermissionSettings()),
+        _row(context, Icons.security_outlined, 'Device permissions', 'Microphone and hands-free controls', const BacyPermissionSettings()),
+        _row(context, Icons.lock_outline, 'Privacy and security', 'Manage memory or account authorisation', const BacyPrivacySettings()),
+        _row(context, Icons.account_circle_outlined, 'Account', 'ChatGPT sign-in and disconnect', chatPage()),
+      ]),
+    ]));
+  Widget _section(BuildContext context, String name, List<Widget> children) => Padding(
+    padding: const EdgeInsets.only(bottom: 24), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(padding: const EdgeInsets.fromLTRB(16,8,16,8), child: Text(name, style: Theme.of(context).textTheme.titleSmall)),
+      ...children,
+    ]));
+  Widget _row(BuildContext context, IconData icon, String title, String subtitle, Widget page) => ListTile(
+    leading: Icon(icon), title: Text(title), subtitle: Text(subtitle), trailing: const Icon(Icons.chevron_right_rounded),
+    onTap: () => bacyOpen(context,page));
+}
+
+class BacyPluginSettings extends StatelessWidget {
+  const BacyPluginSettings({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Connected applications')),
+    body: ListView(padding: const EdgeInsets.all(18), children: [
+      Text('Add a plugin', style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 8),
+      const Text('Connect your authorised services through the existing BACY MCP integration. Provider consent is still required. ChatGPT direct chat does not yet execute MCP tools.'),
+      const SizedBox(height: 20),
+      FilledButton.icon(onPressed: () => bacyOpen(context, legacyPage(const BacyProviderSettingsScreen())),
+        icon: const Icon(Icons.add_rounded), label: const Text('Add or manage MCP server')),
+      const SizedBox(height: 12),
+      OutlinedButton.icon(onPressed: () => bacyOpen(context, legacyPage(const BacyConnectionsCatalogScreen())),
+        icon: const Icon(Icons.extension_outlined), label: const Text('Browse supported setup guides')),
+    ]));
+}
+
+class BacyPermissionSettings extends StatelessWidget {
+  const BacyPermissionSettings({super.key});
+  Future<void> _invoke(BuildContext context, String method) async {
+    try { await _native.invokeMethod<dynamic>(method); }
+    catch (_) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Android settings could not be opened.'))); }
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Device permissions')),
+    body: ListView(children: [
+      ListTile(leading: const Icon(Icons.mic_none), title: const Text('Microphone and notifications'), subtitle: const Text('Manage app permissions in Android'), onTap: () => _invoke(context,'appPermissions')),
+      ListTile(leading: const Icon(Icons.battery_charging_full), title: const Text('Background operation'), onTap: () => _invoke(context,'batterySettings')),
+      ListTile(leading: const Icon(Icons.record_voice_over_outlined), title: const Text('Hands-free wake permissions'), onTap: () => _invoke(context,'requestWakePermissions')),
+      ListTile(leading: const Icon(Icons.voice_chat_outlined), title: const Text('Default Android assistant'), onTap: () => _invoke(context,'assistantRole')),
+    ]));
+}
+
+class BacyPrivacySettings extends StatelessWidget {
+  const BacyPrivacySettings({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Privacy and security')),
+    body: ListView(children: [
+      const ListTile(title: Text('Account credentials stay on your phone'), subtitle: Text('ChatGPT account tokens are not shared with MCP or cloud memory.')),
+      ListTile(leading: const Icon(Icons.manage_accounts_outlined), title: const Text('Manage ChatGPT authorisation'), onTap: () => bacyOpen(context,chatPage())),
+      ListTile(leading: const Icon(Icons.memory_outlined), title: const Text('Manage existing private memory'), onTap: () => bacyOpen(context,legacyPage(const BacyMemoryScreen()))),
+      ListTile(leading: const Icon(Icons.security_outlined), title: const Text('Device permissions'), onTap: () => bacyOpen(context,const BacyPermissionSettings())),
+    ]));
+}
+
+class BacyThemeSettings extends StatefulWidget {
+  const BacyThemeSettings({super.key});
+  @override
+  State<BacyThemeSettings> createState() => _BacyThemeSettingsState();
+}
+class _BacyThemeSettingsState extends State<BacyThemeSettings> {
+  late BacyTheme _mode = BacyAppearanceStore.state.value.mode;
+  late Color _accent = BacyAppearanceStore.state.value.accent;
+  bool _saving = false;
+  @override
+  Widget build(BuildContext context) {
+    final preview = BacyDesign.theme(_mode,_accent,MediaQuery.platformBrightnessOf(context));
+    return Scaffold(appBar: AppBar(title: const Text('Appearance')), body: ListView(
+      padding: const EdgeInsets.all(18), children: [
+        Theme(data: preview, child: Builder(builder: (ctx) => AnimatedContainer(
+          duration: BacyDesign.motion, padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(color: preview.scaffoldBackgroundColor,borderRadius: BorderRadius.circular(24)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Good to see you.',style: preview.textTheme.headlineSmall?.copyWith(color: preview.colorScheme.onSurface)),
+            const SizedBox(height: 16),
+            const TextField(readOnly: true, decoration: InputDecoration(hintText: 'Ask anything')),
+            const SizedBox(height: 12), FilledButton(onPressed: () {}, child: const Text('Preview button')),
+          ])))),
+        const SizedBox(height: 16),
+        Wrap(spacing: 8,runSpacing: 8,children: BacyTheme.values.map((mode) => ChoiceChip(
+          label: Text(BacyDesign.labels[mode.index]),selected: _mode==mode,
+          onSelected: (_) => setState(() => _mode=mode))).toList()),
+        const SizedBox(height: 24),
+        const Text('Accent colour'),
+        const SizedBox(height: 8),
+        Wrap(spacing: 10,children: [const Color(0xFF676F60),const Color(0xFF6954A3),const Color(0xFF315C8A),
+          const Color(0xFF9B543E),const Color(0xFF333333)].map((color) => IconButton(
+          tooltip: 'Accent #${color.toARGB32().toRadixString(16).substring(2)}',
+          onPressed: () => setState(() => _accent=color), icon: Icon(_accent==color ? Icons.check_circle : Icons.circle,color: color,size: 32))).toList()),
+        TextButton(onPressed: () async {
+          final input = TextEditingController();
+          final raw = await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Custom accent'),
+            content:TextField(controller:input,maxLength:7,decoration:const InputDecoration(hintText:'#667788')),
+            actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+              FilledButton(onPressed:()=>Navigator.pop(ctx,input.text.trim()),child:const Text('Preview'))]));
+          input.dispose();
+          if (!mounted || raw==null) return;
+          final hex=raw.replaceFirst('#','');
+          if(RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(hex)) setState(()=>_accent=Color(0xFF000000|int.parse(hex,radix:16)));
+          else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Enter six hexadecimal digits.')));
+        }, child: const Text('Custom colour')),
+        const SizedBox(height: 16),
+        FilledButton(onPressed:_saving?null:() async {
+          setState(()=>_saving=true);
+          try { await BacyAppearanceStore.save(BacyAppearance(_mode,_accent)); if(mounted) Navigator.pop(context); }
+          catch (_) { if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Theme could not be saved.'))); }
+          finally { if(mounted) setState(()=>_saving=false); }
+        }, child:const Text('Apply theme')),
+      ]));
+  }
+}
+
+class BacyPersonalisation extends StatefulWidget {
+  const BacyPersonalisation({super.key});
+  @override
+  State<BacyPersonalisation> createState()=>_BacyPersonalisationState();
+}
+class _BacyPersonalisationState extends State<BacyPersonalisation> {
+  static const _storage = FlutterSecureStorage();
+  final _values=<String,String>{'name':'Bacy','address':'Boss','style':'Naturally','personality':'Warm and direct','length':'Adaptive','preferences':''};
+  bool _saving=false;
+  bool _loading=true;
+  @override
+  void initState(){super.initState();_load();}
+  Future<void> _load() async {
+    try {
+      final raw=await _storage.read(key:'bacy_design_personalisation_v1');
+      if(raw!=null && mounted) setState(()=>_values.addAll(Map<String,String>.from(jsonDecode(raw) as Map)));
+    } finally {if(mounted)setState(()=>_loading=false);}
+  }
+  Future<void> _edit(String key,String label) async {
+    final editor=TextEditingController(text:_values[key]);
+    final result=await showModalBottomSheet<String>(context:context,isScrollControlled:true,builder:(ctx)=>Padding(
+      padding:EdgeInsets.fromLTRB(20,12,20,20+MediaQuery.viewInsetsOf(ctx).bottom),child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text(label,style:Theme.of(ctx).textTheme.titleLarge),
+        const SizedBox(height:16),TextField(controller:editor,autofocus:true,maxLength:key=='preferences'?300:60,maxLines:key=='preferences'?3:1),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,editor.text.trim()),child:const Text('Save choice')),
+      ])));
+    editor.dispose();
+    if(mounted && result!=null && (result.isNotEmpty || key=='preferences')) setState(()=>_values[key]=result);
+  }
+  Widget _word(String key,String label)=>ActionChip(label:Text(_values[key]!),onPressed:()=>_edit(key,label));
+  Future<void> _save() async {
+    setState(()=>_saving=true);
+    try {
+      final facts=await BacyMemory.readAll();
+      final current=facts['owner_behavior_preferences']??'';
+      const start='[BACY personalisation]';
+      const end='[/BACY personalisation]';
+      final previous=current.replaceAll(RegExp(r'\[BACY personalisation\][\s\S]*?\[/BACY personalisation\]'),'').trim();
+      final next='$previous\n$start\nPreferred assistant name: ${_values['name']}. Address me as ${_values['address']}. Speaking style: ${_values['style']}. Personality: ${_values['personality']}. Response length: ${_values['length']}. Communication: ${_values['preferences']}\n$end'.trim();
+      if(next.length>1200) throw StateError('Existing instructions and new preferences exceed the supported profile size.');
+      final result=await BacyMemory.remember('owner_behavior_preferences',next);
+      await _storage.write(key:'bacy_design_personalisation_v1',value:jsonEncode(_values));
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$result Reconnect voice to apply.')));
+    }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Preferences could not be saved. Check existing instructions and connection.')));}
+    finally{if(mounted)setState(()=>_saving=false);}
+  }
+  @override
+  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Personalisation')),body:ListView(padding:const EdgeInsets.all(22),children:[
+    if(_loading)const LinearProgressIndicator(),
+    Text('Make it yours.',style:Theme.of(context).textTheme.headlineSmall),
+    const SizedBox(height:22),
+    Wrap(crossAxisAlignment:WrapCrossAlignment.center,spacing:6,runSpacing:8,children:[
+      const Text('Hey,'),_word('address','Preferred form of address'),const Text('my name is'),_word('name','Assistant name'),
+      const Text('and I speak'),_word('style','Speaking style'),const Text('to you.'),
+    ]),
+    const SizedBox(height:24),
+    ListTile(title:const Text('Personality'),subtitle:Text(_values['personality']!),onTap:()=>_edit('personality','Personality')),
+    ListTile(title:const Text('Response length'),subtitle:Text(_values['length']!),onTap:()=>_edit('length','Response length')),
+    ListTile(title:const Text('Communication preferences'),subtitle:Text(_values['preferences']!.isEmpty?'Add preferences':_values['preferences']!),onTap:()=>_edit('preferences','Communication preferences')),
+    ListTile(title:const Text('Appearance and accent'),trailing:const Icon(Icons.chevron_right_rounded),onTap:()=>bacyOpen(context,const BacyThemeSettings())),
+    ListTile(title:const Text('Voice'),subtitle:const Text('Configure existing voice profiles'),trailing:const Icon(Icons.chevron_right_rounded),onTap:()=>bacyOpen(context,legacyPage(const BacyProviderSettingsScreen()))),
+    ListTile(title:const Text('Advanced personal instructions'),onTap:()=>bacyOpen(context,legacyPage(const BacyOwnerInstructionsScreen()))),
+    const SizedBox(height:20),FilledButton(onPressed:_loading||_saving?null:_save,child:const Text('Save personalisation')),
+  ]));
+}
