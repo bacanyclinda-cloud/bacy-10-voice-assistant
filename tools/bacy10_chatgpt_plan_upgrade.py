@@ -14,7 +14,7 @@ def apply(root: Path) -> None:
         "chatgpt_model_policy.dart", "chatgpt_plan_login.dart",
         "chatgpt_plan_screen.dart", "chatgpt_oidc_validation.dart",
         "chatgpt_plan_device.dart", "chatgpt_plan_voice.dart",
-        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_offline_mic.dart", "bacy_gemma.dart", "bacy_offline_guard.dart", "bacy_offline_preferences.dart", "bacy_voice_turn.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart", "bacy_google.dart", "bacy_google_screen.dart", "bacy_phone_media.dart", "bacy_tasks.dart", "bacy_exports.dart", "bacy_media_client.dart", "bacy_creation_screen.dart",
+        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_orbit_stage.dart", "bacy_offline_screen.dart", "bacy_offline_mic.dart", "bacy_gemma.dart", "bacy_offline_guard.dart", "bacy_offline_preferences.dart", "bacy_voice_turn.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart", "bacy_google.dart", "bacy_google_screen.dart", "bacy_phone_media.dart", "bacy_tasks.dart", "bacy_exports.dart", "bacy_media_client.dart", "bacy_creation_screen.dart",
     )
     target.mkdir(parents=True, exist_ok=True)
     for filename in files:
@@ -151,6 +151,11 @@ def apply(root: Path) -> None:
 
     # Replace the presentation, retaining pairing and session callbacks.
     text = welcome.read_text(encoding="utf-8")
+    text = text.replace(
+        "    if (available) {\n      unawaited(BacyMemory.readAll()); // Sync after reconnecting or reinstall.\n      await _openVoice();\n    }",
+        "    // Wait for an explicit Start voice or an enabled wake event.",
+        1,
+    )
     start = text.rfind("  @override\n  Widget build(BuildContext context)")
     if start < 0:
         raise RuntimeError("Voice landing build method not found")
@@ -166,20 +171,22 @@ def apply(root: Path) -> None:
           IconButton(tooltip:'Default assistant',onPressed:_requestAssistantRole,icon:const Icon(Icons.settings_voice_outlined)),
         ])),
         Expanded(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(20),child:Column(mainAxisSize:MainAxisSize.min,children:[
-          SizedBox(width:MediaQuery.sizeOf(context).width*.86,height:160,child:const BacyLiveOrb()),
+          SizedBox(width:MediaQuery.sizeOf(context).width*.86,height:160,child:const BacyOrbitStage()),
           const SizedBox(height:20),
           Text(loading?'Getting ready…':!authorised?'Connect your voice':controller.isSessionStarting?'Connecting…':'Ready when you are',textAlign:TextAlign.center,style:Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height:10),
           Text(controller.connectionError ?? status ?? 'Talk naturally.',textAlign:TextAlign.center,style:Theme.of(context).textTheme.bodyMedium?.copyWith(color:Theme.of(context).colorScheme.onSurfaceVariant)),
           const SizedBox(height:22),
           if(!loading&&!authorised)FilledButton.icon(onPressed:_activate,icon:const Icon(Icons.link_rounded),label:const Text('Connect voice')),
-          if(authorised&&!controller.isSessionStarting)OutlinedButton.icon(onPressed:_openVoice,icon:const Icon(Icons.refresh_rounded),label:const Text('Reconnect')),
+          if(authorised&&!controller.isSessionStarting)FilledButton.tonalIcon(onPressed:_openVoice,icon:const Icon(Icons.call_outlined),label:const Text('Start voice')),
         ])))),
       ]),
     )),
   );
 }
 '''
+    text = text.replace("      ctrl.connect();","      unawaited(BacyMemory.readAll());\n      ctrl.connect();",1)
+    text = text.replace("import '../widgets/bacy_live_orb.dart';", "import '../chatgpt_plan/bacy_orbit_stage.dart';")
     welcome.write_text(text, encoding="utf-8")
     android = mobile / "android" / "app" / "src" / "main"
     activities = list((android / "kotlin").rglob("MainActivity.kt"))
@@ -197,6 +204,22 @@ def apply(root: Path) -> None:
     download_source = re.sub(r"(?m)^package .+$", "package " + package[1], download_source, count=1)
     (activity.parent / "BacyModelDownload.kt").write_text(download_source, encoding="utf-8")
     activity_source = activity_source.replace(hook, hook + "\n        BacyModelDownload(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)", 1)
+    activity_source = activity_source.replace(
+        hook,
+        hook + """
+        io.flutter.plugin.common.MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bacy10/internet")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "openInternetSettings") {
+                    result.notImplemented()
+                } else {
+                    val action = if (android.os.Build.VERSION.SDK_INT >= 29)
+                        android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY
+                        else android.provider.Settings.ACTION_WIFI_SETTINGS
+                    try { startActivity(android.content.Intent(action)); result.success(null) }
+                    catch (_: Exception) { result.error("SETTINGS", "Android could not open Wi-Fi settings.", null) }
+                }
+            }
+""".rstrip(), 1)
     activity.write_text(activity_source, encoding="utf-8")
     drawable = android / "res" / "drawable"
     drawable.mkdir(parents=True, exist_ok=True)

@@ -125,26 +125,30 @@ void main() {
     expect(BacyAppearanceStore.state.value.mode,BacyTheme.lavender);
     expect(BacyAppearanceStore.state.value.accent,value.accent);
   });
-  testWidgets('new home, voice and workspace retain original voice surface', (tester) async {
-    await tester.pumpWidget(MaterialApp(
-      theme:BacyDesign.theme(BacyTheme.warmWhite,const Color(0xFF676F60),Brightness.light),
-      home:const BacyModernShell(child:Text('Original voice surface')),
-    ));
+  testWidgets('orbit shell keeps models and account tools on the main surface', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360,720));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home:const MediaQuery(
+      data:MediaQueryData(size:Size(360,720),disableAnimations:true),
+      child:BacyModernShell(child:Text('Original voice surface')),
+    )));
     await tester.pumpAndSettle();
-    expect(find.text('Hello, Boss.'),findsOneWidget);
-    expect(find.text('Original voice surface',skipOffstage:false),findsOneWidget);
-    await tester.tap(find.byTooltip('Talk'));
+    for(final name in ['ChatGPT','Gemini','Qwen','Gemma']){
+      expect(find.text(name),findsOneWidget);
+    }
+    expect(find.text('Connect ChatGPT'),findsOneWidget);
+    expect(find.byType(NavigationBar),findsNothing);
+    await tester.tap(find.text('Gemini'));
     await tester.pumpAndSettle();
     expect(find.text('Original voice surface'),findsOneWidget);
-    await tester.tap(find.byTooltip('Explore'));
+    await tester.tap(find.byTooltip('Tools and settings'));
     await tester.pumpAndSettle();
-    expect(find.text('Explore'),findsWidgets);
-    expect(find.text('Create'),findsOneWidget);
-    await tester.tap(find.byTooltip('Open navigation'));
+    for(final name in ['Connected apps','MCP plugins','Wi-Fi','Settings']){
+      expect(find.text(name),findsOneWidget);
+    }
+    await tester.tap(find.text('MCP plugins'));
     await tester.pumpAndSettle();
-    expect(find.text('Your chats'),findsOneWidget);
-    await tester.tap(find.byTooltip('Close navigation'));
-    await tester.pumpAndSettle();
+    expect(find.text('Connect BACY public tools'),findsOneWidget);
     expect(tester.takeException(),isNull);
   });
   testWidgets('plugin settings use the actual stored three-slot configuration', (tester) async {

@@ -10,6 +10,7 @@ import 'chatgpt_model_policy.dart';
 import 'chatgpt_plan_voice.dart';
 import 'bacy_design_system.dart';
 import 'bacy_presence.dart';
+import 'bacy_orbit_stage.dart';
 import 'bacy_modern_shell.dart';
 import 'bacy_creation_screen.dart';
 
@@ -34,7 +35,7 @@ class ChatGptPlanScreen extends StatefulWidget {
     required this.loadHistory,required this.saveHistory,required this.instructions,
     required this.memoryContext,required this.syncTurn,required this.loadArchives,
     required this.archiveHistory,required this.personalisedInstructions,
-    this.startNew=false,this.startSearch=false,this.startAttach=false,this.draft=''});
+    this.startNew=false,this.startSearch=false,this.startAttach=false,this.draft='',this.embedded=false,this.active=true});
   final Future<Map<String,dynamic>> Function() authorize;
   final Future<void> Function() disconnect;
   final Future<List<Map<String,String>>> Function() loadHistory;
@@ -47,6 +48,7 @@ class ChatGptPlanScreen extends StatefulWidget {
   final Future<String> Function() personalisedInstructions;
   final bool startNew,startSearch,startAttach;
   final String draft;
+  final bool embedded, active;
   @override
   State<ChatGptPlanScreen> createState()=>_ChatGptPlanScreenState();
 }
@@ -64,6 +66,13 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
   String _partial='';
   bool _busy=false,_useMemory=false,_speak=true,_autoModel=true,_listening=false,_initialApplied=false;
   bool get _canSend=>_composer.text.trim().isNotEmpty||_attachments.isNotEmpty;
+  @override
+  void didUpdateWidget(covariant ChatGptPlanScreen oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(oldWidget.active&&!widget.active&&_listening){
+      unawaited(_speech.cancel());_listening=false;_micEnergy=0;
+    }
+  }
   @override
   void dispose(){
     unawaited(_voice.close());unawaited(_speech.cancel());
@@ -344,17 +353,19 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       return Center(child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox(width: dimension, height: 90, child: BacyPresence(animate:_listening,active:_listening,energy:_micEnergy)),
+          if(widget.embedded)
+            SizedBox.square(dimension:dimension,child:BacyOrbitStage(active:_listening,energy:_micEnergy))
+          else SizedBox(width: dimension, height: 90, child: BacyPresence(animate:_listening,active:_listening,energy:_micEnergy)),
           const SizedBox(height: 8),
-          Text('How can I help?', textAlign: TextAlign.center,
+          Text(widget.embedded?(connected?'Ready':'ChatGPT not connected'):'How can I help?', textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.headlineSmall),
           if (!connected) ...[
             const SizedBox(height: 12),
-            Text('Sign in to start an online conversation. Your draft stays here until you send it.',
+            if(!widget.embedded)Text('Sign in to start an online conversation. Your draft stays here until you send it.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
             const SizedBox(height: 18),
-            FilledButton(onPressed: _busy ? null : _connect, child: const Text('Continue with ChatGPT')),
+            FilledButton(onPressed: _busy ? null : _connect, child: const Text('Connect ChatGPT')),
           ],
         ]),
       ));
@@ -368,7 +379,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       if(_pending!=null){'role':'user','content':_pending!},
       if(_partial.isNotEmpty){'role':'assistant','content':_partial}];
     return Scaffold(appBar:AppBar(title:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      const Text('BACY 10'),if(connected)Text(_autoModel?'Automatic intelligence':'${_models.firstWhere((m)=>m['slug']==_model,orElse:()=>{'display_name':'OpenAI'})['display_name']??'OpenAI'}',
+      if(!widget.embedded)const Text('BACY 10'),if(connected)Text(_autoModel?'Automatic intelligence':'${_models.firstWhere((m)=>m['slug']==_model,orElse:()=>{'display_name':'OpenAI'})['display_name']??'OpenAI'}',
         style:Theme.of(context).textTheme.labelSmall?.copyWith(color:colors.onSurfaceVariant)),
     ]),actions:[
       if(connected)IconButton(tooltip:'Search conversations',onPressed:_busy?null:_search,icon:const Icon(Icons.search_rounded)),
@@ -393,9 +404,9 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
             return _bubble(m['content']??'',m['role']=='user',streaming:_partial.isNotEmpty&&index==displayed.length-1);
           }),
       ))),
-      if(connected||widget.draft.isNotEmpty)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),child:Padding(
+      if(widget.embedded||connected||widget.draft.isNotEmpty)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),child:Padding(
         padding:const EdgeInsets.fromLTRB(12,4,12,10),child:Container(
-          decoration:BoxDecoration(color:colors.surfaceContainer,borderRadius:BorderRadius.circular(25),
+          decoration:BoxDecoration(color:colors.surfaceContainer,borderRadius:BorderRadius.circular(widget.embedded?18:25),
             border:Border.all(color:colors.outlineVariant.withValues(alpha:.45))),
           padding:const EdgeInsets.all(8),child:Column(mainAxisSize:MainAxisSize.min,children:[
             if(_attachments.isNotEmpty)Align(alignment:Alignment.centerLeft,child:Wrap(spacing:6,runSpacing:4,children:[
@@ -412,7 +423,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
               AnimatedSwitcher(duration:duration,child:_canSend?IconButton.filled(key:const ValueKey('send'),
                 tooltip:connected?'Send message':'Sign in to send',onPressed:_busy?null:connected?_send:_connect,icon:const Icon(Icons.arrow_upward_rounded)):
                 IconButton(key:const ValueKey('mic'),tooltip:_listening?'Stop listening':'Dictate message',
-                  onPressed:_busy?null:_mic,icon:Icon(_listening?Icons.mic_off_rounded:Icons.mic_none_rounded))),
+                  onPressed:_busy?null:connected?_mic:_connect,icon:Icon(_listening?Icons.mic_off_rounded:Icons.mic_none_rounded))),
             ]),
           ]))),
       )),

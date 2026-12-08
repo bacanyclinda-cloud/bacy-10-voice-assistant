@@ -150,22 +150,47 @@ class BacySupabaseLogin {
     if(expiry is int&&expiry<=DateTime.now().millisecondsSinceEpoch){
       throw StateError('Authorisation expired; sign in again');
     }
+    final names=await BacyMcpProbe.tools(_trusted(resourceUrl),access);
+    return names.where((name)=>name=='search_docs').toList();
+  }
+  Future<void> disconnect()async{
+    final grant=await saved();
+    try{
+      final endpoint=grant?['revocation_endpoint'];
+      final token=grant?['refresh_token']??grant?['access_token'];
+      if(endpoint is String&&token is String){
+        try{await _json(_trusted(endpoint),form:{'token':token,'client_id':grant!['client_id'] as String});}
+        catch(_){/* Local removal still proceeds; provider revoke is not confirmed. */}
+      }
+    }finally{await _storage.delete(key:_key);}
+  }
+}
+
+
+/// Lists tool metadata only. Never runs a remote tool or follows redirects.
+class BacyMcpProbe {
+  static Future<List<String>> tools(Uri endpoint,[String access='']) async {
+    if(endpoint.scheme!='https'||!endpoint.hasAuthority||endpoint.host.isEmpty||
+      endpoint.port!=443||endpoint.userInfo.isNotEmpty||endpoint.hasFragment){
+      throw StateError('Use an authorised HTTPS MCP endpoint.');
+    }
     final client=HttpClient()..connectionTimeout=const Duration(seconds:12);
     String? session;
     String version='2025-06-18';
     Future<Map<String,dynamic>> call(String method,int? id,Map<String,dynamic> params)async{
-      final request=await client.postUrl(_trusted(resourceUrl));
+      final request=await client.postUrl(endpoint);
       request.followRedirects=false;
       request.headers.contentType=ContentType.json;
-      request.headers.set(HttpHeaders.authorizationHeader,'Bearer '+access);
+      if(access.isNotEmpty)request.headers.set(HttpHeaders.authorizationHeader,'Bearer '+access);
       request.headers.set(HttpHeaders.acceptHeader,'application/json, text/event-stream');
       request.headers.set('MCP-Protocol-Version',version);
       if(session!=null)request.headers.set('Mcp-Session-Id',session!);
       request.write(jsonEncode({'jsonrpc':'2.0','method':method,if(id!=null)'id':id,'params':params}));
       final response=await request.close().timeout(const Duration(seconds:20));
-      if(response.statusCode<200||response.statusCode>=300)throw StateError('Provider did not accept connection');
+      if(response.statusCode==401||response.statusCode==403)throw StateError('Server needs valid authorisation.');
+      if(response.statusCode<200||response.statusCode>=300)throw StateError('Server did not accept the connection.');
       session=response.headers.value('Mcp-Session-Id')??session;
-      if(id==null){await response.drain<void>();return {};}
+      if(id==null){await response.drain<void>().timeout(const Duration(seconds:20));return {};}
       var data='';
       await for(final chunk in response.transform(utf8.decoder).timeout(const Duration(seconds:20))){
         data+=chunk;
@@ -196,18 +221,7 @@ class BacySupabaseLogin {
       final tools=await call('tools/list',2,{});
       final list=tools['tools'];
       if(list is! List)throw StateError('No tool list received');
-      return list.whereType<Map>().map((t)=>t['name']).whereType<String>().where((n)=>n=='search_docs').toList();
+      return list.whereType<Map>().map((t)=>t['name']).whereType<String>().toList();
     }finally{client.close(force:true);}
-  }
-  Future<void> disconnect()async{
-    final grant=await saved();
-    try{
-      final endpoint=grant?['revocation_endpoint'];
-      final token=grant?['refresh_token']??grant?['access_token'];
-      if(endpoint is String&&token is String){
-        try{await _json(_trusted(endpoint),form:{'token':token,'client_id':grant!['client_id'] as String});}
-        catch(_){/* Local removal still proceeds; provider revoke is not confirmed. */}
-      }
-    }finally{await _storage.delete(key:_key);}
   }
 }

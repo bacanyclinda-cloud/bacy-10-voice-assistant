@@ -70,12 +70,12 @@ class BacyAppearance {
 
 class BacyAppearanceStore {
   static const _storage = FlutterSecureStorage();
-  static final state = ValueNotifier(const BacyAppearance(BacyTheme.system, Color(0xFF263750)));
+  static final state = ValueNotifier(const BacyAppearance(BacyTheme.midnight, Color(0xFF506FA1)));
   static Future<void> load() async {
     try {
       final name = await _storage.read(key: 'bacy_design_theme_v1');
       final raw = await _storage.read(key: 'bacy_design_accent_v1');
-      final mode = BacyTheme.values.where((m) => m.name == name).firstOrNull ?? BacyTheme.system;
+      final mode = BacyTheme.values.where((m) => m.name == name).firstOrNull ?? BacyTheme.midnight;
       final modern = await _storage.read(key: 'bacy_design_presence_v1');
       state.value = BacyAppearance(mode, Color(int.tryParse(raw ?? '') ?? 0xFF485D79), modernPresence: modern != 'classic');
     } catch (_) { /* keep system defaults */ }

@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:llama_flutter_android/llama_flutter_android.dart';
 import 'package:path_provider/path_provider.dart';
 import 'bacy_presence.dart';
+import 'bacy_orbit_stage.dart';
 import 'bacy_long_memory.dart';
 import '../support/bacy10_memory.dart';
 import 'chatgpt_plan_voice.dart';
@@ -19,7 +20,9 @@ import 'bacy_voice_turn.dart';
 import 'package:file_picker/file_picker.dart';
 
 class BacyOfflineScreen extends StatefulWidget {
-  const BacyOfflineScreen({super.key,this.draft=''});
+  const BacyOfflineScreen({super.key,this.draft='',this.embedded=false,this.active=true,this.preferredBrain});
+  final bool embedded, active;
+  final String? preferredBrain;
   final String draft;
   @override
   State<BacyOfflineScreen> createState() => _BacyOfflineScreenState();
@@ -46,6 +49,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
   final _composer = TextEditingController();
   final _messages = <Map<String,String>>[];
   File? _model;
+  bool _switching=false;
   bool _loading=true,_installed=false,_busy=false,_ready=false,_speaking=true,_disposed=false;
   double? _progress;
   String _status='Checking local model…',_partial='';
@@ -97,6 +101,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
     }catch(_){if(mounted)setState(()=>_status='Could not read offline storage.');}
     finally{if(mounted)setState(()=>_loading=false);}
     if(mounted&&_model!=null&&!_recovering){
+      if(widget.preferredBrain!=null){await _applySelectedBrain();return;}
       final advanced=await _storage.read(key:'bacy_preferred_local_model');
       if(!mounted)return;
       if(advanced=='gemma'&&await _gemma.installed()&&mounted){
@@ -172,11 +177,38 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
     }finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
     if(fallback&&mounted){if(_installed){await _open();}else{await _install();}}
   }
-  Future<void> _chooseBrain()async{
+  @override
+  void didUpdateWidget(covariant BacyOfflineScreen oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(oldWidget.active&&!widget.active){
+      if(_voiceSession){unawaited(_endVoiceSession());}
+      else if(_recording){
+        _recordLimit?.cancel();_recording=false;
+        unawaited(_mic.cancel().catchError((Object _){}));
+      }
+    }
+    if(widget.active&&widget.preferredBrain!=oldWidget.preferredBrain){
+      WidgetsBinding.instance.addPostFrameCallback((_)=>unawaited(_applySelectedBrain()));
+    }
+  }
+  Future<void> _applySelectedBrain() async {
+    if(!mounted||_loading||!widget.active||_switching||_busy||_recording)return;
+    final next=widget.preferredBrain;
+    if(next==null||(_ready&&_usingGemma==(next=='gemma')))return;
+    _switching=true;
+    try{
+      if(next=='qwen'){await _chooseBrain('qwen');}
+      else{
+        final installed=await _gemma.installed();
+        if(mounted&&widget.active)await _chooseBrain(installed?'gemma':'download');
+      }
+    }finally{_switching=false;}
+  }
+  Future<void> _chooseBrain([String? requested])async{
     if(_busy||_recording)return;
     final installed=await _gemma.installed();
     if(!mounted)return;
-    final choice=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Padding(
+    final choice=requested??await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Padding(
       padding:const EdgeInsets.all(16),child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text('Offline intelligence',style:Theme.of(ctx).textTheme.titleLarge),
         ListTile(title:const Text('Fast · Qwen 1.5B'),subtitle:const Text('Included with BACY'),onTap:()=>Navigator.pop(ctx,'qwen')),
@@ -410,11 +442,11 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
   Widget build(BuildContext context){
     final theme=Theme.of(context);
     return PopScope(canPop:!_busy&&!_recording,child:Scaffold(
-      appBar:AppBar(title:const Text('Offline'),actions:[
-        IconButton(tooltip:_voiceSession?'End hands-free offline voice':'Start hands-free offline voice',
+      appBar:AppBar(title:Text(_ready?(_usingGemma?'Gemma · offline':'Qwen · offline'):'Offline'),actions:[
+        if(!widget.embedded)IconButton(tooltip:_voiceSession?'End hands-free offline voice':'Start hands-free offline voice',
           onPressed:_voiceSession||(_ready&&!_busy&&!_recording)?_toggleVoiceSession:null,
           icon:Icon(_voiceSession?Icons.call_end_outlined:Icons.record_voice_over_outlined)),
-        IconButton(tooltip:'Choose offline brain',onPressed:_busy||_recording||_loading?null:_chooseBrain,icon:const Icon(Icons.psychology_outlined)),
+        if(!widget.embedded)IconButton(tooltip:'Choose offline brain',onPressed:_busy||_recording||_loading?null:_chooseBrain,icon:const Icon(Icons.psychology_outlined)),
         IconButton(tooltip:_speaking?'Mute local voice':'Enable local voice',onPressed:_busy?null:()=>setState(()=>_speaking=!_speaking),
           icon:Icon(_speaking?Icons.volume_up_outlined:Icons.volume_off_outlined)),
       ]),
@@ -424,13 +456,18 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
         if(_busy||_loading)LinearProgressIndicator(value:_progress),
         Expanded(child:!_ready?Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),
           child:Column(mainAxisSize:MainAxisSize.min,children:[
-            const SizedBox(width:250,height:90,child:BacyPresence(animate:false)),
+            if(widget.embedded)const SizedBox.square(dimension:220,child:BacyOrbitStage())
+            else const SizedBox(width:250,height:90,child:BacyPresence(animate:false)),
             Text('Offline mode',style:theme.textTheme.headlineSmall,textAlign:TextAlign.center),
             const SizedBox(height:12),const Text('The model and voice are included. No internet is needed. Switch to online mode for cloud tools.',textAlign:TextAlign.center),
             const SizedBox(height:20),
             if(!_loading)FilledButton(onPressed:_busy?null:(_installed?_open:_install),
               child:Text(_installed?'Open offline mode':'Prepare included model')),
-          ]))):ListView.builder(reverse:true,padding:const EdgeInsets.all(18),
+          ]))):widget.embedded&&_messages.isEmpty&&_partial.isEmpty
+          ? Center(child:LayoutBuilder(builder:(context,limits)=>SizedBox.square(
+            dimension:limits.biggest.shortestSide.clamp(0,320).toDouble(),
+            child:BacyOrbitStage(active:_recording,energy:_recording ? .45 : 0))))
+          :ListView.builder(reverse:true,padding:const EdgeInsets.all(18),
           itemCount:_messages.length+(_partial.isEmpty?0:1),itemBuilder:(ctx,i){
             if(i==0&&_partial.isNotEmpty)return Padding(padding:const EdgeInsets.all(12),child:Text(_partial));
             final index=_messages.length-1-i+(_partial.isEmpty?0:1);
@@ -441,6 +478,9 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
                 borderRadius:BorderRadius.circular(18)),child:SelectableText(m['content']??'')));
           })),
         if(_ready)Padding(padding:const EdgeInsets.all(12),child:Row(children:[
+          if(widget.embedded)IconButton(tooltip:_voiceSession?'End voice':'Hands-free voice',
+            onPressed:_voiceSession||(!_busy&&!_recording)?_toggleVoiceSession:null,
+            icon:Icon(_voiceSession?Icons.call_end_outlined:Icons.call_outlined)),
           Expanded(child:TextField(controller:_composer,enabled:!_busy,maxLines:4,minLines:1,
             maxLength:_usingGemma?8000:1600,decoration:const InputDecoration(hintText:'Ask offline',counterText:''))),
           IconButton(onPressed:_busy||_voiceSession?null:_toggleMic,tooltip:_recording?'Stop recording':'Speak offline',icon:Icon(_recording?Icons.stop_circle_outlined:Icons.mic_none_rounded)),
