@@ -135,20 +135,109 @@ class BacyModernSettings extends StatelessWidget {
     onTap: () => bacyOpen(context,page));
 }
 
-class BacyPluginSettings extends StatelessWidget {
+class BacyPluginSettings extends StatefulWidget {
   const BacyPluginSettings({super.key});
   @override
-  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Connected applications')),
-    body: ListView(padding: const EdgeInsets.all(18), children: [
-      Text('Add a plugin', style: Theme.of(context).textTheme.headlineSmall),
-      const SizedBox(height: 8),
-      const Text('Connect your authorised services through the existing BACY MCP integration. Provider consent is still required. ChatGPT direct chat does not yet execute MCP tools.'),
-      const SizedBox(height: 20),
-      FilledButton.icon(onPressed: () => bacyOpen(context, legacyPage(const BacyProviderSettingsScreen())),
-        icon: const Icon(Icons.add_rounded), label: const Text('Add or manage MCP server')),
-      const SizedBox(height: 12),
-      OutlinedButton.icon(onPressed: () => bacyOpen(context, legacyPage(const BacyConnectionsCatalogScreen())),
-        icon: const Icon(Icons.extension_outlined), label: const Text('Browse supported setup guides')),
+  State<BacyPluginSettings> createState() => _BacyPluginSettingsState();
+}
+class _BacyPluginSettingsState extends State<BacyPluginSettings> {
+  final _slots = <String>['','',''];
+  bool _loading = true, _enabled = false, _busy = false;
+  String _key(int slot) => slot == 0 ? 'mcp_url' : 'mcp_url_${slot+1}';
+  String _tokenKey(int slot) => slot == 0 ? 'mcp_bearer' : 'mcp_bearer_${slot+1}';
+  @override
+  void initState(){super.initState();_load();}
+  Future<void> _load() async {
+    try {
+      final values=await Future.wait(List.generate(3,(i)=>BacyProviderSettings.read(_key(i))));
+      final enabled=(await BacyProviderSettings.read('mcp_enabled'))=='yes';
+      if(mounted)setState((){_slots.setAll(0,values);_enabled=enabled;});
+    }catch(_){_notice('Could not read saved connections.');}
+    finally{if(mounted)setState(()=>_loading=false);}
+  }
+  void _notice(String message){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));}
+  Future<void> _edit(int slot) async {
+    final url=TextEditingController(text:_slots[slot]);
+    final token=TextEditingController();
+    final form=GlobalKey<FormState>();
+    bool clearToken=false;
+    final result=await showModalBottomSheet<Map<String,dynamic>>(context:context,isScrollControlled:true,
+      builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>SafeArea(child:SingleChildScrollView(
+        padding:EdgeInsets.fromLTRB(20,8,20,20+MediaQuery.viewInsetsOf(ctx).bottom),
+        child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Text(_slots[slot].isEmpty?'Add plugin':'Edit plugin',style:Theme.of(ctx).textTheme.titleLarge),
+          const SizedBox(height:10),const Text('Use an HTTPS MCP endpoint you own or trust. Complete the service’s required authorisation separately.'),
+          const SizedBox(height:16),
+          TextFormField(controller:url,keyboardType:TextInputType.url,autocorrect:false,
+            decoration:const InputDecoration(labelText:'HTTPS MCP endpoint'),
+            validator:(value)=>BacyProviderSettings.validHttps(value?.trim()??'')?null:'Enter a valid authorised HTTPS endpoint.'),
+          const SizedBox(height:12),
+          TextField(controller:token,obscureText:true,enableSuggestions:false,autocorrect:false,
+            decoration:const InputDecoration(labelText:'Bearer token (optional)',helperText:'Leave blank to preserve an existing token.')),
+          if(_slots[slot].isNotEmpty)SwitchListTile.adaptive(value:clearToken,onChanged:(v)=>refresh(()=>clearToken=v),
+            title:const Text('Remove the existing bearer token')),
+          const SizedBox(height:16),
+          FilledButton(onPressed:(){
+            if(form.currentState?.validate()!=true)return;
+            Navigator.pop(ctx,{'url':url.text.trim(),'token':token.text.trim(),'clear':clearToken});
+          },child:const Text('Save plugin')),
+        ]))))));
+    url.dispose();token.dispose();
+    if(result==null||!mounted)return;
+    setState(()=>_busy=true);
+    try{
+      final endpoint=result['url'] as String;
+      final bearer=result['token'] as String;
+      // Never reuse a credential against a different host or endpoint.
+      if(endpoint!=_slots[slot]||result['clear']==true)await BacyProviderSettings.save(_tokenKey(slot),'');
+      if(bearer.isNotEmpty)await BacyProviderSettings.save(_tokenKey(slot),bearer);
+      await BacyProviderSettings.save(_key(slot),endpoint);
+      await _load();
+      _notice('Saved configuration. Enable plugins and reconnect the existing voice agent to use it.');
+    }catch(_){_notice('Plugin configuration could not be saved.');}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _remove(int slot) async {
+    final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Remove this plugin?'),content:const Text('This deletes the local endpoint and bearer token, not the external account.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Remove'))]));
+    if(approved!=true||!mounted)return;
+    setState(()=>_busy=true);
+    try{await BacyProviderSettings.save(_key(slot),'');await BacyProviderSettings.save(_tokenKey(slot),'');await _load();}
+    catch(_){_notice('Could not remove the plugin.');}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _toggle(bool enabled) async {
+    setState(()=>_busy=true);
+    try{await BacyProviderSettings.save('mcp_enabled',enabled?'yes':'no');
+      if(mounted)setState(()=>_enabled=enabled);
+      _notice('Reconnect the existing voice agent to apply.');
+    }catch(_){_notice('Could not change the plugin setting.');}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar:AppBar(title:const Text('Connected applications')),
+    body:ListView(padding:const EdgeInsets.all(18),children:[
+      Text('Your plugins',style:Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height:8),
+      const Text('Manage real BACY MCP configurations. These are configured endpoints, not verified live connections. The original voice agent supports MCP; direct ChatGPT chat does not yet execute these tools.'),
+      if(_loading||_busy)const LinearProgressIndicator(),
+      SwitchListTile.adaptive(title:const Text('Enable configured plugins'),subtitle:const Text('Applies when the existing voice agent reconnects.'),
+        value:_enabled,onChanged:_loading||_busy?null:_toggle),
+      const SizedBox(height:8),
+      for(int i=0;i<_slots.length;i++)if(_slots[i].isNotEmpty)
+        ListTile(leading:const Icon(Icons.extension_outlined),title:Text(Uri.tryParse(_slots[i])?.host??'Configured MCP server'),
+          subtitle:const Text('Configured · connection not verified'),onTap:_busy?null:()=>_edit(i),
+          trailing:IconButton(tooltip:'Remove plugin',onPressed:_busy?null:()=>_remove(i),icon:const Icon(Icons.close_rounded))),
+      if(!_loading&&_slots.every((slot)=>slot.isEmpty))const ListTile(title:Text('No MCP servers configured')),
+      const SizedBox(height:12),
+      FilledButton.icon(onPressed:_loading||_busy||!_slots.contains('')?null:()=>_edit(_slots.indexOf('')),
+        icon:const Icon(Icons.add_rounded),label:const Text('Add plugin')),
+      if(!_slots.contains(''))const Padding(padding:EdgeInsets.all(10),child:Text('All three existing MCP slots are occupied.')),
+      const SizedBox(height:12),
+      OutlinedButton.icon(onPressed:()=>bacyOpen(context,legacyPage(const BacyConnectionsCatalogScreen())),
+        icon:const Icon(Icons.extension_outlined),label:const Text('Browse supported setup guides')),
     ]));
 }
 
