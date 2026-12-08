@@ -14,7 +14,7 @@ def apply(root: Path) -> None:
         "chatgpt_model_policy.dart", "chatgpt_plan_login.dart",
         "chatgpt_plan_screen.dart", "chatgpt_oidc_validation.dart",
         "chatgpt_plan_device.dart", "chatgpt_plan_voice.dart",
-        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_offline_mic.dart", "bacy_gemma.dart", "bacy_offline_guard.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart", "bacy_google.dart", "bacy_google_screen.dart", "bacy_phone_media.dart", "bacy_tasks.dart", "bacy_exports.dart", "bacy_media_client.dart", "bacy_creation_screen.dart",
+        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_offline_mic.dart", "bacy_gemma.dart", "bacy_offline_guard.dart", "bacy_offline_preferences.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart", "bacy_google.dart", "bacy_google_screen.dart", "bacy_phone_media.dart", "bacy_tasks.dart", "bacy_exports.dart", "bacy_media_client.dart", "bacy_creation_screen.dart",
     )
     target.mkdir(parents=True, exist_ok=True)
     for filename in files:
@@ -182,6 +182,22 @@ def apply(root: Path) -> None:
 '''
     welcome.write_text(text, encoding="utf-8")
     android = mobile / "android" / "app" / "src" / "main"
+    activities = list((android / "kotlin").rglob("MainActivity.kt"))
+    if len(activities) != 1:
+        raise RuntimeError("Android activity anchor changed")
+    activity = activities[0]
+    activity_source = activity.read_text(encoding="utf-8")
+    hook = "        super.configureFlutterEngine(flutterEngine)"
+    if activity_source.count(hook) != 1:
+        raise RuntimeError("Android Flutter engine anchor changed")
+    download_source = (source / "BacyModelDownload.kt").read_text(encoding="utf-8")
+    package = re.search(r"(?m)^package\s+([\w.]+)$", activity_source)
+    if not package:
+        raise RuntimeError("Android package anchor changed")
+    download_source = re.sub(r"(?m)^package .+$", "package " + package[1], download_source, count=1)
+    (activity.parent / "BacyModelDownload.kt").write_text(download_source, encoding="utf-8")
+    activity_source = activity_source.replace(hook, hook + "\n        BacyModelDownload(applicationContext).register(flutterEngine.dartExecutor.binaryMessenger)", 1)
+    activity.write_text(activity_source, encoding="utf-8")
     drawable = android / "res" / "drawable"
     drawable.mkdir(parents=True, exist_ok=True)
     (drawable / "bacy_mark.xml").write_text("""<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">

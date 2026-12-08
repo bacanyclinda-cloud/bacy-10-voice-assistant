@@ -18,7 +18,14 @@ class BacyGoogle {
   GoogleSignInAccount? account;
   Future<void>? _initializing;
   bool get configured=>clientId.isNotEmpty;
-  Future<void> initialize()=>_initializing??=_initialize();
+  Future<void> initialize() async {
+    final requested=_initializing??=_initialize();
+    try{await requested;}
+    catch(_){
+      if(identical(_initializing,requested))_initializing=null;
+      rethrow;
+    }
+  }
   Future<void> _initialize()async{
     if(!configured)throw StateError('Google registration is not configured for this build.');
     await GoogleSignIn.instance.initialize(serverClientId:clientId);

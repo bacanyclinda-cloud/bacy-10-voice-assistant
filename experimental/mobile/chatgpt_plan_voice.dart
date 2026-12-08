@@ -33,7 +33,7 @@ String _synthesize(String root, String filename, String text) {
 class ChatGptPlanVoice {
   static const _prefix = 'assets/chatgpt_kokoro/';
   final _player = AudioPlayer();
-  Future<String>? _assets;
+  static Future<String>? _assets;
   bool _closed = false;
   bool _speaking = false;
   Completer<void>? _playbackDone;
@@ -73,6 +73,16 @@ class ChatGptPlanVoice {
     return root.path;
   }
 
+  Future<String> _sharedAssets() async {
+    final pending = _assets ??= _prepare();
+    try {
+      return await pending;
+    } catch (_) {
+      if (identical(_assets, pending)) _assets = null;
+      rethrow;
+    }
+  }
+
   // Speak a bounded paragraph in sentence chunks; run ONNX off the UI isolate.
   // This is intentionally not the OpenAI voice.
   Future<void> speak(String text) async {
@@ -80,7 +90,7 @@ class ChatGptPlanVoice {
     _speaking = true;
     Directory? temp;
     try {
-      final root = await (_assets ??= _prepare());
+      final root = await _sharedAssets();
       if (_closed) return;
       final cache = await getTemporaryDirectory();
       temp = await cache.createTemp('bacy-voice-');
@@ -107,9 +117,6 @@ class ChatGptPlanVoice {
           if (await File(file).exists()) await File(file).delete();
         }
       }
-    } catch (_) {
-      _assets = null;
-      rethrow;
     } finally {
       if (temp != null && await temp.exists()) await temp.delete(recursive: true);
       _speaking = false;

@@ -1,7 +1,7 @@
 // Optional larger local model; no cloud inference and no third-party credentials.
-import 'dart:async';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_litert_lm/flutter_litert_lm.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -9,17 +9,34 @@ class BacyGemma {
   static const modelName='Gemma 4 E4B';
   static const size=3659530240;
   static const digest='0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0';
-  static final source=Uri.parse('https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/28299f30ee4d43294517a4ac93abd6163412f07f/gemma-4-E4B-it.litertlm');
+  static const _downloads = MethodChannel('bacy10/model-download');
   LiteLmEngine? _engine;
-  HttpClient? _download;
   bool _closed=false;
   Future<File> modelFile()async{
     final root=await getApplicationSupportDirectory();
     return File(root.path+'/bacy-gemma/gemma-4-E4B-it.litertlm');
   }
-  Future<bool> installed()async{
-    final f=await modelFile();
-    return await f.exists()&&await f.length()==size;
+  Future<Map<String,dynamic>> downloadStatus() async {
+    if (!Platform.isAndroid) return const {'state':'none'};
+    return await _downloads.invokeMapMethod<String,dynamic>('status') ?? const {'state':'none'};
+  }
+  Future<void> enqueueDownload() async {
+    final status=await _downloads.invokeMapMethod<String,dynamic>('start');
+    if (status==null || status['state']=='failed') throw StateError('Download failed to start.');
+  }
+  Future<File?> _downloaded() async {
+    final status=await downloadStatus();
+    final path=status['path'];
+    return status['state']=='ready' && path is String ? File(path) : null;
+  }
+  Future<bool> _rightSize(File f) async => await f.exists() && await f.length()==size;
+  Future<bool> installed() async {
+    if(await _rightSize(await modelFile())) return true;
+    try {
+      final downloaded=await _downloaded();
+      return downloaded!=null && await _rightSize(downloaded);
+    } on PlatformException { return false; }
+      on MissingPluginException { return false; }
   }
   Future<bool> verify(File file)async{
     return await file.exists()&&await file.length()==size&&(await sha256.bind(file.openRead()).first).toString()==digest;
@@ -48,39 +65,22 @@ class BacyGemma {
       if(await temp.exists())await temp.delete();
     }
   }
-  Future<void> download(void Function(double) progress)async{
-    if(_closed)throw StateError('Model installer closed.');
-    final client=HttpClient()..connectionTimeout=const Duration(seconds:30);
-    _download=client;
-    try{
-      var url=source;
-      for(var hops=0;hops<8;hops++){
-        if(url.scheme!='https'||url.port!=443||url.userInfo.isNotEmpty||!(_allowed(url.host)))throw StateError('Untrusted model download endpoint.');
-        final req=await client.getUrl(url);
-        req.followRedirects=false;
-        final res=await req.close().timeout(const Duration(seconds:60));
-        if([301,302,303,307,308].contains(res.statusCode)){
-          final location=res.headers.value(HttpHeaders.locationHeader);
-          await res.drain<void>();
-          if(location==null)throw StateError('Invalid model redirect.');
-          url=url.resolve(location);
-          continue;
-        }
-        if(res.statusCode!=200)throw StateError('Model download failed.');
-        if(res.contentLength>0&&res.contentLength!=size)throw StateError('Unexpected model size.');
-        await install(res.timeout(const Duration(seconds:120)),progress);
-        return;
-      }
-      throw StateError('Too many model redirects.');
-    }finally{client.close(force:true);_download=null;}
-  }
-  static bool _allowed(String host)=>host=='huggingface.co'||host.endsWith('.huggingface.co')||host.endsWith('.hf.co')||host.endsWith('.huggingfaceusercontent.com');
   Future<void> open()async{
-    final file=await modelFile();
-    if(!await verify(file))throw StateError('Gemma model missing or damaged.');
     if(_closed)throw StateError('Engine closed.');
     if(_engine!=null)return;
-    final cache=Directory(file.parent.path+'/cache');
+    final local=await modelFile();
+    var file=local;
+    if(!await verify(local)){
+      final downloaded=await _downloaded();
+      if(downloaded==null)throw StateError('Gemma model missing or damaged.');
+      if(!await verify(downloaded)){
+        await _downloads.invokeMethod<void>('discard');
+        throw StateError('Gemma download failed verification; retry the download.');
+      }
+      file=downloaded;
+    }
+    if(_closed)throw StateError('Engine closed.');
+    final cache=Directory(local.parent.path+'/cache');
     await cache.create(recursive:true);
     final engine=await LiteLmEngine.create(LiteLmEngineConfig(modelPath:file.path,backend:LiteLmBackend.cpu,cacheDir:cache.path));
     if(_closed){await engine.dispose();throw StateError('Engine closed.');}
@@ -103,7 +103,7 @@ class BacyGemma {
     if(engine!=null)await engine.dispose();
   }
   Future<void> close()async{
-    _closed=true;_download?.close(force:true);
+    _closed=true;
     await unload();
   }
 }

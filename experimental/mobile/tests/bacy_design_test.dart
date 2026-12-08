@@ -1,3 +1,4 @@
+import 'package:voice_assistant/chatgpt_plan/bacy_offline_preferences.dart';
 import 'dart:io';
 import 'package:voice_assistant/chatgpt_plan/bacy_offline_guard.dart';
 import 'package:voice_assistant/chatgpt_plan/chatgpt_plan_login.dart';
@@ -14,6 +15,16 @@ import 'package:voice_assistant/chatgpt_plan/bacy_exports.dart';
 class _RealLocalHttp extends HttpOverrides {}
 
 void main() {
+  test('offline profile maps real saved preferences and bounds Qwen by reply style', () {
+    final p=BacyOfflinePreferences.fromJson('{"address":"Basani","style":"casual and direct","length":"brief","unrelated":"secret"}');
+    expect(p.prompt,contains('Address the owner as: Basani'));
+    expect(p.prompt,contains('Speaking style: casual and direct'));
+    expect(p.prompt,isNot(contains('secret')));
+    expect(p.qwenTokenLimit,128);
+    expect(BacyOfflinePreferences.fromJson('{"length":"Detailed"}').qwenTokenLimit,512);
+    expect(BacyOfflinePreferences.fromJson('broken').qwenTokenLimit,256);
+  });
+
   test('offline native operation interruption survives a new guard instance',()async{
     final dir=await Directory.systemTemp.createTemp('bacy-guard-test');
     try{

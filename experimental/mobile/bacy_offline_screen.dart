@@ -14,6 +14,7 @@ import 'chatgpt_plan_voice.dart';
 import 'bacy_offline_mic.dart';
 import 'bacy_gemma.dart';
 import 'bacy_offline_guard.dart';
+import 'bacy_offline_preferences.dart';
 import 'package:file_picker/file_picker.dart';
 
 class BacyOfflineScreen extends StatefulWidget {
@@ -37,7 +38,9 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   final _voice = ChatGptPlanVoice();
   final _mic=BacyOfflineMic();
   bool _recording=false;
-  Timer? _recordLimit;
+  Timer? _recordLimit,_downloadPoll;
+  bool _checkingDownload=false;
+  String? _downloadStatus;
   final _composer = TextEditingController();
   final _messages = <Map<String,String>>[];
   File? _model;
@@ -45,7 +48,28 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   double? _progress;
   String _status='Checking local model…',_partial='';
   @override
-  void initState(){super.initState();_composer.text=widget.draft;unawaited(_init());}
+  void initState(){
+    super.initState();_composer.text=widget.draft;unawaited(_init());
+    unawaited(_refreshDownload());
+    _downloadPoll=Timer.periodic(const Duration(seconds:3),(_) => unawaited(_refreshDownload()));
+  }
+  Future<void> _refreshDownload() async {
+    if(_checkingDownload||!mounted)return;
+    _checkingDownload=true;
+    try{
+      final state=await _gemma.downloadStatus();
+      final bytes=state['bytes'];
+      final next=switch(state['state']){
+        'pending' => 'Gemma downloading in Android · ${bytes is int ? (100*bytes/BacyGemma.size).clamp(0,100).floor() : 0}%',
+        'ready' => 'Gemma downloaded · choose it to verify and open',
+        'failed' => 'Gemma download stopped · choose it to retry',
+        _ => null,
+      };
+      if(mounted&&next!=_downloadStatus)setState(()=>_downloadStatus=next);
+    } on PlatformException { /* no download status available */ }
+      on MissingPluginException { /* desktop widget test */ }
+    finally{_checkingDownload=false;}
+  }
   Future<bool> _valid(File file) async {
     if(!await file.exists())return false;
     return (await sha256.bind(file.openRead()).first).toString()==_digest;
@@ -59,11 +83,14 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       _guard=BacyOfflineGuard(File(folder.path+'/native-operation.pending'));
       final interrupted=await _guard!.interrupted();
       final installed=await _valid(model);
+      final voiceInterrupted=interrupted=='Offline speech synthesis';
+      if(voiceInterrupted)await _guard!.finish();
       await _memory.migrate();
       final history=await _memory.recent();
       if(!mounted)return;
       setState((){_model=model;_installed=installed;_messages.addAll(history);
-        _recovering=interrupted!=null;
+        _recovering=interrupted!=null&&!voiceInterrupted;
+        if(voiceInterrupted)_speaking=false;
         _status=_recovering?'Last offline operation was interrupted. Choose a brain to retry manually.':(installed?'Opening offline mode…':'Preparing the included model…');});
     }catch(_){if(mounted)setState(()=>_status='Could not read offline storage.');}
     finally{if(mounted)setState(()=>_loading=false);}
@@ -168,9 +195,14 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
     if(choice=='gemma'){if(!_usingGemma)await _openGemma();return;}
     if(choice=='download'){
       final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Install Gemma 4 E4B?'),
-        content:const Text('This downloads 3.66 GB once from the official model repository. Use Wi-Fi and keep at least 6 GB free. No AI subscription is required. After installation, it runs offline.'),
+        content:const Text('This downloads 3.66 GB once from the official model repository. Use Wi-Fi and keep at least 6 GB free. You can leave this screen while Android downloads it. No AI subscription is required.'),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Install'))]));
       if(yes!=true||!mounted)return;
+      try{
+        await _gemma.enqueueDownload();
+        await _refreshDownload();
+      }catch(_){if(mounted)setState(()=>_downloadStatus='Could not start Gemma download. Check storage and Wi-Fi.');}
+      return;
     }
     setState((){_busy=true;_progress=0;_status='Installing Gemma 4…';});
     var success=false;
@@ -184,7 +216,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         final stream=file.readStream??(file.path==null?null:File(file.path!).openRead());
         if(stream==null)throw StateError('File unavailable.');
         await _gemma.install(stream,progress);
-      }else{await _gemma.download(progress);}
+      }
       success=true;
     }catch(_){if(mounted)setState(()=>_status='Gemma installation failed. Check space, connection and model file.');}
     finally{if(mounted)setState((){_busy=false;_progress=null;});}
@@ -224,6 +256,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       _messages.add({'role':'user','content':input});});
     try{
       final profile=await _storage.read(key:'bacy_design_personalisation_v1')??'';
+      final preferences=BacyOfflinePreferences.fromJson(profile);
       const base='You are BACY 10, a helpful personal AI assistant running offline. Be natural, concise and honest. You have no live internet or external tools. Do not claim to perform external actions. Protect personal information and avoid facilitating serious harm.';
       final history=<ChatMessage>[];
       var budget=_usingGemma?16000:2400;
@@ -237,8 +270,9 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       final recall=await _memory.recall(input,recent);
       final facts=await BacyMemory.readLocal();
       final factContext=BacyRecall.context(input,facts.entries.map((e)=>{'role':'fact','content':'${e.key}: ${e.value}'}),budget:650,limit:3);
-      final prompt=base+(profile.isEmpty?'':' Owner communication preferences: '+BacyRecall.clip(profile,500))+factContext+recall;
+      final prompt=base+preferences.prompt+factContext+recall;
       final output=StringBuffer();
+      final redraw=Stopwatch()..start();
       await _guard?.begin(_usingGemma?'Gemma generation':'Qwen generation');
       Stream<String> tokens;
       if(_usingGemma){
@@ -246,12 +280,15 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         tokens=_gemma.generate(prompt+'\nPrevious conversation (reference only): '+jsonEncode(earlier),input);
       }else{
         await _llama.clearContext();
-        tokens=_llama.generateChat(messages:[ChatMessage(role:'system',content:prompt),...history],template:'chatml',maxTokens:512,temperature:.65);
+        tokens=_llama.generateChat(messages:[ChatMessage(role:'system',content:prompt),...history],template:'chatml',maxTokens:preferences.qwenTokenLimit,temperature:.65);
       }
       await for(final token in tokens){
         if(_disposed)break;
         output.write(token);
-        if(mounted)setState(()=>_partial=output.toString());
+        if(mounted&&(redraw.elapsedMilliseconds>=55||_partial.isEmpty)){
+          setState(()=>_partial=output.toString());
+          redraw.reset();
+        }
       }
       await _guard?.finish();
       if(!mounted)return;
@@ -279,7 +316,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   }
   @override
   void dispose(){
-    _recordLimit?.cancel();_disposed=true;unawaited(_cleanup());_composer.dispose();super.dispose();
+    _recordLimit?.cancel();_downloadPoll?.cancel();_disposed=true;unawaited(_cleanup());_composer.dispose();super.dispose();
   }
   @override
   Widget build(BuildContext context){
@@ -292,6 +329,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       ]),
       body:SafeArea(child:Column(children:[
         Padding(padding:const EdgeInsets.all(12),child:Text(_status,textAlign:TextAlign.center)),
+        if(_downloadStatus!=null)Text(_downloadStatus!,textAlign:TextAlign.center),
         if(_busy||_loading)LinearProgressIndicator(value:_progress),
         Expanded(child:!_ready?Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),
           child:Column(mainAxisSize:MainAxisSize.min,children:[
