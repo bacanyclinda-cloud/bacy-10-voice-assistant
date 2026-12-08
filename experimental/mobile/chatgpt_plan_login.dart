@@ -8,7 +8,21 @@ import 'chatgpt_plan_oauth.dart';
 import 'chatgpt_plan_client.dart';
 
 class ChatGptPlanLogin {
-  bool _busy = false;
+  static bool _busy = false;
+
+  // Dart parses Host into hostname and port separately. Validate the full
+  // authority through the raw header, not the hostname getter alone.
+  static bool validCallback(HttpRequest request, Uri redirect, String state) {
+    final uri=request.uri;
+    final authority=request.headers[HttpHeaders.hostHeader];
+    return request.connectionInfo?.remoteAddress.isLoopback==true &&
+      request.method=='GET' && uri.path==redirect.path &&
+      authority!=null && authority.length==1 && authority.single=='127.0.0.1:'+redirect.port.toString() &&
+      !uri.hasFragment && uri.queryParametersAll.values.every((v)=>v.length==1) &&
+      uri.queryParameters['state']==state &&
+      ((uri.queryParameters['code']?.isNotEmpty==true && !uri.queryParameters.containsKey('error')) ||
+       (uri.queryParameters['error']?.isNotEmpty==true && !uri.queryParameters.containsKey('code')));
+  }
 
   Future<Map<String, dynamic>> signIn({
     required String stableHostId,
@@ -30,25 +44,26 @@ class ChatGptPlanLogin {
         hostId: stableHostId, redirectUri: redirect, savedClientId: savedClientId,
       );
       final callback = Completer<Uri>();
+      bool received=false;
       subscription = listener.listen((request) async {
         final response = request.response;
         response.headers.contentType = ContentType.text;
         response.headers.set('Cache-Control', 'no-store');
         response.headers.set('Referrer-Policy', 'no-referrer');
         final uri = request.uri;
-        if (request.method != 'GET' || uri.path != redirect.path ||
-            request.headers.host != '127.0.0.1:${listener.port}' ||
-            uri.queryParametersAll.values.any((v) => v.length != 1) ||
-            uri.queryParameters['state'] != attempt.state || callback.isCompleted) {
+        if (received || !validCallback(request, redirect, attempt.state)) {
           response.statusCode = 400;
-          response.write('Invalid callback.');
+          response.write('This sign-in request is invalid or expired. Return to BACY and start a new sign-in.');
           await response.close();
           return;
         }
+        received=true;
         final returned = redirect.replace(query: uri.query);
-        callback.complete(returned);
-        response.write('Return to BACY 10 to complete sign-in.');
-        await response.close();
+        response.headers.contentType=ContentType.html;
+        response.headers.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
+        response.write('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BACY</title><style>body{font-family:system-ui,sans-serif;background:#f6f7fa;color:#1a1d23;margin:0;padding:48px 24px}main{max-width:420px;margin:15vh auto}h1{font-size:28px;letter-spacing:-1px}p{line-height:1.6}</style><main><h1>Back to BACY</h1><p>Your response was received. Return to BACY to finish connecting your account.</p></main></html>');
+        try { await response.close(); } catch (_) { /* Browser may close its tab. */ }
+        if (!callback.isCompleted) callback.complete(returned);
       }, onError: (Object error, StackTrace stack) {
         if (!callback.isCompleted) callback.completeError(StateError('Local callback failed.'));
       }, onDone: () {

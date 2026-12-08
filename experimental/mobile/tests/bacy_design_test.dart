@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:voice_assistant/chatgpt_plan/chatgpt_plan_login.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -10,6 +12,39 @@ import 'package:voice_assistant/chatgpt_plan/bacy_exports.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('real loopback callback checks full authority, state, path and method',()async{
+    final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+    final redirect=Uri.parse('http://127.0.0.1:'+server.port.toString()+'/auth/callback');
+    final client=HttpClient()..findProxy=(_)=>'DIRECT';
+    final subscription=server.listen((request)async{
+      final accepted=ChatGptPlanLogin.validCallback(request,redirect,'expected-state');
+      request.response.statusCode=accepted?200:400;
+      await request.response.close();
+    });
+    Future<int> check(Uri uri,{String method='GET',String? host})async{
+      final request=await client.openUrl(method,uri);
+      if(host!=null)request.headers.set(HttpHeaders.hostHeader,host);
+      final response=await request.close();
+      await response.drain<void>();
+      return response.statusCode;
+    }
+    try{
+      final valid=redirect.replace(queryParameters:{'code':'test-code','state':'expected-state','client_id':'test-client'});
+      expect(await check(valid),200);
+      expect(await check(valid.replace(queryParameters:{'code':'test-code','state':'wrong'})),400);
+      expect(await check(valid.replace(path:'/wrong')),400);
+      expect(await check(valid,method:'POST'),400);
+      expect(await check(valid,host:'127.0.0.1:1'),400);
+      expect(await check(valid.replace(query:'code=test&state=expected-state&state=other')),400);
+      expect(await check(valid.replace(queryParameters:{'error':'access_denied','state':'expected-state'})),200);
+      expect(await check(valid.replace(queryParameters:{'state':'expected-state'})),400);
+      expect(await check(valid.replace(queryParameters:{'code':'test','error':'access_denied','state':'expected-state'})),400);
+    }finally{
+      client.close(force:true);
+      await server.close(force:true);
+      await subscription.cancel();
+    }
+  });
   test('local creation produces real PDF and OOXML ZIP documents', () async {
     final pdf=await BacyExports.pdf('BACY','Test document');
     expect(String.fromCharCodes(pdf.take(4)), '%PDF');
