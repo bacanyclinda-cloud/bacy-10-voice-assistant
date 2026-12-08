@@ -14,6 +14,7 @@ def apply(root: Path) -> None:
         "chatgpt_model_policy.dart", "chatgpt_plan_login.dart",
         "chatgpt_plan_screen.dart", "chatgpt_oidc_validation.dart",
         "chatgpt_plan_device.dart", "chatgpt_plan_voice.dart",
+        "bacy_design_system.dart", "bacy_modern_shell.dart",
     )
     target.mkdir(parents=True, exist_ok=True)
     for filename in files:
@@ -29,6 +30,7 @@ def apply(root: Path) -> None:
         "sherpa_onnx": "1.12.20",
         "audioplayers": "^6.1.0",
         "speech_to_text": "^7.0.0",
+        "file_picker": "^10.3.3",
     }
     if content.count("\ndependencies:\n") != 1:
         raise RuntimeError("Unexpected mobile dependency layout")
@@ -57,3 +59,40 @@ def apply(root: Path) -> None:
       """
     text = "import '../chatgpt_plan/chatgpt_plan_device.dart';\n" + text.replace(anchor, panel + anchor, 1)
     settings.write_text(text, encoding="utf-8")
+
+    # Install the modern shell around the real, unchanged LiveKit layout.
+    # All original providers, controllers, session state and avatar remain mounted.
+    app = mobile / "lib" / "app.dart"
+    text = app.read_text(encoding="utf-8")
+    changes = (
+        ("child: MaterialApp(",
+         "child: ValueListenableBuilder<BacyAppearance>(\n"
+         "          valueListenable: BacyAppearanceStore.state,\n"
+         "          builder: (context, appearance, _) => MaterialApp("),
+        ("theme: buildTheme(isLight: true),\n"
+         "            darkTheme: buildTheme(isLight: false),\n"
+         "            themeMode: ThemeMode.dark,",
+         "theme: BacyDesign.theme(appearance.mode, appearance.accent, Brightness.light),\n"
+         "            darkTheme: BacyDesign.theme(appearance.mode, appearance.accent, Brightness.dark),\n"
+         "            themeMode: appearance.mode == BacyTheme.system ? ThemeMode.system :\n"
+         "              (appearance.mode == BacyTheme.graphite || appearance.mode == BacyTheme.midnight ? ThemeMode.dark : ThemeMode.light),\n"
+         "            themeAnimationDuration: BacyDesign.motion,\n"
+         "            themeAnimationCurve: BacyDesign.curve,"),
+        ("home: Builder(", "home: BacyModernShell(child: Builder("),
+        ("            ),\n          ),\n        ),\n      );",
+         "            )),\n          )),\n        ),\n      );"),
+    )
+    for old, new in changes:
+        if text.count(old) != 1:
+            raise RuntimeError("Modern app shell anchor mismatch: " + old[:70])
+        text = text.replace(old, new, 1)
+    app.write_text("import 'chatgpt_plan/bacy_design_system.dart';\n"
+                   "import 'chatgpt_plan/bacy_modern_shell.dart';\n" + text, encoding="utf-8")
+    main = mobile / "lib" / "main.dart"
+    text = main.read_text(encoding="utf-8")
+    old = "  await dotenv.load("
+    if text.count(old) != 1:
+        raise RuntimeError("Theme startup anchor mismatch")
+    text = text.replace(old, "  WidgetsFlutterBinding.ensureInitialized();\n"
+                            "  await BacyAppearanceStore.load();\n" + old, 1)
+    main.write_text("import 'chatgpt_plan/bacy_design_system.dart';\n" + text, encoding="utf-8")
