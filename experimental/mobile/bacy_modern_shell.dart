@@ -67,6 +67,8 @@ class _BacyModernShellState extends State<BacyModernShell> {
             ('create',Icons.edit_note_rounded,'Create'),
             ('memory',Icons.hub_outlined,'Memory'),
             ('tasks',Icons.checklist_rounded,'Tasks'),
+            ('routines',Icons.repeat_rounded,'Routines'),
+            ('due',Icons.schedule_rounded,'Due soon'),
             ('settings',Icons.tune_rounded,'Settings'),
           ]) ListTile(leading:Icon(row.$2),title:Text(row.$3),onTap:()=>Navigator.pop(sheet,row.$1)),
         ]),
@@ -86,6 +88,8 @@ class _BacyModernShellState extends State<BacyModernShell> {
       'create'=>const BacyCreationScreen(),
       'memory'=>const BacyMemoryScreen(),
       'tasks'=>const BacyTasksScreen(),
+      'routines'=>const BacyTasksScreen(routines:true),
+      'due'=>const BacyTasksScreen(activity:true),
       _=>const BacyModernSettings(),
     };
     bacyOpen(context,page);

@@ -446,7 +446,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
         if(!widget.embedded)IconButton(tooltip:_voiceSession?'End hands-free offline voice':'Start hands-free offline voice',
           onPressed:_voiceSession||(_ready&&!_busy&&!_recording)?_toggleVoiceSession:null,
           icon:Icon(_voiceSession?Icons.call_end_outlined:Icons.record_voice_over_outlined)),
-        if(!widget.embedded)IconButton(tooltip:'Choose offline brain',onPressed:_busy||_recording||_loading?null:_chooseBrain,icon:const Icon(Icons.psychology_outlined)),
+        IconButton(tooltip:widget.embedded?'Offline model options':'Choose offline brain',onPressed:_busy||_recording||_loading?null:_chooseBrain,icon:const Icon(Icons.psychology_outlined)),
         IconButton(tooltip:_speaking?'Mute local voice':'Enable local voice',onPressed:_busy?null:()=>setState(()=>_speaking=!_speaking),
           icon:Icon(_speaking?Icons.volume_up_outlined:Icons.volume_off_outlined)),
       ]),
