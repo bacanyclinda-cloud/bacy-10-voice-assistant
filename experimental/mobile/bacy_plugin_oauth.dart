@@ -140,6 +140,65 @@ class BacySupabaseLogin {
       }));
     }finally{await subscription?.cancel();await server.close(force:true);}
   }
+  /// Discover actual read-only documentation capabilities using the owner's
+  /// Supabase grant. This is not a generic tool execution or credential export.
+  Future<List<String>> verifyTools()async{
+    final grant=await saved();
+    final access=grant?['access_token'];
+    if(access is! String||access.isEmpty)throw StateError('Connect Supabase first');
+    final expiry=grant?['expires_at'];
+    if(expiry is int&&expiry<=DateTime.now().millisecondsSinceEpoch){
+      throw StateError('Authorisation expired; sign in again');
+    }
+    final client=HttpClient()..connectionTimeout=const Duration(seconds:12);
+    String? session;
+    String version='2025-06-18';
+    Future<Map<String,dynamic>> call(String method,int? id,Map<String,dynamic> params)async{
+      final request=await client.postUrl(_trusted(resourceUrl));
+      request.followRedirects=false;
+      request.headers.contentType=ContentType.json;
+      request.headers.set(HttpHeaders.authorizationHeader,'Bearer '+access);
+      request.headers.set(HttpHeaders.acceptHeader,'application/json, text/event-stream');
+      request.headers.set('MCP-Protocol-Version',version);
+      if(session!=null)request.headers.set('Mcp-Session-Id',session!);
+      request.write(jsonEncode({'jsonrpc':'2.0','method':method,if(id!=null)'id':id,'params':params}));
+      final response=await request.close().timeout(const Duration(seconds:20));
+      if(response.statusCode<200||response.statusCode>=300)throw StateError('Provider did not accept connection');
+      session=response.headers.value('Mcp-Session-Id')??session;
+      if(id==null){await response.drain<void>();return {};}
+      var data='';
+      await for(final chunk in response.transform(utf8.decoder).timeout(const Duration(seconds:20))){
+        data+=chunk;
+        if(data.length>262144)throw StateError('Response too large');
+        if(response.headers.contentType?.mimeType=='text/event-stream'){
+          final frames=data.split(RegExp(r'\r?\n\r?\n'));
+          for(final frame in frames.take(frames.length-1)){
+            final payload=frame.split(RegExp(r'\r?\n')).where((s)=>s.startsWith('data:')).map((s)=>s.substring(5).trimLeft()).join('\n');
+            if(payload.isEmpty)continue;
+            final message=jsonDecode(payload);
+            if(message is Map&&message['id']==id){
+              if(message['error']!=null)throw StateError('Provider rejected request');
+              return Map<String,dynamic>.from(message['result'] as Map);
+            }
+          }
+          data=frames.last;
+        }
+      }
+      final message=jsonDecode(data) as Map;
+      if(message['id']!=id||message['error']!=null)throw StateError('Provider rejected request');
+      return Map<String,dynamic>.from(message['result'] as Map);
+    }
+    try{
+      final init=await call('initialize',1,{'protocolVersion':version,'capabilities':<String,dynamic>{},
+        'clientInfo':{'name':'BACY 10','version':'0.1.0'}});
+      if(init['protocolVersion'] is String)version=init['protocolVersion'] as String;
+      await call('notifications/initialized',null,{});
+      final tools=await call('tools/list',2,{});
+      final list=tools['tools'];
+      if(list is! List)throw StateError('No tool list received');
+      return list.whereType<Map>().map((t)=>t['name']).whereType<String>().where((n)=>n=='search_docs').toList();
+    }finally{client.close(force:true);}
+  }
   Future<void> disconnect()async{
     final grant=await saved();
     try{
