@@ -1,3 +1,4 @@
+import 'bacy_plugin_oauth.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -83,7 +84,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
                   _item(Icons.add_comment_outlined, 'New conversation', () => _go(chatPage(newConversation: true))),
                   _item(Icons.cloud_off_outlined, 'Offline conversation', () => _go(const BacyOfflineScreen())),
                   _item(Icons.search_rounded, 'Search conversations', () => _go(chatPage(search: true))),
-                  _item(Icons.extension_outlined, 'Connected applications', () => _go(const BacyPluginSettings())),
+                  _item(Icons.extension_outlined, 'Connected applications', () => _go(const BacyAppDirectory())),
                   _item(Icons.hub_outlined, 'Memory workspace', () => _go(legacyPage(const BacyMemoryScreen()))),
                   _item(Icons.attach_file_rounded, 'Files and documents', () => _go(chatPage(attach: true))),
                   _item(Icons.history_rounded, 'Conversation history', () => _go(chatPage(search: true))),
@@ -119,7 +120,7 @@ class BacyModernSettings extends StatelessWidget {
         _row(context, Icons.graphic_eq_rounded, 'Voice and audio', 'Existing voice choices and providers', legacyPage(const BacyProviderSettingsScreen())),
         _row(context, Icons.psychology_outlined, 'Memory and intelligence', 'Existing private memories', legacyPage(const BacyMemoryScreen())),
         _row(context, Icons.cloud_off_outlined, 'Offline intelligence', 'Download and use the private local model', const BacyOfflineScreen()),
-        _row(context, Icons.extension_outlined, 'Connected applications', 'Add a plugin or manage existing MCP servers', const BacyPluginSettings()),
+        _row(context, Icons.extension_outlined, 'Connected applications', 'Sign in and authorize apps', const BacyAppDirectory()),
       ]),
       _section(context, 'Device and account', [
         _row(context, Icons.notifications_none_rounded, 'Notifications', 'Android notification settings', const BacyPermissionSettings()),
@@ -136,6 +137,62 @@ class BacyModernSettings extends StatelessWidget {
   Widget _row(BuildContext context, IconData icon, String title, String subtitle, Widget page) => ListTile(
     leading: Icon(icon), title: Text(title), subtitle: Text(subtitle), trailing: const Icon(Icons.chevron_right_rounded),
     onTap: () => bacyOpen(context,page));
+}
+
+class BacyAppDirectory extends StatefulWidget {
+  const BacyAppDirectory({super.key});
+  @override
+  State<BacyAppDirectory> createState()=>_BacyAppDirectoryState();
+}
+class _BacyAppDirectoryState extends State<BacyAppDirectory> {
+  final _login=BacySupabaseLogin();
+  bool _saved=false,_busy=false,_loading=true;
+  @override
+  void initState(){super.initState();_load();}
+  Future<void> _load()async{
+    final saved=await _login.hasGrant();
+    if(mounted)setState((){_saved=saved;_loading=false;});
+  }
+  void _notice(String text){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));}
+  Future<void> _connect()async{
+    final accepted=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Connect Supabase'),
+      content:const Text('Supabase will open in your browser. Review the requested account permissions before authorizing. BACY currently targets read-only documentation; automatic tool execution is not enabled yet.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Continue'))]));
+    if(accepted!=true||!mounted)return;
+    setState(()=>_busy=true);
+    try{await _login.connect();await _load();_notice('Authorisation saved on this device. Tool access still needs verification.');}
+    catch(_){_notice('Could not complete provider sign-in. No connection was confirmed.');}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _disconnect()async{
+    setState(()=>_busy=true);
+    try{await _login.disconnect();await _load();_notice('Local authorisation removed. Check Supabase account settings to revoke access if needed.');}
+    catch(_){_notice('Could not remove local authorisation.');}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  @override
+  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Connected applications')),
+    body:ListView(padding:const EdgeInsets.all(18),children:[
+      Text('Your apps',style:Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height:8),const Text('Choose an app, sign in and approve its permissions. BACY saves supported authorisations securely.'),
+      const SizedBox(height:12),
+      if(_busy||_loading)const LinearProgressIndicator(),
+      ListTile(leading:const Icon(Icons.hub_outlined),title:const Text('BACY build monitoring'),
+        subtitle:const Text('Public project status · no account required'),
+        trailing:TextButton(onPressed:()=>bacyOpen(context,const BacyPluginSettings()),child:const Text('Set up'))),
+      for(final app in BacyPluginProvider.catalog)
+        ListTile(leading:CircleAvatar(child:Text(app.name.substring(0,1))),title:Text(app.name),
+          subtitle:Text(app.description+(!app.loginSupported?' · Setup required':_saved?' · Authorisation saved':' · Browser sign-in')),
+          trailing:app.loginSupported?TextButton(onPressed:_busy||_loading?null:(_saved?_disconnect:_connect),child:Text(_saved?'Disconnect':'Connect')):
+          const Text('Not ready')),
+      const SizedBox(height:20),
+      ExpansionTile(title:const Text('Advanced connections'),children:[
+        ListTile(title:const Text('Manage existing developer connections'),
+          onTap:()=>bacyOpen(context,const BacyPluginSettings())),
+      ]),
+    ]));
 }
 
 class BacyPluginSettings extends StatefulWidget {
