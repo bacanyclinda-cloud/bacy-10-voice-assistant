@@ -322,7 +322,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
                   onPressed:_busy?null:_mic,icon:Icon(_listening?Icons.mic_off_rounded:Icons.mic_none_rounded))),
             ]),
           ]))),
-      ))),
+      )),
     ])));
   }
 }
