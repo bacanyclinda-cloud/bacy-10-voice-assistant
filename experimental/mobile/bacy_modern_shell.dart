@@ -1,7 +1,6 @@
 import 'bacy_plugin_oauth.dart';
 import 'bacy_tasks.dart';
 import 'bacy_creation_screen.dart';
-import 'bacy_presence.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -22,8 +21,7 @@ const _native = MethodChannel('bacy10/assistant');
 void bacyOpen(BuildContext context, Widget page) {
   Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 }
-Widget legacyPage(Widget page) => Theme(data: BacyDesign.theme(BacyTheme.midnight,
-  const Color(0xFF92B5A4), Brightness.dark), child: page);
+Widget legacyPage(Widget page) => page;
 Widget chatPage({bool newConversation = false, bool search = false, bool attach = false, String draft = ''}) =>
   ChatGptPlanDevice().screen(instructions: _instructions,
     newConversation: newConversation, search: search, attach: attach, draft: draft);
@@ -38,6 +36,7 @@ class BacyModernShell extends StatefulWidget {
 class _BacyModernShellState extends State<BacyModernShell> {
   bool _open=false;
   int _tab=0;
+  bool _offlineMode=false;
   String _filter='',_address='Boss';
   final _draft=TextEditingController();
   final _search=TextEditingController();
@@ -62,7 +61,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
   void _send(){
     final value=_draft.text.trim();
     if(value.isEmpty)return;
-    _go(chatPage(draft:value));
+    _go(_offlineMode?BacyOfflineScreen(draft:value):chatPage(draft:value));
   }
   Widget _control(IconData icon,String label,VoidCallback action){
     final c=Theme.of(context).colorScheme;
@@ -74,17 +73,18 @@ class _BacyModernShellState extends State<BacyModernShell> {
     return LayoutBuilder(builder:(context,limits)=>Column(children:[
       Expanded(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.symmetric(horizontal:28,vertical:18),
         child:Column(mainAxisSize:MainAxisSize.min,children:[
-          SizedBox(width:320,height:92,child:const BacyPresence(animate:false)),
-          const SizedBox(height:24),
+          const SizedBox(height:12),
           Text('Hello, $_address.',textAlign:TextAlign.center,style:theme.textTheme.headlineMedium?.copyWith(
             fontWeight:FontWeight.w500,letterSpacing:-1.2)),
           const SizedBox(height:8),
           Text('What would you like to work on?',textAlign:TextAlign.center,
             style:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w400,color:c.onSurfaceVariant)),
-          const SizedBox(height:22),
+          const SizedBox(height:24),
+          SegmentedButton<bool>(segments:const [ButtonSegment(value:false,label:Text('Online'),icon:Icon(Icons.cloud_outlined)),ButtonSegment(value:true,label:Text('Offline'),icon:Icon(Icons.phonelink_lock_outlined))],selected:{_offlineMode},onSelectionChanged:(value)=>setState(()=>_offlineMode=value.first),showSelectedIcon:false),
+          const SizedBox(height:12),
           Wrap(alignment:WrapAlignment.center,spacing:8,runSpacing:8,children:[
-            ActionChip(avatar:const Icon(Icons.edit_note_outlined,size:18),label:const Text('Write something'),onPressed:()=>_go(chatPage(draft:'Help me write '))),
-            ActionChip(avatar:const Icon(Icons.cloud_off_outlined,size:18),label:const Text('Offline'),onPressed:()=>_go(const BacyOfflineScreen())),
+            ActionChip(avatar:const Icon(Icons.edit_note_outlined,size:18),label:const Text('Write something'),onPressed:()=>_go(_offlineMode?const BacyOfflineScreen(draft:'Help me write '):chatPage(draft:'Help me write '))),
+            ActionChip(avatar:const Icon(Icons.cloud_off_outlined,size:18),label:const Text('Create a file'),onPressed:()=>_go(const BacyCreationScreen())),
           ]),
         ])))),
       Padding(padding:const EdgeInsets.fromLTRB(16,4,16,12),child:Material(color:c.surfaceContainer,
@@ -93,7 +93,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
           IconButton(tooltip:'Add files and tools',onPressed:()=>_go(chatPage(attach:true)),icon:const Icon(Icons.add_rounded)),
           Expanded(child:TextField(controller:_draft,minLines:1,maxLines:4,onChanged:(_)=>setState((){}),
             textInputAction:TextInputAction.send,onSubmitted:(_)=>_send(),
-            decoration:const InputDecoration(hintText:'Ask BACY anything',filled:false,border:InputBorder.none,
+            decoration:const InputDecoration(hintText:'Ask anything',filled:false,border:InputBorder.none,
               enabledBorder:InputBorder.none,focusedBorder:InputBorder.none,contentPadding:EdgeInsets.symmetric(vertical:12)))),
           if(_draft.text.trim().isEmpty)IconButton(tooltip:'Open live voice',onPressed:()=>_select(1),icon:const Icon(Icons.mic_none_rounded))
           else IconButton.filled(tooltip:'Continue to conversation',onPressed:_send,icon:const Icon(Icons.arrow_upward_rounded)),
@@ -127,7 +127,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
         if(tools.isEmpty)const SliverToBoxAdapter(child:Padding(padding:EdgeInsets.all(24),child:Text('No matching tools.'))),
         SliverPadding(padding:const EdgeInsets.fromLTRB(16,0,16,18),sliver:SliverGrid(
           gridDelegate:SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:size.maxWidth>700?4:2,
-            mainAxisSpacing:12,crossAxisSpacing:12,mainAxisExtent:132),
+            mainAxisSpacing:12,crossAxisSpacing:12,mainAxisExtent:166),
           delegate:SliverChildBuilderDelegate((context,index){
             final t=tools[index];
             return Material(color:c.surfaceContainer,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(23),
@@ -153,7 +153,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
         Semantics(selected:_tab==item.$1,button:true,child:Tooltip(message:item.$3,child:InkWell(
           borderRadius:BorderRadius.circular(22),onTap:()=>_select(item.$1),
           child:AnimatedContainer(duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:180),
-            width:86,height:54,decoration:BoxDecoration(color:_tab==item.$1?c.surfaceContainerHighest:Colors.transparent,borderRadius:BorderRadius.circular(22)),
+            width:86,height:64,decoration:BoxDecoration(color:_tab==item.$1?c.surfaceContainerHighest:Colors.transparent,borderRadius:BorderRadius.circular(22)),
             child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
               Icon(item.$2,size:23,color:_tab==item.$1?c.onSurface:c.onSurfaceVariant),
               Text(item.$3,style:Theme.of(context).textTheme.labelSmall?.copyWith(color:c.onSurfaceVariant)),
@@ -174,7 +174,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
       Column(children:[
         Padding(padding:const EdgeInsets.fromLTRB(16,8,16,6),child:Row(children:[
           _control(Icons.menu_rounded,'Open navigation',_toggle),
-          const Spacer(),Text('BACY',style:theme.textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w600,letterSpacing:2)),
+          const Spacer(),const BacyWordmark(),
           const Spacer(),
           _control(_tab==2?Icons.settings_outlined:Icons.graphic_eq_rounded,
             _tab==2?'Settings':'Live voice',_tab==2?()=>_go(const BacyModernSettings()):()=>_select(1)),
@@ -190,7 +190,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
           child:Material(color:c.surface,borderRadius:const BorderRadius.horizontal(right:Radius.circular(28)),clipBehavior:Clip.antiAlias,
             child:Column(children:[
               Padding(padding:const EdgeInsets.fromLTRB(16,10,8,12),child:Row(children:[
-                Text('BACY 10',style:theme.textTheme.titleLarge),const Spacer(),
+                const BacyWordmark(),const Spacer(),
                 IconButton(tooltip:'Close navigation',onPressed:_toggle,icon:const Icon(Icons.close_rounded)),
               ])),
               Expanded(child:ListView(padding:const EdgeInsets.symmetric(horizontal:10),children:[
@@ -236,7 +236,7 @@ class BacyModernSettings extends StatelessWidget {
       _section(context, 'Assistant', [
         _row(context, Icons.graphic_eq_rounded, 'Voice and audio', 'Existing voice choices and providers', legacyPage(const BacyProviderSettingsScreen())),
         _row(context, Icons.psychology_outlined, 'Memory and intelligence', 'Existing private memories', legacyPage(const BacyMemoryScreen())),
-        _row(context, Icons.cloud_off_outlined, 'Offline intelligence', 'Download and use the private local model', const BacyOfflineScreen()),
+        _row(context, Icons.cloud_off_outlined, 'Offline intelligence', 'Use the included private model', const BacyOfflineScreen()),
         _row(context, Icons.extension_outlined, 'Connected applications', 'Sign in and authorize apps', const BacyAppDirectory()),
       ]),
       _section(context, 'Device and account', [

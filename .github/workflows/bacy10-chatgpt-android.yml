@@ -6,6 +6,7 @@ on:
       - 'experimental/mobile/**'
       - 'tools/bacy10_chatgpt_plan_upgrade.py'
       - 'tools/bacy10_bundle_kokoro.py'
+      - 'tools/bacy10_bundle_complete.py'
       - 'tools/bacy10_build_livekit_package.py'
       - '.github/workflows/bacy10-chatgpt-android.yml'
   workflow_dispatch:
@@ -18,7 +19,7 @@ jobs:
   android:
     if: github.ref == 'refs/heads/feature/chatgpt-plan-integration'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +42,8 @@ jobs:
           cache: true
       - name: Bundle verified Kokoro model assets
         run: python tools/bacy10_bundle_kokoro.py source/mobile
+      - name: Bundle complete local model and fonts
+        run: python tools/bacy10_bundle_complete.py source/mobile
       - name: Resolve dependencies
         working-directory: source/mobile
         run: flutter pub get
@@ -55,7 +58,7 @@ jobs:
         run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
-          name: BACY10-CHATGPT-ANDROID-TEST
+          name: BACY10-COMPLETE-OFFLINE-ANDROID
           path: source/mobile/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 7
           if-no-files-found: error

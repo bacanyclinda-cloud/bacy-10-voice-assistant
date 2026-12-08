@@ -64,7 +64,19 @@ def apply(root: Path) -> None:
       ]),
       """
     text = "import '../chatgpt_plan/chatgpt_plan_device.dart';\n" + text.replace(anchor, panel + anchor, 1)
+    def restyle_legacy(s):
+        s = re.sub(r'backgroundColor:\s*const Color\(0x[0-9A-Fa-f]{8}\),?', '', s)
+        s = re.sub(r'Card\(color:\s*const Color\(0x[0-9A-Fa-f]{8}\),', 'Card(', s)
+        s = re.sub(r'(TextStyle\([^)]*?)color:\s*(?:Colors\.white|Color\(0x[0-9A-Fa-f]{8}\))\s*,?', r'\1', s)
+        s = re.sub(r'(TextStyle\([^)]*?),\s*\)', r'\1)', s)
+        return s
+    text = restyle_legacy(text).replace("BACY-10 · AI Providers","Accounts and voice").replace("ChatGPT plan · experimental","ChatGPT (test connection)").replace("Open ChatGPT chat","Open conversation").replace("SAVE PROVIDERS & CONNECTION","Save changes").replace("PLEASE WAIT","Saving…").replace("MCP tools · Gmail, Calendar and more","Advanced app connections")
     settings.write_text(text, encoding="utf-8")
+    for name in ("bacy10_owner_instructions_screen.dart","bacy10_connections_catalog_screen.dart","bacy10_memory_screen.dart"):
+        legacy = mobile / "lib" / "screens" / name
+        if legacy.exists():
+            legacy.write_text(restyle_legacy(legacy.read_text(encoding="utf-8")), encoding="utf-8")
+
 
     # Install the modern shell around the real, unchanged LiveKit layout.
     # All original providers, controllers, session state and avatar remain mounted.
@@ -119,7 +131,7 @@ def apply(root: Path) -> None:
                     phase: MediaQuery.disableAnimationsOf(context) ? 0 : _motion.value,
                     energy: energy,
                     accent: Theme.of(context).colorScheme.primary,
-                    dark: true,
+                    dark: Theme.of(context).brightness == Brightness.dark,
                   )
                   : _ReferenceHaloPainter(""", 1)
     orb.write_text("import '../chatgpt_plan/bacy_design_system.dart';\n"
@@ -132,6 +144,50 @@ def apply(root: Path) -> None:
               dimension: (MediaQuery.sizeOf(context).shortestSide * .72).clamp(160.0, 320.0).toDouble(),
               child: const BacyLiveOrb())""", 1)
         welcome.write_text(text, encoding="utf-8")
+
+    # Replace the presentation, retaining pairing and session callbacks.
+    text = welcome.read_text(encoding="utf-8")
+    start = text.rfind("  @override\n  Widget build(BuildContext context)")
+    if start < 0:
+        raise RuntimeError("Voice landing build method not found")
+    text = restyle_legacy(text[:start]) + '''  @override
+  Widget build(BuildContext context) => Material(
+    color: Theme.of(context).colorScheme.surface,
+    child: SafeArea(child: Consumer2<app.AppCtrl, sdk.Session>(
+      builder: (ctx, controller, session, _) => Column(children:[
+        Padding(padding:const EdgeInsets.fromLTRB(14,4,14,0),child:Row(children:[
+          IconButton(tooltip:'Accounts',onPressed:()=>Navigator.of(ctx).push(MaterialPageRoute(builder:(_)=>const BacyProviderSettingsScreen())),icon:const Icon(Icons.key_outlined)),
+          const Spacer(),
+          IconButton(tooltip:'Voice permissions',onPressed:_handsFreePermissions,icon:const Icon(Icons.tune_rounded)),
+          IconButton(tooltip:'Default assistant',onPressed:_requestAssistantRole,icon:const Icon(Icons.settings_voice_outlined)),
+        ])),
+        Expanded(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(20),child:Column(mainAxisSize:MainAxisSize.min,children:[
+          SizedBox(width:MediaQuery.sizeOf(context).width*.86,height:160,child:const BacyLiveOrb()),
+          const SizedBox(height:20),
+          Text(loading?'Getting ready…':!authorised?'Connect your voice':controller.isSessionStarting?'Connecting…':'Ready when you are',textAlign:TextAlign.center,style:Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height:10),
+          Text(controller.connectionError ?? status ?? 'Talk naturally.',textAlign:TextAlign.center,style:Theme.of(context).textTheme.bodyMedium?.copyWith(color:Theme.of(context).colorScheme.onSurfaceVariant)),
+          const SizedBox(height:22),
+          if(!loading&&!authorised)FilledButton.icon(onPressed:_activate,icon:const Icon(Icons.link_rounded),label:const Text('Connect voice')),
+          if(authorised&&!controller.isSessionStarting)OutlinedButton.icon(onPressed:_openVoice,icon:const Icon(Icons.refresh_rounded),label:const Text('Reconnect')),
+        ])))),
+      ]),
+    )),
+  );
+}
+'''
+    welcome.write_text(text, encoding="utf-8")
+    android = mobile / "android" / "app" / "src" / "main"
+    drawable = android / "res" / "drawable"
+    drawable.mkdir(parents=True, exist_ok=True)
+    (drawable / "bacy_mark.xml").write_text("""<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#202B3D" android:pathData="M0,0H108V108H0Z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#F5F7FA" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M24,63 C36,63 41,28 54,28 C67,28 72,63 84,63 M24,77 C36,77 41,42 54,42 C67,42 72,77 84,77"/>
+</vector>""", encoding="utf-8")
+    manifest = android / "AndroidManifest.xml"
+    manifest_text = manifest.read_text(encoding="utf-8")
+    manifest_text = re.sub(r'android:(?:roundIcon|icon)="@(?:mipmap|drawable)/[^"]+"', lambda m: m.group(0).split("=")[0]+'="@drawable/bacy_mark"', manifest_text)
+    manifest.write_text(manifest_text, encoding="utf-8")
 
     # Expose the existing local profile without initiating cloud requests.
     memory = mobile / "lib" / "support" / "bacy10_memory.dart"

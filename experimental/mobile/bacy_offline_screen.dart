@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/services.dart';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -11,13 +13,14 @@ import '../support/bacy10_memory.dart';
 import 'chatgpt_plan_voice.dart';
 
 class BacyOfflineScreen extends StatefulWidget {
-  const BacyOfflineScreen({super.key});
+  const BacyOfflineScreen({super.key,this.draft=''});
+  final String draft;
   @override
   State<BacyOfflineScreen> createState() => _BacyOfflineScreenState();
 }
 
 class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
-  static const _url = 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf';
+  static const _size=1117320736;
   static const _digest = '6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e';
   static const _storage = FlutterSecureStorage();
   final _memory = BacyOfflineMemory();
@@ -25,13 +28,12 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   final _voice = ChatGptPlanVoice();
   final _composer = TextEditingController();
   final _messages = <Map<String,String>>[];
-  HttpClient? _download;
   File? _model;
   bool _loading=true,_installed=false,_busy=false,_ready=false,_speaking=true,_disposed=false;
   double? _progress;
   String _status='Checking local model…',_partial='';
   @override
-  void initState(){super.initState();unawaited(_init());}
+  void initState(){super.initState();_composer.text=widget.draft;unawaited(_init());}
   Future<bool> _valid(File file) async {
     if(!await file.exists())return false;
     return (await sha256.bind(file.openRead()).first).toString()==_digest;
@@ -47,48 +49,43 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       final history=await _memory.recent();
       if(!mounted)return;
       setState((){_model=model;_installed=installed;_messages.addAll(history);
-        _status=installed?'Model installed. Open offline brain.':'Install the local model once using Wi-Fi.';});
+        _status=installed?'Opening offline mode…':'Preparing the included model…';});
     }catch(_){if(mounted)setState(()=>_status='Could not read offline storage.');}
     finally{if(mounted)setState(()=>_loading=false);}
+    if(mounted&&_model!=null){if(_installed){await _open();}else{await _install();}}
   }
   Future<void> _install() async {
     final model=_model;
     if(model==null||_busy||_installed)return;
-    setState((){_busy=true;_progress=0;_status='Downloading verified model…';});
-    final temp=File('${model.path}.part');
-    final http=HttpClient()..connectionTimeout=const Duration(seconds:30);
-    _download=http;
+    setState((){_busy=true;_progress=0;_status='Preparing the included model…';});
+    final temp=File(model.path+'.part');
     IOSink? sink;
     try{
-      final request=await http.getUrl(Uri.parse(_url));
-      final response=await request.close().timeout(const Duration(minutes:1));
-      if(response.statusCode!=200)throw StateError('Download failed');
-      final total=response.contentLength;
-      if(total>1300000000)throw StateError('Unexpected model size');
+      final manifest=jsonDecode(await rootBundle.loadString('assets/bacy_local/manifest.json')) as Map;
+      if(manifest['sha256']!=_digest||manifest['size']!=_size||manifest['parts'] is! int)throw StateError('Invalid bundled manifest');
+      final count=manifest['parts'] as int;
+      if(count<1||count>150)throw StateError('Invalid bundle');
       sink=temp.openWrite();
-      var bytes=0;
-      var last=0;
-      await for(final chunk in response.timeout(const Duration(minutes:2))){
+      var total=0;
+      for(var index=0;index<count;index++){
         if(_disposed)throw StateError('Closed');
-        bytes+=chunk.length;
-        if(bytes>1300000000)throw StateError('Unexpected model size');
-        sink.add(chunk);
-        if(bytes-last>4*1024*1024){
-          await sink.flush();last=bytes;
-          if(mounted)setState(()=>_progress=total>0?(bytes/total).clamp(0.0,1.0).toDouble():null);
-        }
+        final data=await rootBundle.load('assets/bacy_local/part-'+index.toString().padLeft(3,'0')+'.bin');
+        final bytes=data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes);
+        total+=bytes.length;
+        if(total>_size)throw StateError('Invalid bundle size');
+        sink.add(bytes);
+        await sink.flush();
+        if(mounted)setState(()=>_progress=(total/_size).clamp(0.0,1.0).toDouble());
       }
-      await sink.flush();await sink.close();sink=null;
-      if(mounted)setState((){_progress=null;_status='Verifying model integrity…';});
-      if(!await _valid(temp))throw StateError('Model integrity check failed');
+      await sink.close();sink=null;
+      if(total!=_size||!await _valid(temp))throw StateError('Model integrity check failed');
       if(_disposed)throw StateError('Closed');
       await temp.rename(model.path);
-      if(mounted)setState((){_installed=true;_status='Model installed. Opening offline brain…';});
-    }catch(_){if(mounted)setState(()=>_status='Download interrupted or verification failed. Check storage and connection, then retry.');}
+      if(mounted)setState((){_installed=true;_status='Opening offline mode…';});
+    }catch(_){if(mounted)setState(()=>_status='Could not prepare the included model. Free storage space, then retry.');}
     finally{
       await sink?.close();
       if(await temp.exists())await temp.delete();
-      http.close(force:true);_download=null;
       if(mounted)setState((){_busy=false;_progress=null;});
     }
     if(mounted&&_installed)await _open();
@@ -153,13 +150,13 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   }
   @override
   void dispose(){
-    _disposed=true;_download?.close(force:true);unawaited(_cleanup());_composer.dispose();super.dispose();
+    _disposed=true;unawaited(_cleanup());_composer.dispose();super.dispose();
   }
   @override
   Widget build(BuildContext context){
     final theme=Theme.of(context);
     return PopScope(canPop:!_busy,child:Scaffold(
-      appBar:AppBar(title:const Text('BACY 10 · Offline'),actions:[
+      appBar:AppBar(title:const Text('Offline'),actions:[
         IconButton(tooltip:_speaking?'Mute local voice':'Enable local voice',onPressed:_busy?null:()=>setState(()=>_speaking=!_speaking),
           icon:Icon(_speaking?Icons.volume_up_outlined:Icons.volume_off_outlined)),
       ]),
@@ -168,13 +165,12 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
         if(_busy||_loading)LinearProgressIndicator(value:_progress),
         Expanded(child:!_ready?Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),
           child:Column(mainAxisSize:MainAxisSize.min,children:[
-            const SizedBox(width:220,height:220,child:BacyPresence()),
-            Text('Your private offline brain',style:theme.textTheme.headlineSmall,textAlign:TextAlign.center),
-            const SizedBox(height:12),const Text('Qwen 2.5 1.5B · approximately 1.12 GB one-time download. Local text and Kokoro speech work without a subscription or internet after installation. Cloud tools are unavailable offline.',textAlign:TextAlign.center),
+            const SizedBox(width:250,height:90,child:BacyPresence(animate:false)),
+            Text('Offline mode',style:theme.textTheme.headlineSmall,textAlign:TextAlign.center),
+            const SizedBox(height:12),const Text('The model and voice are included. No internet is needed. Switch to online mode for cloud tools.',textAlign:TextAlign.center),
             const SizedBox(height:20),
             if(!_loading)FilledButton(onPressed:_busy?null:(_installed?_open:_install),
-              child:Text(_installed?'Open offline brain':'Install offline model')),
-            if(_download!=null)TextButton(onPressed:()=>_download?.close(force:true),child:const Text('Cancel download')),
+              child:Text(_installed?'Open offline mode':'Prepare included model')),
           ]))):ListView.builder(reverse:true,padding:const EdgeInsets.all(18),
           itemCount:_messages.length+(_partial.isEmpty?0:1),itemBuilder:(ctx,i){
             if(i==0&&_partial.isNotEmpty)return Padding(padding:const EdgeInsets.all(12),child:Text(_partial));
@@ -187,7 +183,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
           })),
         if(_ready)Padding(padding:const EdgeInsets.all(12),child:Row(children:[
           Expanded(child:TextField(controller:_composer,enabled:!_busy,maxLines:4,minLines:1,
-            maxLength:1600,decoration:const InputDecoration(hintText:'Message BACY offline',counterText:''))),
+            maxLength:1600,decoration:const InputDecoration(hintText:'Ask offline',counterText:''))),
           IconButton.filled(onPressed:_busy?null:_send,tooltip:'Send offline message',icon:const Icon(Icons.arrow_upward_rounded)),
         ])),
       ])),

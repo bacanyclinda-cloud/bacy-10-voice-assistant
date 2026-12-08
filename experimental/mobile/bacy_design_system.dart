@@ -5,7 +5,7 @@ enum BacyTheme { system, softLight, warmWhite, graphite, midnight, lavender }
 
 class BacyDesign {
   static const space = 8.0;
-  static const radius = 18.0;
+  static const radius = 22.0;
   static const touch = 48.0;
   static const motion = Duration(milliseconds: 320);
   static const curve = Curves.easeOutCubic;
@@ -20,7 +20,7 @@ class BacyDesign {
       BacyTheme.lavender => const Color(0xFFF5F1FC),
       BacyTheme.graphite => const Color(0xFF222427),
       BacyTheme.midnight => const Color(0xFF08090B),
-      _ => dark ? const Color(0xFF161719) : const Color(0xFFF5F5F4),
+      _ => dark ? const Color(0xFF161719) : const Color(0xFFF5F6F8),
     };
     final surface = dark ? (mode == BacyTheme.midnight ?
       const Color(0xFF151618) : const Color(0xFF303236)) : Colors.white;
@@ -30,7 +30,7 @@ class BacyDesign {
         onSurface: dark ? const Color(0xFFF4F4F3) : const Color(0xFF222323));
     final base = ThemeData(useMaterial3: true, colorScheme: scheme,
       scaffoldBackgroundColor: background, canvasColor: background,
-      fontFamily: 'Roboto', visualDensity: VisualDensity.standard,
+      fontFamily: 'BacyInter', visualDensity: VisualDensity.standard,
       materialTapTargetSize: MaterialTapTargetSize.padded);
     return base.copyWith(
       textTheme: base.textTheme.copyWith(
@@ -42,6 +42,8 @@ class BacyDesign {
       appBarTheme: AppBarTheme(backgroundColor: background, foregroundColor: scheme.onSurface,
         surfaceTintColor: Colors.transparent, elevation: 0, centerTitle: false),
       iconTheme: IconThemeData(color: scheme.onSurface, size: 22),
+      textButtonTheme:TextButtonThemeData(style:TextButton.styleFrom(foregroundColor:scheme.onSurface,minimumSize:const Size(48,48))),
+      outlinedButtonTheme:OutlinedButtonThemeData(style:OutlinedButton.styleFrom(foregroundColor:scheme.onSurface,minimumSize:const Size(48,48),side:BorderSide(color:scheme.outlineVariant),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(16)))),
       cardTheme: CardThemeData(color: surface, elevation: 0, margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius))),
       inputDecorationTheme: InputDecorationTheme(filled: true, fillColor: surface,
@@ -68,14 +70,14 @@ class BacyAppearance {
 
 class BacyAppearanceStore {
   static const _storage = FlutterSecureStorage();
-  static final state = ValueNotifier(const BacyAppearance(BacyTheme.system, Color(0xFF676F60)));
+  static final state = ValueNotifier(const BacyAppearance(BacyTheme.system, Color(0xFF485D79)));
   static Future<void> load() async {
     try {
       final name = await _storage.read(key: 'bacy_design_theme_v1');
       final raw = await _storage.read(key: 'bacy_design_accent_v1');
       final mode = BacyTheme.values.where((m) => m.name == name).firstOrNull ?? BacyTheme.system;
       final modern = await _storage.read(key: 'bacy_design_presence_v1');
-      state.value = BacyAppearance(mode, Color(int.tryParse(raw ?? '') ?? 0xFF676F60), modernPresence: modern != 'classic');
+      state.value = BacyAppearance(mode, Color(int.tryParse(raw ?? '') ?? 0xFF485D79), modernPresence: modern != 'classic');
     } catch (_) { /* keep system defaults */ }
   }
   static Future<void> save(BacyAppearance value) async {
@@ -84,4 +86,27 @@ class BacyAppearanceStore {
     await _storage.write(key: 'bacy_design_presence_v1', value: value.modernPresence ? 'lines' : 'classic');
     state.value = value;
   }
+}
+
+class BacyWordmark extends StatelessWidget{
+  const BacyWordmark({super.key});
+  @override
+  Widget build(BuildContext context)=>Row(mainAxisSize:MainAxisSize.min,children:[
+    SizedBox(width:25,height:25,child:CustomPaint(painter:_BacyMark(Theme.of(context).colorScheme.onSurface))),
+    const SizedBox(width:8),Text('bacy',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontSize:24,fontWeight:FontWeight.w600,letterSpacing:-1.2)),
+  ]);
+}
+class _BacyMark extends CustomPainter{
+  const _BacyMark(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas,Size size){
+    canvas.save();canvas.scale(size.width/24,size.height/24);
+    final ink=Paint()..color=color..style=PaintingStyle.stroke..strokeWidth=2.4..strokeCap=StrokeCap.round;
+    canvas.drawPath(Path()..moveTo(3,16)..cubicTo(7,16,8,4,12,4)..cubicTo(16,4,17,16,21,16),ink);
+    canvas.drawPath(Path()..moveTo(3,20)..cubicTo(7,20,8,9,12,9)..cubicTo(16,9,17,20,21,20),ink);
+    canvas.restore();
+  }
+  @override
+  bool shouldRepaint(covariant _BacyMark old)=>old.color!=color;
 }
