@@ -211,6 +211,31 @@ class _BacyPluginSettingsState extends State<BacyPluginSettings> {
     catch(_){_notice('Could not remove the plugin.');}
     finally{if(mounted)setState(()=>_busy=false);}
   }
+  static const _sharedGateway = 'https://bacy10-shared-mcp.loopsecure-bacanyclinda.workers.dev/mcp';
+  Future<void> _addSharedGateway() async {
+    if (_busy || _loading) return;
+    if (_slots.contains(_sharedGateway)) {
+      _notice('BACY shared gateway is already configured.');
+      return;
+    }
+    final slot = _slots.indexOf('');
+    if (slot < 0) {
+      _notice('All three plugin slots are occupied. Remove one first.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      // No private credential is required for this public read-only endpoint.
+      await BacyProviderSettings.save(_tokenKey(slot), '');
+      await BacyProviderSettings.save(_key(slot), _sharedGateway);
+      await _load();
+      _notice('Shared gateway saved. Enable plugins and reconnect voice to use it.');
+    } catch (_) {
+      _notice('Could not save the shared gateway.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
   Future<void> _toggle(bool enabled) async {
     setState(()=>_busy=true);
     try{await BacyProviderSettings.save('mcp_enabled',enabled?'yes':'no');
@@ -237,6 +262,10 @@ class _BacyPluginSettingsState extends State<BacyPluginSettings> {
       const SizedBox(height:12),
       FilledButton.icon(onPressed:_loading||_busy||!_slots.contains('')?null:()=>_edit(_slots.indexOf('')),
         icon:const Icon(Icons.add_rounded),label:const Text('Add plugin')),
+      const SizedBox(height:12),
+      OutlinedButton.icon(onPressed:_loading||_busy||!_slots.contains('')||_slots.contains(_sharedGateway)?null:_addSharedGateway,
+        icon:const Icon(Icons.hub_outlined),label:const Text('Add BACY shared gateway')),
+      const Padding(padding:EdgeInsets.all(10),child:Text('Shared gateway currently reads public BACY build status only. Private account tools require separate authorisation.')),
       if(!_slots.contains(''))const Padding(padding:EdgeInsets.all(10),child:Text('All three existing MCP slots are occupied.')),
       const SizedBox(height:12),
       OutlinedButton.icon(onPressed:()=>bacyOpen(context,legacyPage(const BacyConnectionsCatalogScreen())),
