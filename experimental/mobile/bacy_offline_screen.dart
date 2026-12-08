@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:llama_flutter_android/llama_flutter_android.dart';
 import 'package:path_provider/path_provider.dart';
 import 'bacy_presence.dart';
+import 'bacy_long_memory.dart';
+import '../support/bacy10_memory.dart';
 import 'chatgpt_plan_voice.dart';
 
 class BacyOfflineScreen extends StatefulWidget {
@@ -19,7 +20,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
   static const _url = 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf';
   static const _digest = '6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e';
   static const _storage = FlutterSecureStorage();
-  static const _historyKey = 'bacy_offline_history_v1';
+  final _memory = BacyOfflineMemory();
   final _llama = LlamaController();
   final _voice = ChatGptPlanVoice();
   final _composer = TextEditingController();
@@ -42,9 +43,8 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       await folder.create(recursive:true);
       final model=File('${folder.path}/qwen2.5-1.5b-instruct-q4_k_m.gguf');
       final installed=await _valid(model);
-      final raw=await _storage.read(key:_historyKey);
-      final history=raw==null?<Map<String,String>>[]:
-        (jsonDecode(raw) as List).map((m)=>Map<String,String>.from(m as Map)).toList();
+      await _memory.migrate();
+      final history=await _memory.recent();
       if(!mounted)return;
       setState((){_model=model;_installed=installed;_messages.addAll(history);
         _status=installed?'Model installed. Open offline brain.':'Install the local model once using Wi-Fi.';});
@@ -83,7 +83,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       if(!await _valid(temp))throw StateError('Model integrity check failed');
       if(_disposed)throw StateError('Closed');
       await temp.rename(model.path);
-      if(mounted)setState((){_installed=true;_status='Model installed. Open offline brain.';});
+      if(mounted)setState((){_installed=true;_status='Model installed. Opening offline brain…';});
     }catch(_){if(mounted)setState(()=>_status='Download interrupted or verification failed. Check storage and connection, then retry.');}
     finally{
       await sink?.close();
@@ -91,19 +91,17 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       http.close(force:true);_download=null;
       if(mounted)setState((){_busy=false;_progress=null;});
     }
+    if(mounted&&_installed)await _open();
   }
   Future<void> _open() async {
     final model=_model;
     if(model==null||!_installed||_busy)return;
     setState((){_busy=true;_status='Loading local intelligence…';});
     try{
-      await _llama.loadModel(modelPath:model.path,threads:4,contextSize:2048,gpuLayers:0);
+      await _llama.loadModel(modelPath:model.path,threads:4,contextSize:4096,gpuLayers:0);
       if(mounted)setState((){_ready=true;_status='Offline · on your device';});
     }catch(_){if(mounted)setState(()=>_status='Could not load the model. Close other apps and retry.');}
     finally{if(mounted)setState(()=>_busy=false);}
-  }
-  Future<void> _save() async {
-    await _storage.write(key:_historyKey,value:jsonEncode(_messages));
   }
   Future<void> _send() async {
     final input=_composer.text.trim();
@@ -115,17 +113,22 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       final profile=await _storage.read(key:'bacy_design_personalisation_v1')??'';
       const base='You are BACY 10, a helpful personal AI assistant running offline. Be natural, concise and honest. You have no live internet or external tools. Do not claim to perform external actions. Protect personal information and avoid facilitating serious harm.';
       final history=<ChatMessage>[];
-      var budget=2400;
+      var budget=4000;
       for(final m in _messages.reversed){
         final content=m['content']??'';
         if(content.length>budget)break;
         history.insert(0,ChatMessage(role:m['role']??'user',content:content));
         budget-=content.length;
       }
-      final prompt=base+(profile.isEmpty?'':' Owner communication preferences: '+String.fromCharCodes(profile.runes.take(400)));
+      final recent=history.map((m)=>{'role':m.role,'content':m.content}).toList();
+      final recall=await _memory.recall(input,recent);
+      final facts=await BacyMemory.readLocal();
+      final factContext=BacyRecall.context(input,facts.entries.map((e)=>{'role':'fact','content':'${e.key}: ${e.value}'}),budget:650,limit:3);
+      final prompt=base+(profile.isEmpty?'':' Owner communication preferences: '+BacyRecall.clip(profile,500))+factContext+recall;
       final output=StringBuffer();
+      await _llama.clearContext();
       await for(final token in _llama.generateChat(messages:[ChatMessage(role:'system',content:prompt),...history],
-        template:'chatml',maxTokens:384,temperature:.65)){
+        template:'chatml',maxTokens:512,temperature:.65)){
         if(_disposed)break;
         output.write(token);
         if(mounted)setState(()=>_partial=output.toString());
@@ -134,7 +137,9 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> {
       final answer=output.toString().trim();
       if(answer.isEmpty)throw StateError('Empty local response');
       setState((){_messages.add({'role':'assistant','content':answer});_partial='';_status='Offline · on your device';});
-      try{await _save();}catch(_){if(mounted)setState(()=>_status='Response generated, but local history could not be saved.');}
+      try{await _memory.appendExchange(input,answer);
+        if(mounted&&_messages.length>100)setState(()=>_messages.removeRange(0,_messages.length-100));
+      }catch(_){if(mounted)setState(()=>_status='Response generated, but local history could not be saved.');}
       if(_speaking&&mounted){
         try{await _voice.speak(answer);}catch(_){if(mounted)setState(()=>_status='Text generated; local speech failed.');}
       }
