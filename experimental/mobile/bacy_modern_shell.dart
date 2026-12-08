@@ -277,6 +277,7 @@ class BacyThemeSettings extends StatefulWidget {
 class _BacyThemeSettingsState extends State<BacyThemeSettings> {
   late BacyTheme _mode = BacyAppearanceStore.state.value.mode;
   late Color _accent = BacyAppearanceStore.state.value.accent;
+  late bool _modernPresence = BacyAppearanceStore.state.value.modernPresence;
   bool _saving = false;
   @override
   Widget build(BuildContext context) {
@@ -297,6 +298,10 @@ class _BacyThemeSettingsState extends State<BacyThemeSettings> {
           label: Text(BacyDesign.labels[mode.index]),selected: _mode==mode,
           onSelected: (_) => setState(() => _mode=mode))).toList()),
         const SizedBox(height: 24),
+        SwitchListTile.adaptive(value: _modernPresence,
+          title: const Text('Silver voice sculpture'), subtitle: const Text('Switch off to restore the original voice visual'),
+          onChanged: (value) => setState(() => _modernPresence = value)),
+        const SizedBox(height: 12),
         const Text('Accent colour'),
         const SizedBox(height: 8),
         Wrap(spacing: 10,children: [const Color(0xFF676F60),const Color(0xFF6954A3),const Color(0xFF315C8A),
@@ -318,7 +323,7 @@ class _BacyThemeSettingsState extends State<BacyThemeSettings> {
         const SizedBox(height: 16),
         FilledButton(onPressed:_saving?null:() async {
           setState(()=>_saving=true);
-          try { await BacyAppearanceStore.save(BacyAppearance(_mode,_accent)); if(mounted) Navigator.pop(context); }
+          try { await BacyAppearanceStore.save(BacyAppearance(_mode,_accent, modernPresence: _modernPresence)); if(mounted) Navigator.pop(context); }
           catch (_) { if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Theme could not be saved.'))); }
           finally { if(mounted) setState(()=>_saving=false); }
         }, child:const Text('Apply theme')),
