@@ -19,9 +19,9 @@ void bacyOpen(BuildContext context, Widget page) {
 }
 Widget legacyPage(Widget page) => Theme(data: BacyDesign.theme(BacyTheme.midnight,
   const Color(0xFF92B5A4), Brightness.dark), child: page);
-Widget chatPage({bool newConversation = false, bool search = false}) =>
+Widget chatPage({bool newConversation = false, bool search = false, bool attach = false}) =>
   ChatGptPlanDevice().screen(instructions: _instructions,
-    newConversation: newConversation, search: search);
+    newConversation: newConversation, search: search, attach: attach);
 
 class BacyModernShell extends StatefulWidget {
   const BacyModernShell({super.key, required this.child});
@@ -83,7 +83,7 @@ class _BacyModernShellState extends State<BacyModernShell> {
                   _item(Icons.search_rounded, 'Search conversations', () => _go(chatPage(search: true))),
                   _item(Icons.extension_outlined, 'Connected applications', () => _go(const BacyPluginSettings())),
                   _item(Icons.hub_outlined, 'Memory workspace', () => _go(legacyPage(const BacyMemoryScreen()))),
-                  _item(Icons.attach_file_rounded, 'Files and documents', () => _go(chatPage())),
+                  _item(Icons.attach_file_rounded, 'Files and documents', () => _go(chatPage(attach: true))),
                   _item(Icons.history_rounded, 'Conversation history', () => _go(chatPage(search: true))),
                   _item(Icons.notifications_none_rounded, 'Notifications', () => _go(const BacyPermissionSettings())),
                   _item(Icons.settings_outlined, 'Settings', () => _go(const BacyModernSettings())),
@@ -202,7 +202,7 @@ class _BacyThemeSettingsState extends State<BacyThemeSettings> {
             Text('Good to see you.',style: preview.textTheme.headlineSmall?.copyWith(color: preview.colorScheme.onSurface)),
             const SizedBox(height: 16),
             const TextField(readOnly: true, decoration: InputDecoration(hintText: 'Ask anything')),
-            const SizedBox(height: 12), FilledButton(onPressed: () {}, child: const Text('Preview button')),
+            const SizedBox(height: 12), FilledButton(onPressed: () => ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Theme preview only. Choose Apply theme to save.'))), child: const Text('Preview button')),
           ])))),
         const SizedBox(height: 16),
         Wrap(spacing: 8,runSpacing: 8,children: BacyTheme.values.map((mode) => ChoiceChip(
