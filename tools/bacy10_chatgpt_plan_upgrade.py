@@ -147,6 +147,11 @@ def apply(root: Path) -> None:
         ("'LISTENING'", "'Listening'"),
     ):
         text = text.replace(old, new)
+    text = text.replace(
+        "style: const TextStyle(\n                    fontSize: 10,\n                    fontWeight: FontWeight.w600,\n                    letterSpacing: 2.4,\n                    color: Color(0xFFBFD2E9),",
+        "style: TextStyle(\n                    fontSize: 13,\n                    fontWeight: FontWeight.w600,\n                    letterSpacing: 0.2,\n                    color: Theme.of(context).colorScheme.onSurfaceVariant,",
+        1,
+    )
     orb.write_text("import '../chatgpt_plan/bacy_design_system.dart';\n"
                    "import '../chatgpt_plan/bacy_presence.dart';\n" + text, encoding="utf-8")
     welcome = mobile / "lib" / "screens" / "welcome_screen.dart"
