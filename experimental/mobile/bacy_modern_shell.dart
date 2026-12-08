@@ -1,4 +1,5 @@
 import 'bacy_plugin_oauth.dart';
+import 'bacy_tasks.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -88,7 +89,9 @@ class _BacyModernShellState extends State<BacyModernShell> {
                   _item(Icons.hub_outlined, 'Memory workspace', () => _go(legacyPage(const BacyMemoryScreen()))),
                   _item(Icons.attach_file_rounded, 'Files and documents', () => _go(chatPage(attach: true))),
                   _item(Icons.history_rounded, 'Conversation history', () => _go(chatPage(search: true))),
-                  _item(Icons.notifications_none_rounded, 'Notifications', () => _go(const BacyPermissionSettings())),
+                  _item(Icons.checklist_rounded, 'Tasks', () => _go(const BacyTasksScreen())),
+                  _item(Icons.repeat_rounded, 'Routines', () => _go(const BacyTasksScreen(routines:true))),
+                  _item(Icons.notifications_none_rounded, 'Due activity', () => _go(const BacyTasksScreen(activity:true))),
                   _item(Icons.settings_outlined, 'Settings', () => _go(const BacyModernSettings())),
                 ])),
                 Padding(padding: const EdgeInsets.all(8), child: ListTile(
@@ -123,7 +126,10 @@ class BacyModernSettings extends StatelessWidget {
         _row(context, Icons.extension_outlined, 'Connected applications', 'Sign in and authorize apps', const BacyAppDirectory()),
       ]),
       _section(context, 'Device and account', [
-        _row(context, Icons.notifications_none_rounded, 'Notifications', 'Android notification settings', const BacyPermissionSettings()),
+        _row(context, Icons.notifications_none_rounded, 'Due activity', 'View due tasks and routines', const BacyTasksScreen(activity:true)),
+        _row(context, Icons.checklist_rounded, 'Tasks', 'Manage private local tasks', const BacyTasksScreen()),
+        _row(context, Icons.repeat_rounded, 'Routines', 'Daily and weekly routines', const BacyTasksScreen(routines:true)),
+        _row(context, Icons.notifications_active_outlined, 'Notification permissions', 'Android notification settings', const BacyPermissionSettings()),
         _row(context, Icons.security_outlined, 'Device permissions', 'Microphone and hands-free controls', const BacyPermissionSettings()),
         _row(context, Icons.lock_outline, 'Privacy and security', 'Manage memory or account authorisation', const BacyPrivacySettings()),
         _row(context, Icons.account_circle_outlined, 'Account', 'ChatGPT sign-in and disconnect', chatPage()),
