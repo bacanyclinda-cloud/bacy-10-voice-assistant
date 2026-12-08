@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:voice_assistant/chatgpt_plan/bacy_design_system.dart';
+import 'package:voice_assistant/chatgpt_plan/bacy_long_memory.dart';
 import 'package:voice_assistant/chatgpt_plan/bacy_modern_shell.dart';
 
 void main() {
@@ -67,5 +68,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(BacyAppearanceStore.state.value.mode,BacyTheme.system);
     expect(tester.takeException(),isNull);
+  });
+
+  test('recall ranks relevant old records and excludes secrets and recent duplicates', () {
+    const history = [
+      {'role':'user','content':'My garden has a lemon tree.'},
+      {'role':'user','content':'My project uses Cloudflare Workers.'},
+      {'role':'assistant','content':'Cloudflare can run edge functions.'},
+      {'role':'user','content':'My Cloudflare password is example-secret.'},
+    ];
+    final result=BacyRecall.context('What did I say about Cloudflare Workers?',history,
+      recent:[history[2]]);
+    expect(result,contains('My project uses Cloudflare Workers.'));
+    expect(result,isNot(contains('lemon tree')));
+    expect(result,isNot(contains('example-secret')));
+    expect(result,isNot(contains('edge functions')));
+  });
+  test('offline encrypted pages keep old exchanges outside the visible history', () async {
+    final memory=BacyOfflineMemory();
+    await memory.migrate();
+    await memory.appendExchange('The observatory project is called Northstar.','Noted.');
+    for(var i=0;i<52;i++){
+      await memory.appendExchange('Daily record $i','Recorded $i.');
+    }
+    final recent=await memory.recent(limit:10);
+    expect(recent.length,10);
+    expect(recent.any((m)=>m['content']!.contains('Northstar')),isFalse);
+    final recall=await memory.recall('What was the observatory project called?',recent);
+    expect(recall,contains('Northstar'));
   });
 }
