@@ -1,0 +1,47 @@
+name: Recover BACY Orbit 4.0.2 APK without rebuilding
+on:
+  push:
+    branches: [work/bacy-orbit-surface]
+    paths: ['.github/workflows/bacy10-orbit-direct-apk.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  recover-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download and check original GitHub artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16193790159" > original.json
+          jq -e '
+            .name == "BACY-ORBIT-4.0.2-ANDROID" and
+            .expired == false and
+            .workflow_run.id == 48111635802 and
+            .workflow_run.head_sha == "4ef7a5d8d6633d23ed66e76ef7a2b4ffb124d3bb" and
+            .digest == "sha256:238e682cb021fdd10b3aa705dafbfdeff910cf5c2fcfe20d4b32577e24b95868"
+          ' original.json
+          curl --fail --silent --show-error --location --retry 3 --max-time 700 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --output original.zip \
+            "https://api.github.com/repos/$GH_REPO/actions/artifacts/16193790159/zip"
+          echo '238e682cb021fdd10b3aa705dafbfdeff910cf5c2fcfe20d4b32577e24b95868  original.zip' | sha256sum -c -
+          test "$(unzip -Z1 original.zip)" = app-release.apk
+          unzip -p original.zip app-release.apk > BACY-Orbit-4.0.2.apk
+          unzip -tq BACY-Orbit-4.0.2.apk
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          test -n "$signer"
+          "$signer" verify BACY-Orbit-4.0.2.apk
+          sha256sum BACY-Orbit-4.0.2.apk
+      - name: Upload verified APK with no ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          path: BACY-Orbit-4.0.2.apk
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
