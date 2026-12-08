@@ -193,6 +193,16 @@ class _BacyAppDirectoryState extends State<BacyAppDirectory> {
           subtitle:Text(app.description+(!app.loginSupported?' · Setup required':_saved?' · Authorisation saved':' · Browser sign-in')),
           trailing:app.loginSupported?TextButton(onPressed:_busy||_loading?null:(_saved?_disconnect:_connect),child:Text(_saved?'Disconnect':'Connect')):
           const Text('Not ready')),
+      if(_saved)ListTile(leading:const Icon(Icons.verified_user_outlined),
+        title:const Text('Verify Supabase tools'),subtitle:const Text('Check live availability of documentation search'),
+        onTap:_busy?null:()async{
+          setState(()=>_busy=true);
+          try{
+            final tools=await _login.verifyTools();
+            _notice(tools.isEmpty?'Connected server did not expose the expected documentation tool.':'Provider verified: '+tools.join(', '));
+          }catch(_){_notice('Tool access could not be verified. Reconnect if authorisation has expired.');}
+          finally{if(mounted)setState(()=>_busy=false);}
+        }),
       const SizedBox(height:20),
       ExpansionTile(title:const Text('Advanced connections'),children:[
         ListTile(title:const Text('Manage existing developer connections'),
