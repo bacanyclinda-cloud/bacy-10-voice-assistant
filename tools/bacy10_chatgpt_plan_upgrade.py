@@ -14,7 +14,7 @@ def apply(root: Path) -> None:
         "chatgpt_model_policy.dart", "chatgpt_plan_login.dart",
         "chatgpt_plan_screen.dart", "chatgpt_oidc_validation.dart",
         "chatgpt_plan_device.dart", "chatgpt_plan_voice.dart",
-        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_long_memory.dart",
+        "bacy_design_system.dart", "bacy_modern_shell.dart", "bacy_presence.dart", "bacy_offline_screen.dart", "bacy_long_memory.dart", "bacy_plugin_oauth.dart",
     )
     target.mkdir(parents=True, exist_ok=True)
     for filename in files:
