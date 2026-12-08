@@ -64,6 +64,7 @@ class ChatGptPlanClient {
     required String model,
     required List<Map<String, String>> history,
     required String instructions,
+    List<Map<String,String>> attachments=const [],
     void Function(String)? onDelta,
   }) async {
     if (model.trim().isEmpty || history.isEmpty ||
@@ -77,9 +78,13 @@ class ChatGptPlanClient {
       final response = await _request(client, 'POST', '/v1/responses', body: {
         'model': model,
         'instructions': instructions,
-        'input': history.map((item) => {
-          'role': item['role']!, 'content': item['content']!,
-        }).toList(),
+        'input': [for(var i=0;i<history.length;i++)
+          if(i==history.length-1&&attachments.isNotEmpty)
+            {'role':'user','content':[
+              {'type':'input_text','text':history[i]['content']!},...attachments
+            ]}
+          else {'role':history[i]['role']!,'content':history[i]['content']!}
+        ],
         'store': false,
         'stream': true,
       });
