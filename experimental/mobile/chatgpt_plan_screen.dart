@@ -8,12 +8,15 @@ import 'chatgpt_model_policy.dart';
 class ChatGptPlanScreen extends StatefulWidget {
   const ChatGptPlanScreen({super.key, required this.authorize,
     required this.disconnect, required this.loadHistory,
-    required this.saveHistory, required this.instructions});
+    required this.saveHistory, required this.instructions,
+    required this.memoryContext, required this.syncTurn});
   final Future<Map<String, dynamic>> Function() authorize;
   final Future<void> Function() disconnect;
   final Future<List<Map<String, String>>> Function() loadHistory;
   final Future<void> Function(List<Map<String, String>>) saveHistory;
   final String instructions;
+  final Future<String> Function(String) memoryContext;
+  final Future<void> Function(String,String) syncTurn;
   @override
   State<ChatGptPlanScreen> createState() => _ChatGptPlanScreenState();
 }
@@ -27,6 +30,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
   String _partial = '';
   String? _error;
   bool _busy = false;
+  bool _useMemory = false;
 
   @override
   void dispose() {
@@ -70,9 +74,10 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
     final pending = [..._history, {'role': 'user', 'content': message}];
     setState(() { _busy = true; _partial = ''; _error = null; });
     try {
+      final context = _useMemory ? await widget.memoryContext(message) : '';
       final answer = await client.respond(
         model: model, history: ChatGptModelPolicy.recentContext(pending),
-        instructions: widget.instructions,
+        instructions: widget.instructions + context,
         onDelta: (delta) {
           if (mounted) setState(() => _partial += delta);
         },
@@ -83,6 +88,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
       setState(() { _history = complete; _partial = ''; _composer.clear(); });
       try {
         await widget.saveHistory(complete);
+        if (_useMemory) await widget.syncTurn(message, answer);
       } catch (_) {
         if (mounted) setState(() => _error =
           'Response received, but saving conversation history failed.');
@@ -101,7 +107,7 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
     if (_busy) return;
     setState(() {
       _busy = true; _client = null; _models = []; _model = null;
-      _history = []; _partial = ''; _error = null; _composer.clear();
+      _history = []; _partial = ''; _error = null; _composer.clear(); _useMemory = false;
     });
     try { await widget.disconnect(); }
     catch (_) {
@@ -137,6 +143,12 @@ class _ChatGptPlanScreenState extends State<ChatGptPlanScreen> {
               value: m['slug'], child: Text(m['display_name'] ?? m['slug']!),
             )).toList(),
           )),
+        if (connected) SwitchListTile.adaptive(
+          title: const Text('Use existing BACY memory'),
+          subtitle: const Text('Send relevant saved facts to OpenAI and sync new turns to BACY cloud memory.'),
+          value: _useMemory,
+          onChanged: _busy ? null : (value) => setState(() => _useMemory = value),
+        ),
         if (_error != null) Padding(padding: const EdgeInsets.all(12),
           child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
         Expanded(child: ListView(
