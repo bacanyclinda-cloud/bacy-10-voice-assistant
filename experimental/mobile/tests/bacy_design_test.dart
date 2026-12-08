@@ -1,0 +1,71 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:voice_assistant/chatgpt_plan/bacy_design_system.dart';
+import 'package:voice_assistant/chatgpt_plan/bacy_modern_shell.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    BacyAppearanceStore.state.value = const BacyAppearance(BacyTheme.system, Color(0xFF676F60));
+  });
+
+  test('all theme variants produce readable on-surface text and accessible controls', () {
+    for (final mode in BacyTheme.values) {
+      for (final system in Brightness.values) {
+        final theme=BacyDesign.theme(mode,const Color(0xFF6954A3),system);
+        final background=theme.colorScheme.surface.computeLuminance();
+        final foreground=theme.colorScheme.onSurface.computeLuminance();
+        final ratio=(background>foreground?(background+.05)/(foreground+.05):(foreground+.05)/(background+.05));
+        expect(ratio,greaterThanOrEqualTo(4.5),reason:mode.name);
+        expect(theme.materialTapTargetSize,MaterialTapTargetSize.padded);
+        expect(theme.useMaterial3,isTrue);
+      }
+    }
+  });
+  test('appearance choice persists in encrypted storage adapter',() async {
+    const value=BacyAppearance(BacyTheme.lavender,Color(0xFF315C8A));
+    await BacyAppearanceStore.save(value);
+    BacyAppearanceStore.state.value=const BacyAppearance(BacyTheme.system,Colors.black);
+    await BacyAppearanceStore.load();
+    expect(BacyAppearanceStore.state.value.mode,BacyTheme.lavender);
+    expect(BacyAppearanceStore.state.value.accent,value.accent);
+  });
+  testWidgets('navigation opens and retains the mounted original content', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme:BacyDesign.theme(BacyTheme.warmWhite,const Color(0xFF676F60),Brightness.light),
+      home:const BacyModernShell(child:Text('Original voice surface')),
+    ));
+    expect(find.text('Original voice surface'),findsOneWidget);
+    await tester.tap(find.byTooltip('Open navigation'));
+    await tester.pumpAndSettle();
+    expect(find.text('New conversation'),findsOneWidget);
+    expect(find.text('Connected applications'),findsOneWidget);
+    expect(find.text('Files and documents'),findsOneWidget);
+    expect(find.text('Your profile'),findsOneWidget);
+    await tester.tap(find.byTooltip('Close navigation'));
+    await tester.pumpAndSettle();
+    expect(find.text('Original voice surface'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('plugin settings use the actual stored three-slot configuration', (tester) async {
+    await tester.pumpWidget(MaterialApp(home:const BacyPluginSettings()));
+    await tester.pumpAndSettle();
+    expect(find.text('No MCP servers configured'),findsOneWidget);
+    await tester.ensureVisible(find.text('Add plugin'));
+    await tester.tap(find.text('Add plugin'));
+    await tester.pumpAndSettle();
+    expect(find.text('HTTPS MCP endpoint'),findsOneWidget);
+    expect(find.text('Save plugin'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('theme selection and preview are separate from applying changes', (tester) async {
+    await tester.pumpWidget(MaterialApp(home:const BacyThemeSettings()));
+    await tester.ensureVisible(find.text('Lavender'));
+    await tester.tap(find.text('Lavender'));
+    await tester.pumpAndSettle();
+    expect(BacyAppearanceStore.state.value.mode,BacyTheme.system);
+    expect(tester.takeException(),isNull);
+  });
+}
