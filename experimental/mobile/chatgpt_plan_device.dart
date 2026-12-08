@@ -156,8 +156,44 @@ class ChatGptPlanDevice {
     }
   }
 
-  Widget screen({required String instructions}) => ChatGptPlanScreen(
+  Future<List<List<Map<String,String>>>> loadArchives() async {
+    final key = _historyKey;
+    if (key == null) throw StateError('Account is not authorized.');
+    final raw = await _storage.read(key: key + '_archives');
+    if (raw == null) return [];
+    return (jsonDecode(raw) as List).map((conversation) =>
+      (conversation as List).map((m) => Map<String,String>.from(m as Map)).toList()).toList();
+  }
+
+  Future<void> archiveHistory(List<Map<String,String>> current) async {
+    if (current.isEmpty) return;
+    final key = _historyKey;
+    if (key == null) throw StateError('Account is not authorized.');
+    final archives = await loadArchives();
+    final encoded = jsonEncode(current);
+    if (!archives.any((conversation) => jsonEncode(conversation) == encoded)) {
+      archives.insert(0, current);
+      await _storage.write(key: key + '_archives', value: jsonEncode(archives));
+    }
+  }
+
+  Future<String> personalisedInstructions() async {
+    // Explicit profile preferences stored on this phone, not remote account memory.
+    final raw = await _storage.read(key: 'bacy_design_personalisation_v1');
+    if (raw == null) return '';
+    final profile = Map<String,String>.from(jsonDecode(raw) as Map);
+    final values = <String,String>{};
+    for (final key in ['name','address','style','personality','length','preferences']) {
+      final value = profile[key];
+      if (value != null && !BacyCloudMemory.containsSecret(value)) values[key] = value;
+    }
+    return values.isEmpty ? '' : '\nOwner communication preferences: ' + jsonEncode(values);
+  }
+
+  Widget screen({required String instructions, bool newConversation = false, bool search = false, bool attach = false}) => ChatGptPlanScreen(
     authorize: authorize, disconnect: disconnect, loadHistory: loadHistory,
     saveHistory: saveHistory, instructions: instructions,
-    memoryContext: memoryContext, syncTurn: syncTurn);
+    memoryContext: memoryContext, syncTurn: syncTurn,
+    loadArchives: loadArchives, archiveHistory: archiveHistory, personalisedInstructions: personalisedInstructions,
+    startNew: newConversation, startSearch: search, startAttach: attach);
 }
