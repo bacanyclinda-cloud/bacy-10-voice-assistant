@@ -598,6 +598,99 @@ Gemini Live is configured with GOOGLE_API_KEY, not with the leaked OpenAI key.
     )
 
 
+def apply_v4_plus_reliability(root: Path) -> None:
+    """Extend existing settings and verify actions; preserve V4 visual layout."""
+    provider = root / "mobile/lib/support/bacy10_provider_settings.dart"
+    settings = root / "mobile/lib/screens/bacy10_provider_settings_screen.dart"
+    agent = root / "agent/src/agent.py"
+    replace_once(provider,
+        "      'gemini_api_key': googleEnabled ? await read('gemini_api_key') : '',",
+        "      'gemini_api_key': googleEnabled ? await read('gemini_api_key') : '',\n"
+        "      'gemini_backup_api_key': googleEnabled ? await read('gemini_backup_api_key') : '',")
+    replace_once(settings, "  final gemini = TextEditingController();",
+        "  final gemini = TextEditingController();\n  final backupGemini = TextEditingController();")
+    replace_once(settings, "  bool busy = false;",
+        "  bool busy = false;\n  bool backupGeminiSaved = false;")
+    replace_once(settings, "      if (!mounted) return;\n      setState(() {",
+        "      final backupSaved = (await BacyProviderSettings.read('gemini_backup_api_key')).isNotEmpty;\n"
+        "      if (!mounted) return;\n      setState(() {\n        backupGeminiSaved = backupSaved;")
+    replace_once(settings, "    super.dispose();",
+        "    backupGemini.dispose();\n    super.dispose();")
+    replace_once(settings, "      if(gemini.text.trim().isNotEmpty) await BacyProviderSettings.save('gemini_api_key',gemini.text);",
+        "      if(gemini.text.trim().isNotEmpty) await BacyProviderSettings.save('gemini_api_key',gemini.text);\n"
+        "      if(backupGemini.text.trim().isNotEmpty) await BacyProviderSettings.save('gemini_backup_api_key',backupGemini.text);\n"
+        "      backupGemini.clear();")
+    replace_once(settings, "        _field('Gemini API key',gemini,secret:true),",
+        """        _field('Gemini API key',gemini,secret:true),
+        _field('Backup Gemini API key',backupGemini,secret:true,hint:backupGeminiSaved?'Saved (hidden)':'Optional'),
+        _note('Optional authorized backup project. Used at connection if the primary credential is rejected or rate-limited during the provider check. This does not guarantee live model quota availability.'),
+        TextButton(onPressed:busy?null:()=>_clear('gemini_backup_api_key'),child:const Text('Remove backup key')),""")
+    helper = root / "agent/src/provider_preflight.py"
+    helper.write_text('''"""Check owner-supplied credentials without exposing secrets."""
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+
+def status(key):
+    try:
+        request = Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+                          headers={"x-goog-api-key": key})
+        with urlopen(request, timeout=2.0) as response:
+            return response.status
+    except HTTPError as exc:
+        return exc.code
+    except (URLError, OSError, ValueError):
+        return None
+
+def choose_key(primary, backup, check=status):
+    def valid(value):
+        return isinstance(value, str) and 8 < len(value) < 400
+    if not valid(backup):
+        return primary if valid(primary) else None
+    if not valid(primary):
+        return backup if check(backup) == 200 else None
+    if primary == backup:
+        return primary
+    if check(primary) in (401, 403, 429) and check(backup) == 200:
+        return backup
+    return primary
+''', encoding="utf-8")
+    replace_once(agent, "    owner_gemini=owner_providers.get('gemini_api_key')",
+        """    from provider_preflight import choose_key
+    owner_gemini=await asyncio.to_thread(
+        choose_key, owner_providers.get('gemini_api_key'),
+        owner_providers.get('gemini_backup_api_key'))""")
+    native = root / "mobile/android/app/src/main/kotlin/com/livekit/example/VoiceAssistant/MainActivity.kt"
+    replace_once(native, '                                        "Set media volume to " + percent.toString() + " percent."',
+        '''                                        val actual = mgr.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+                                        val actualPercent = if (max > 0) (100.0 * actual / max).toInt() else 0
+                                        "Android reports media volume at " + actualPercent.toString() + " percent."''')
+    for relative in ("agent/src/agent.py", "agent/src/prompts.py"):
+        p = root / relative
+        replace_once(p, "# BACY-10 owner instruction and personality recovery",
+            "# BACY-10 owner instruction and personality recovery\n"
+            "- For deep research, use the available web and browser tools to inspect multiple independent sources, "
+            "prefer primary documents, compare publication dates and conflicting evidence, cite source links, "
+            "and distinguish verified facts from estimates. Do not claim research was performed without tool results.\n"
+            "- For phone control, verify the tool result; distinguish opening a settings screen or draft from completing "
+            "the final action. Do not repeat calls, messages, or destructive actions automatically after an uncertain result.")
+    (root / "agent/tests/test_provider_preflight.py").write_text('''from provider_preflight import choose_key
+P = "primary-test-key"
+B = "backup-test-key"
+
+def test_backup_on_explicit_rejection():
+    assert choose_key(P, B, lambda k: 429 if k == P else 200) == B
+
+def test_primary_preferred():
+    assert choose_key(P, B, lambda k: 200) == P
+
+def test_no_switch_on_network_failure():
+    assert choose_key(P, B, lambda k: None) == P
+
+def test_no_switch_to_invalid_backup():
+    assert choose_key(P, B, lambda k: 403) == P
+''', encoding="utf-8")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=Path("build/BACY10-LIVEKIT-FULL-SOURCE"))
@@ -644,6 +737,7 @@ def main() -> None:
     apply_owner_instruction_recovery(output)
     # Add the existing read-only Gmail bridge without embedding owner contact details.
     apply_gmail_tools(output)
+    apply_v4_plus_reliability(output)
     # V4 package identity: do not ship an APK still labelled as V3.8.
     pubspec = output / "mobile" / "pubspec.yaml"
     pubspec_text = pubspec.read_text(encoding="utf-8")
