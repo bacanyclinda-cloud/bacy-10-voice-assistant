@@ -15,7 +15,28 @@ def apply(root:Path):
     new='                model="gemini-3.8-live",\n                api_version="v1beta",  # real plugin WebSocket verified; avoids HTTP 404\n                voice="Enceladus",'
     if src.count(old)!=1:
         raise RuntimeError(f"Unexpected Gemini Live constructor: {src.count(old)}")
-    agent.write_text(src.replace(old,new,1),encoding="utf-8")
+    src=src.replace(old,new,1)
+    # Preserve native audio and existing voice options. Hints are separate from
+    # output voice language. Older SDK versions may not expose language_codes.
+    anchor='                api_version="v1beta",  # real plugin WebSocket verified; avoids HTTP 404\n'
+    if src.count(anchor)!=1:
+        raise RuntimeError("Unexpected Gemini realtime voice configuration")
+    if 'realtime_input_config=' in src or 'input_audio_transcription=' in src:
+        raise RuntimeError("Existing audio configuration requires explicit reconciliation")
+    src=src.replace(anchor,anchor+"""                input_audio_transcription=genai_types.AudioTranscriptionConfig(
+                    **({"language_codes": ["en-ZA", "en-GB", "en-US"]}
+                       if "language_codes" in genai_types.AudioTranscriptionConfig.model_fields else {})
+                ),
+                realtime_input_config=genai_types.RealtimeInputConfig(
+                    automatic_activity_detection=genai_types.AutomaticActivityDetection(
+                        start_of_speech_sensitivity=genai_types.StartSensitivity.START_SENSITIVITY_LOW,
+                        end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_LOW,
+                        prefix_padding_ms=300,
+                        silence_duration_ms=950,
+                    )
+                ),
+""",1)
+    agent.write_text(src,encoding="utf-8")
     tests=root/"agent/tests/test_v39_live_websocket.py"
     tests.write_text(
         """from pathlib import Path
@@ -27,6 +48,11 @@ def test_live_api_version_is_pinned_to_working_endpoint():
     assert agent.count('api_version="v1beta"') == 1
     assert 'voice="Enceladus"' in agent
     assert 'language="en-GB"' in agent
+    assert 'input_audio_transcription=genai_types.AudioTranscriptionConfig(' in agent
+    assert '"language_codes": ["en-ZA", "en-GB", "en-US"]' in agent
+    assert 'START_SENSITIVITY_LOW' in agent
+    assert 'END_SENSITIVITY_LOW' in agent
+    assert 'silence_duration_ms=950' in agent
     assert 'mcp.MCPToolset' in agent
 def test_existing_owner_data_untouched():
     assert (ROOT/'mobile/lib/support/bacy10_cloud_memory.dart').is_file()
