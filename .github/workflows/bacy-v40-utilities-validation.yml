@@ -1,4 +1,4 @@
-name: Verify V4.0 document tools (no deployment)
+name: Build BACY-10 V4 Plus preview (no deployment)
 on:
   push:
     branches: [work/bacy-v40-utilities]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,12 +28,51 @@ jobs:
         run: |
           python tools/bacy10_build_livekit_package.py --output source
           python tools/bacy10_v40_utility_backport.py source/mobile
+          python tools/bacy10_v40_plus_preview.py source/mobile
       - name: Test document tools
         working-directory: source/mobile
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings lib/screens/bacy_office_export.dart lib/support/bacy_exports.dart test/bacy_v40_export_test.dart
           flutter test test/bacy_v40_export_test.dart
-      - name: Compile the existing Android app (validation only)
+      - name: Build the installable V4 Plus preview
         working-directory: source/mobile
-        run: flutter build apk --debug --target-platform android-arm64
+        run: flutter build apk --release --target-platform android-arm64,android-x64
+      - name: Verify the exact APK package, version, ABI, and signature
+        run: |
+          set -euo pipefail
+          apk=source/mobile/build/app/outputs/flutter-apk/app-release.apk
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          "${signer%/*}/aapt" dump badging "$apk" > /tmp/v4-plus-badging
+          grep -F "package: name='za.co.bacy10.personalassistant.v4plus' versionCode='45' versionName='4.0.1'" /tmp/v4-plus-badging
+          grep -F "'arm64-v8a'" /tmp/v4-plus-badging
+          grep -F "'x86_64'" /tmp/v4-plus-badging
+          "$signer" verify --verbose "$apk"
+          unzip -tq "$apk"
+          cp "$apk" BACY-10-V4-Plus.apk
+          sha256sum BACY-10-V4-Plus.apk
+      - name: Enable Android emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and start the exact APK on Android 16
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb install --no-streaming BACY-10-V4-Plus.apk
+            adb shell pm path za.co.bacy10.personalassistant.v4plus
+            adb shell monkey -p za.co.bacy10.personalassistant.v4plus -c android.intent.category.LAUNCHER 1
+            sleep 8
+            adb shell pidof za.co.bacy10.personalassistant.v4plus
+      - uses: actions/upload-artifact@v7
+        with:
+          path: BACY-10-V4-Plus.apk
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
