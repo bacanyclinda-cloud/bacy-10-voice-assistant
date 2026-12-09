@@ -1,0 +1,113 @@
+name: BACY-10 V4 Plus voice agent update
+on:
+  push:
+    branches: [work/bacy-v40-utilities]
+    paths:
+      - .github/workflows/bacy10-v4-plus-agent-update.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bacy10-v4-plus-production-agent
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - name: Generate exact V4 agent source
+        run: python tools/bacy10_build_livekit_package.py --output source
+      - name: Resolve and validate dependencies
+        working-directory: source/agent
+        run: |
+          uv lock --python 3.12
+          uv sync --python 3.12 --locked
+          uv run python -m compileall -q src
+          uv run pytest -q tests/test_owner_instruction_recovery.py
+      - name: Verify realtime speech settings with actual SDK
+        working-directory: source/agent
+        run: |
+          uv run python - <<'PY'
+          from livekit.plugins import google
+          from google.genai import types as genai_types
+          model=google.beta.realtime.RealtimeModel(
+              model="gemini-3.8-live",
+              api_version="v1beta",
+              voice="Enceladus",
+              language="en-GB",
+              api_key="placeholder-constructor-only",
+              input_audio_transcription=genai_types.AudioTranscriptionConfig(
+                  **({"language_codes":["en-ZA","en-GB","en-US"]}
+                     if "language_codes" in genai_types.AudioTranscriptionConfig.model_fields else {})
+              ),
+              realtime_input_config=genai_types.RealtimeInputConfig(
+                  automatic_activity_detection=genai_types.AutomaticActivityDetection(
+                      start_of_speech_sensitivity=genai_types.StartSensitivity.START_SENSITIVITY_LOW,
+                      end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_LOW,
+                      prefix_padding_ms=300,
+                      silence_duration_ms=950,
+                  )
+              ),
+          )
+          assert model is not None
+          PY
+  deploy:
+    if: github.ref == 'refs/heads/work/bacy-v40-utilities'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: livekit-production
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - run: python tools/bacy10_build_livekit_package.py --output source
+      - working-directory: source/agent
+        run: uv lock --python 3.12
+      - name: Install official LiveKit CLI
+        run: curl -fsSL https://get.livekit.io/cli | bash
+      - name: Resolve and update only the existing BACY-10 agent
+        working-directory: source/agent
+        env:
+          LIVEKIT_URL: wss://vgf-bg4iwvpa.livekit.cloud
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          BACY10_AGENT_KEY: ${{ secrets.BACY10_AGENT_KEY }}
+          BACY10_APP_URL: https://bacy-orbit-voice-companion.lovable.app
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$LIVEKIT_API_KEY"
+          test -n "$LIVEKIT_API_SECRET"
+          test -n "$GOOGLE_API_KEY"
+          test "${#BACY10_AGENT_KEY}" -ge 32
+          lk project add --url "$LIVEKIT_URL" --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy10
+          lk agent list --json > "$RUNNER_TEMP/bacy10-agents.json"
+          AGENT_ID="$(python - "$RUNNER_TEMP/bacy10-agents.json" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1],encoding="utf-8"))
+          agents=data.get("agents",[]) if isinstance(data,dict) else data
+          matches=[a for a in agents if str(a.get("agentName","")).strip().lower()=="bacy-10"]
+          if len(matches)!=1 or not matches[0].get("agentId"):
+              raise SystemExit("Expected exactly one existing BACY-10 agent; no agent will be created or replaced.")
+          print(matches[0]["agentId"])
+          PY
+          )"
+          lk agent status --id "$AGENT_ID" --json > "$RUNNER_TEMP/bacy10-status-before.json"
+          SECRET_FILE="$RUNNER_TEMP/bacy10-v4-secrets.env"
+          trap 'rm -f "$SECRET_FILE"' EXIT
+          printf 'GOOGLE_API_KEY=%s\nBACY10_AGENT_KEY=%s\nBACY10_APP_URL=%s\n' "$GOOGLE_API_KEY" "$BACY10_AGENT_KEY" "$BACY10_APP_URL" > "$SECRET_FILE"
+          lk agent deploy --id "$AGENT_ID" --secrets-file "$SECRET_FILE"
+          lk agent status --id "$AGENT_ID" --json
