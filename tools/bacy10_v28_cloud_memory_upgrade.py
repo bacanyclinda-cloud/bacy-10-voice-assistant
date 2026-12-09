@@ -372,6 +372,16 @@ def apply(root: Path) -> None:
         content=content.strip()
         if not content:
             return
+        # Reject explicit ASR noise annotations and punctuation-only turns.
+        # Do not filter ordinary short words, names, slang or other languages.
+        if role == "user":
+            import re
+            meaningful = re.sub(
+                r"[\\[<(]\\s*(?:inaudible|unintelligible|silence|music|background noise|noise|cough(?:ing)?)\\s*[\\])>]",
+                "", content, flags=re.IGNORECASE,
+            )
+            if not any(ch.isalnum() for ch in meaningful):
+                return
         async def store():
             await phone_memory({
                 "action":"append_turn",
