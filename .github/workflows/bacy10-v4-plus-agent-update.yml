@@ -35,7 +35,7 @@ jobs:
           uv lock --python 3.12
           uv sync --python 3.12 --locked
           uv run python -m compileall -q src
-          PYTHONPATH=src uv run pytest -q tests/test_owner_instruction_recovery.py tests/test_provider_preflight.py tests/test_provider_fallback.py
+          PYTHONPATH=src uv run pytest -q tests/test_owner_instruction_recovery.py tests/test_provider_preflight.py tests/test_provider_fallback.py tests/test_v39_live_websocket.py::test_live_api_version_is_pinned_to_working_endpoint
       - name: Verify realtime speech settings with actual SDK
         working-directory: source/agent
         run: |
@@ -49,19 +49,20 @@ jobs:
               language="en-GB",
               api_key="placeholder-constructor-only",
               input_audio_transcription=genai_types.AudioTranscriptionConfig(
-                  **({"language_codes":["en-ZA","en-GB","en-US"]}
+                  **({"language_codes":["en-ZA"]}
                      if "language_codes" in genai_types.AudioTranscriptionConfig.model_fields else {})
               ),
               realtime_input_config=genai_types.RealtimeInputConfig(
                   automatic_activity_detection=genai_types.AutomaticActivityDetection(
                       start_of_speech_sensitivity=genai_types.StartSensitivity.START_SENSITIVITY_LOW,
                       end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_LOW,
-                      prefix_padding_ms=300,
-                      silence_duration_ms=950,
+                      prefix_padding_ms=500,
+                      silence_duration_ms=1250,
                   )
               ),
           )
           assert model is not None
+          print("English input hint supported by SDK:", "language_codes" in genai_types.AudioTranscriptionConfig.model_fields)
           from livekit.agents import llm
           import sys
           sys.path.insert(0, "src")
