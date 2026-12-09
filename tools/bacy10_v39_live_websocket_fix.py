@@ -24,18 +24,31 @@ def apply(root:Path):
     if 'realtime_input_config=' in src or 'input_audio_transcription=' in src:
         raise RuntimeError("Existing audio configuration requires explicit reconciliation")
     src=src.replace(anchor,anchor+"""                input_audio_transcription=genai_types.AudioTranscriptionConfig(
-                    **({"language_codes": ["en-ZA", "en-GB", "en-US"]}
+                    **({"language_codes": ["en-ZA"]}
                        if "language_codes" in genai_types.AudioTranscriptionConfig.model_fields else {})
                 ),
                 realtime_input_config=genai_types.RealtimeInputConfig(
                     automatic_activity_detection=genai_types.AutomaticActivityDetection(
                         start_of_speech_sensitivity=genai_types.StartSensitivity.START_SENSITIVITY_LOW,
                         end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_LOW,
-                        prefix_padding_ms=300,
-                        silence_duration_ms=950,
+                        prefix_padding_ms=500,
+                        silence_duration_ms=1250,
                     )
                 ),
 """,1)
+    # Emit configuration capability only; never log credentials or private audio.
+    # A language hint is not an enforced language lock. Report SDK support
+    # explicitly rather than silently falling back to automatic detection.
+    config_marker = '                input_audio_transcription=genai_types.AudioTranscriptionConfig('
+    if src.count(config_marker) != 1:
+        raise RuntimeError("Unexpected audio transcription configuration")
+    import_marker = 'from google.genai import types as genai_types'
+    if src.count(import_marker) != 1:
+        raise RuntimeError("Unexpected Google SDK import")
+    src = src.replace(import_marker, import_marker + '\nimport logging as bacy_speech_logging\n'
+        'bacy_speech_logging.getLogger("bacy10.speech").warning('
+        '"Speech recognition: English en-ZA hint supported=%s; end silence=1250ms; prefix=500ms", '
+        '"language_codes" in genai_types.AudioTranscriptionConfig.model_fields)')
     agent.write_text(src,encoding="utf-8")
     tests=root/"agent/tests/test_v39_live_websocket.py"
     tests.write_text(
@@ -49,10 +62,10 @@ def test_live_api_version_is_pinned_to_working_endpoint():
     assert 'voice="Enceladus"' in agent
     assert 'language="en-GB"' in agent
     assert 'input_audio_transcription=genai_types.AudioTranscriptionConfig(' in agent
-    assert '"language_codes": ["en-ZA", "en-GB", "en-US"]' in agent
+    assert '"language_codes": ["en-ZA"]' in agent
     assert 'START_SENSITIVITY_LOW' in agent
     assert 'END_SENSITIVITY_LOW' in agent
-    assert 'silence_duration_ms=950' in agent
+    assert 'silence_duration_ms=1250' in agent
     assert 'mcp.MCPToolset' in agent
 def test_existing_owner_data_untouched():
     assert (ROOT/'mobile/lib/support/bacy10_cloud_memory.dart').is_file()
