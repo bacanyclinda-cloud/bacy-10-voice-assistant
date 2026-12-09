@@ -387,23 +387,33 @@ def apply(root:Path)->None:
         import asyncio as _asyncio
         # Wait briefly for the owner phone to appear; provider keys are never
         # printed, written to logs or placed in agent instructions.
-        for _ in range(20):
+        # The phone may join before its RPC handler is registered.
+        # Bound the entire handshake, not each retry independently.
+        loop = _asyncio.get_running_loop()
+        deadline = loop.time() + 5.0
+        while loop.time() < deadline:
             participants=list(ctx.room.remote_participants.values())
             if participants:
+                remaining=deadline-loop.time()
+                if remaining <= 0:
+                    break
                 try:
-                    payload=await ctx.room.local_participant.perform_rpc(
-                        destination_identity=participants[0].identity,
-                        method='bacy10.providers',
-                        payload=_json.dumps({'action':'session_config'}),
-                        response_timeout=3.0,
+                    timeout=min(1.25,remaining)
+                    payload=await _asyncio.wait_for(
+                        ctx.room.local_participant.perform_rpc(
+                            destination_identity=participants[0].identity,
+                            method='bacy10.providers',
+                            payload=_json.dumps({'action':'session_config'}),
+                            response_timeout=timeout,
+                        ),
+                        timeout=timeout,
                     )
                     config=_json.loads(payload)
                     if isinstance(config,dict) and config.get('ok'):
                         return config
                 except Exception:
                     pass
-                return {}
-            await _asyncio.sleep(.25)
+            await _asyncio.sleep(min(.1,max(0,deadline-loop.time())))
         return {}
     owner_providers=await request_owner_providers()""")
     once(agent,"    assistant = Assistant(browser)",
