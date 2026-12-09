@@ -714,7 +714,7 @@ def remaining_backup(config, selected):
     return None
 ''', encoding="utf-8")
     replace_once(agent, "from google.genai import types as genai_types",
-        "from google.genai import types as genai_types\\nfrom provider_fallback import build_realtime_model, remaining_backup")
+        "from google.genai import types as genai_types\nfrom provider_fallback import build_realtime_model, remaining_backup")
     replace_once(agent, "gemini_api_key: str | None = None,",
         "gemini_api_key: str | None = None, gemini_fallback_api_key: str | None = None,")
     replace_once(agent, "llm=google.beta.realtime.RealtimeModel(",
