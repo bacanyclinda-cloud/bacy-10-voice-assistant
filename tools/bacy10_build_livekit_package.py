@@ -625,6 +625,34 @@ def apply_v4_plus_reliability(root: Path) -> None:
         _field('Backup Gemini API key',backupGemini,secret:true,hint:backupGeminiSaved?'Saved (hidden)':'Optional'),
         _note('Optional authorized backup project. Used at connection if the primary credential is rejected or rate-limited during the provider check. This does not guarantee live model quota availability.'),
         TextButton(onPressed:busy?null:()=>_clear('gemini_backup_api_key'),child:const Text('Remove backup key')),""")
+    # Targeted recall uses the existing authenticated memory RPC and is
+    # backward-compatible with older phones that ignore the search field.
+    ctrl = root / "mobile/lib/controllers/app_ctrl.dart"
+    replace_once(ctrl, "            final compact=turns.length>24?turns.sublist(turns.length-24):turns;",
+        """            final compact=turns.length>24?turns.sublist(turns.length-24):turns;
+            final query=(requestData['query']??'').toString().trim().toLowerCase();
+            final words=query.split(RegExp(r'\\s+')).where((w)=>w.length>2).toList();
+            final keys=facts.keys.toList();
+            int score(String k) {
+              final key=k.toLowerCase();
+              final value=(facts[k]??'').toLowerCase();
+              if(query.isEmpty) return key.startsWith('owner_')?1:0;
+              return (key==query?100:0)+(key.contains(query)?30:0)+
+                words.fold<int>(0,(n,w)=>n+(key.contains(w)?5:0)+(value.contains(w)?1:0));
+            }
+            keys.sort((a,b)=>score(b).compareTo(score(a)));""")
+    replace_once(ctrl, "'facts':{for(final k in facts.keys.take(55)) k:facts[k]},",
+        "'facts':{for(final k in keys.take(query.isEmpty?55:12)) k:facts[k]},")
+    phone_tools = root / "agent/src/phone_tools.py"
+    replace_once(phone_tools, "async def read_my_private_memory(self, context: RunContext) -> dict:",
+        "async def read_my_private_memory(self, context: RunContext, query: str = '') -> dict:")
+    replace_once(phone_tools, 'return await self._phone("bacy10.memory", {"action": "read"})',
+        'return await self._phone("bacy10.memory", {"action": "read", "query": query[:200]})')
+    # Explicit queries can retrieve a durable fact outside the initial context.
+    for relative in ("agent/src/agent.py", "agent/src/prompts.py"):
+        p=root/relative
+        replace_once(p, "Use read_my_private_memory whenever",
+            "Pass a concise subject or remembered fact name as the query to read_my_private_memory for targeted recall. Use read_my_private_memory whenever")
     helper = root / "agent/src/provider_preflight.py"
     helper.write_text('''"""Check owner-supplied credentials without exposing secrets."""
 from urllib.request import Request, urlopen
