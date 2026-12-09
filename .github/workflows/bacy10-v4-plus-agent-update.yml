@@ -81,6 +81,7 @@ jobs:
         working-directory: source/agent
         env:
           LIVEKIT_URL: wss://vgf-bg4iwvpa.livekit.cloud
+          LIVEKIT_LEGACY_AUTH: '1'
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
