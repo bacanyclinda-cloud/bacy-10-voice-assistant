@@ -230,6 +230,12 @@ def apply(root: Path) -> None:
     manifest = android / "AndroidManifest.xml"
     manifest_text = manifest.read_text(encoding="utf-8")
     manifest_text = re.sub(r'android:(?:roundIcon|icon)="@(?:mipmap|drawable)/[^"]+"', lambda m: m.group(0).split("=")[0]+'="@drawable/bacy_mark"', manifest_text)
+    if manifest_text.count("<queries>") != 1:
+        raise RuntimeError("Android TTS service visibility anchor not found")
+    manifest_text = manifest_text.replace("<queries>", """<queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>""", 1)
     manifest.write_text(manifest_text, encoding="utf-8")
 
     # Expose the existing local profile without initiating cloud requests.

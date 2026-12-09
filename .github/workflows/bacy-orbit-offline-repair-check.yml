@@ -1,0 +1,36 @@
+name: Validate Orbit offline recovery source
+on:
+  push:
+    branches: [work/bacy-orbit-offline-recovery]
+permissions:
+  contents: read
+jobs:
+  android-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.2'
+          channel: stable
+          cache: true
+      - name: Generate BACY Orbit source
+        run: |
+          python tools/bacy10_build_livekit_package.py --experimental-chatgpt --output source
+          python tools/bacy10_orbit_candidate.py source/mobile
+      - name: Analyze and test recovery
+        working-directory: source/mobile
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test test/bacy_design_test.dart
+      - name: Compile Android voice bridge for ARM64 (validation only)
+        working-directory: source/mobile
+        run: flutter build apk --debug --target-platform android-arm64 --dart-define=BACY_QWEN_SEPARATE=true --dart-define=BACY_ORBIT_PREVIEW=true

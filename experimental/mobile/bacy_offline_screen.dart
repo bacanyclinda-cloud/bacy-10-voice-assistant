@@ -37,9 +37,10 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
   LlamaController get _llama=>_controller??=LlamaController();
   BacyOfflineGuard? _guard;
   bool _recovering=false;
+  String? _interruptedVoice;
   final _gemma=BacyGemma();
   bool _usingGemma=false;
-  final _voice = ChatGptPlanVoice();
+  final _voice = ChatGptPlanVoice(useInstalledAndroidVoice:true);
   final _mic=BacyOfflineMic();
   bool _recording=false,_voiceSession=false,_foreground=true;
   int _voiceEpoch=0;
@@ -103,15 +104,15 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       _guard=BacyOfflineGuard(File(folder.path+'/native-operation.pending'));
       final interrupted=await _guard!.interrupted();
       final installed=await _valid(model);
-      final voiceInterrupted=interrupted=='Offline speech synthesis';
+      final voiceInterrupted=BacyOfflineGuard.isVoicePhase(interrupted);
       if(voiceInterrupted)await _guard!.finish();
       await _memory.migrate();
       final history=await _memory.recent();
       if(!mounted)return;
       setState((){_model=model;_installed=installed;_messages.addAll(history);
         _recovering=interrupted!=null&&!voiceInterrupted;
-        if(voiceInterrupted)_speaking=false;
-        _status=_recovering?'Last offline operation was interrupted. Choose a brain to retry manually.':(installed?'Opening offline mode…':_qwenSeparate?'Download Qwen once to use it offline.':'Preparing the included model…');});
+        if(voiceInterrupted){_speaking=false;_interruptedVoice=interrupted;}
+        _status=_recovering?'The last model operation stopped. Your downloaded files are still here. Choose a model to retry.':(installed?'Opening offline mode…':_qwenSeparate?'Choose Qwen to open a saved model or download it.':'Preparing the included model…');});
     }catch(_){if(mounted)setState(()=>_status='Could not read offline storage.');}
     finally{if(mounted)setState(()=>_loading=false);}
     if(mounted&&_model!=null&&!_recovering){
@@ -134,8 +135,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
         final file=File(path);
         if(mounted)setState(()=>_status='Checking the downloaded Qwen model…');
         if(!await _valid(file)){
-          await _qwenDownloads.invokeMethod<void>('discard');
-          if(mounted)setState(()=>_status='Qwen failed verification. Tap Open Qwen to download again.');
+          if(mounted)setState(()=>_status='Qwen failed its file check. The download was kept.');
           return;
         }
         if(mounted)setState((){_model=file;_installed=true;});
@@ -202,13 +202,12 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       await _llama.loadModel(modelPath:model.path,threads:2,contextSize:2048,gpuLayers:0);
       _recovering=false;
       if(mounted)setState((){_ready=true;_status='Offline · on your device';});
-    }catch(_){if(mounted)setState(()=>_status='Qwen could not load. Close other apps, then choose a brain to retry.');}
+    }catch(_){if(mounted)setState(()=>_status='Qwen could not load. The model was kept. Close other apps, then retry.');}
     finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _openGemma()async{
     if(_busy||_recording||!mounted)return;
     setState((){_busy=true;_ready=false;_status='Loading Gemma 4 E4B…';});
-    var fallback=false;
     try{
       await _guard?.begin('Gemma model loading');
       final controller=_controller;
@@ -219,11 +218,8 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       if(mounted)setState((){_usingGemma=true;_ready=true;_status='Gemma 4 · offline';});
     }catch(_){
       await _gemma.unload();
-      await _storage.write(key:'bacy_preferred_local_model',value:'qwen');
-      fallback=true;
       if(mounted)setState((){_usingGemma=false;_status='Gemma could not load. Try Qwen or choose another model.';});
     }finally{await _guard?.finish();if(mounted)setState(()=>_busy=false);}
-    if(fallback&&mounted){if(_installed){await _open();}else{await _install();}}
   }
   @override
   void didUpdateWidget(covariant BacyOfflineScreen oldWidget){
@@ -240,7 +236,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
     }
   }
   Future<void> _applySelectedBrain() async {
-    if(!mounted||_loading||!widget.active||_switching||_busy||_recording)return;
+    if(!mounted||_loading||!widget.active||_switching||_busy||_recording||_recovering)return;
     final next=widget.preferredBrain;
     if(next==null||(_ready&&_usingGemma==(next=='gemma')))return;
     _switching=true;
@@ -274,7 +270,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       if(_installed){await _open();}else{await _install();}
       return;
     }
-    if(choice=='gemma'){if(!_usingGemma)await _openGemma();return;}
+    if(choice=='gemma'){if(!_usingGemma||!_ready)await _openGemma();return;}
     if(choice=='download'){
       final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Install Gemma 4 E4B?'),
         content:const Text('This downloads 3.66 GB once from the official model repository. Use Wi-Fi and keep at least 6 GB free. You can leave this screen while Android downloads it. No AI subscription is required.'),
@@ -312,17 +308,21 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       if(_voiceSession)unawaited(_endVoiceSession());
     }
   }
-  Future<void> _endVoiceSession()async{
+  Future<void> _endVoiceSession({String status='Offline voice ended.'})async{
     _voiceEpoch++;
     _recordLimit?.cancel();
-    if(mounted)setState((){_voiceSession=false;_recording=false;_status='Offline voice ended.';});
+    if(mounted)setState((){_voiceSession=false;_recording=false;_status=status;});
     try{await _mic.cancel();}catch(_){}
     try{await _voice.interrupt();}catch(_){}
+  }
+  void _setVoice(bool value){
+    setState((){_speaking=value;if(value)_interruptedVoice=null;});
   }
   Future<void> _toggleVoiceSession()async{
     if(_voiceSession){await _endVoiceSession();return;}
     if(!_ready||_busy||_recording||!_foreground)return;
-    setState((){_voiceSession=true;_speaking=true;});
+    _setVoice(true);
+    setState(()=>_voiceSession=true);
     await _listenForVoiceTurn(++_voiceEpoch);
   }
   bool _currentVoice(int epoch)=>mounted&&_foreground&&_voiceSession&&epoch==_voiceEpoch;
@@ -367,7 +367,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       await _guard?.begin('Offline speech recognition');
       transcript=await _mic.stop();
     }catch(_){
-      if(_currentVoice(epoch))await _endVoiceSession();
+      if(_currentVoice(epoch))await _endVoiceSession(status:'Offline microphone recognition failed. You can still type.');
     }finally{
       await _guard?.finish();
       if(mounted)setState(()=>_busy=false);
@@ -385,7 +385,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
         await Future<void>.delayed(const Duration(milliseconds:220));
         if(_currentVoice(epoch))await _listenForVoiceTurn(epoch);
       }else{
-        await _endVoiceSession();
+        await _endVoiceSession(status:_status);
       }
     }
   }
@@ -471,7 +471,10 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
       var voiced=true;
       if(_speaking&&mounted&&(voiceEpoch==null||_currentVoice(voiceEpoch))){
         try{await _guard?.begin('Offline speech synthesis');await _voice.speak(answer);}
-        catch(_){voiced=false;if(mounted)setState(()=>_status='Text generated; local speech failed.');}
+        on OfflineSystemVoiceUnavailable{
+          voiced=false;if(mounted)setState(()=>_status='No installed offline English voice played. Your text reply is ready.');
+        }
+        catch(_){voiced=false;if(mounted)setState(()=>_status='Text reply is ready, but offline speech failed.');}
         finally{await _guard?.finish();}
       }
       await saving;
@@ -502,11 +505,13 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
           onPressed:_voiceSession||(_ready&&!_busy&&!_recording)?_toggleVoiceSession:null,
           icon:Icon(_voiceSession?Icons.call_end_outlined:Icons.record_voice_over_outlined)),
         IconButton(tooltip:widget.embedded?'Offline model options':'Choose offline brain',onPressed:_busy||_recording||_loading?null:_chooseBrain,icon:const Icon(Icons.psychology_outlined)),
-        IconButton(tooltip:_speaking?'Mute local voice':'Enable local voice',onPressed:_busy?null:()=>setState(()=>_speaking=!_speaking),
+        IconButton(tooltip:_speaking?'Mute local voice':'Enable local voice',onPressed:_busy?null:()=>_setVoice(!_speaking),
           icon:Icon(_speaking?Icons.volume_up_outlined:Icons.volume_off_outlined)),
       ]),
       body:SafeArea(child:Column(children:[
         Padding(padding:const EdgeInsets.all(12),child:Text(_status,textAlign:TextAlign.center)),
+        if(_interruptedVoice!=null)
+          const Text('Voice stopped last time. Try typing first; tap the speaker to retry voice.',textAlign:TextAlign.center),
         if(_qwenSeparate&&!_installed&&!_usingGemma&&widget.preferredBrain!='gemma')
         TextButton(onPressed:_busy?null:()=>_chooseBrain('qwen'),
           child:Text(_qwenDownloadStatus??'Open Qwen')),

@@ -26,6 +26,9 @@ String _recognize(String root, Float32List samples){
   }finally{stream.free();recognizer.free();}
 }
 
+Future<String> _recognizeOffThread((String, Float32List) request) =>
+    Isolate.run(()=>_recognize(request.$1,request.$2));
+
 class BacyOfflineMic {
   final _record=AudioRecorder();
   StreamSubscription<Uint8List>? _subscription;
@@ -70,8 +73,11 @@ class BacyOfflineMic {
       for(var i=0;i<samples.length;i++){
         samples[i]=pcm.getInt16(i*2,Endian.little)/32768.0;
       }
-      final root=await (_assets??=_prepare());
-      return await Isolate.run(()=>_recognize(root,samples));
+      final preparing=_assets??=_prepare();
+      String root;
+      try{root=await preparing;}
+      catch(_){if(identical(_assets,preparing))_assets=null;rethrow;}
+      return await _recognizeOffThread((root,samples));
     }finally{
       _active=false;
       await _subscription?.cancel();_subscription=null;_bytes.clear();

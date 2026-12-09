@@ -5,6 +5,8 @@ import 'dart:io';
 class BacyOfflineGuard {
   BacyOfflineGuard(this.file);
   final File file;
+  static bool isVoicePhase(String? phase)=>
+      phase=='Offline speech synthesis'||phase=='Offline speech recognition';
   Future<String?> interrupted()async{
     if(!await file.exists())return null;
     final phase=(await file.readAsString()).trim();

@@ -74,8 +74,7 @@ class BacyGemma {
       final downloaded=await _downloaded();
       if(downloaded==null)throw StateError('Gemma model missing or damaged.');
       if(!await verify(downloaded)){
-        await _downloads.invokeMethod<void>('discard');
-        throw StateError('Gemma download failed verification; retry the download.');
+        throw StateError('Gemma failed its file check. The download was kept.');
       }
       file=downloaded;
     }

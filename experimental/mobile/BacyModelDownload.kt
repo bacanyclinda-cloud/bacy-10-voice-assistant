@@ -3,6 +3,10 @@ package com.livekit.example.VoiceAssistantFlutter
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -19,6 +23,7 @@ internal class BacyModelDownload(private val context: Context) {
     fun register(messenger: BinaryMessenger) {
         registerModel(messenger, "bacy10/model-download", false)
         registerModel(messenger, "bacy10/qwen-download", true)
+        BacyInstalledVoice(context).register(messenger)
     }
 
     private fun registerModel(messenger: BinaryMessenger, channel: String, qwen: Boolean) {
@@ -82,5 +87,91 @@ internal class BacyModelDownload(private val context: Context) {
             }
             return mapOf("state" to "pending", "bytes" to bytes)
         }
+    }
+}
+
+// Keep offline replies out of the app's bundled ONNX speech engine. Android
+// synthesizes through its text-to-speech service; only installed local voices qualify.
+private class BacyInstalledVoice(private val context: Context) {
+    private val main = Handler(Looper.getMainLooper())
+    private var engine: TextToSpeech? = null
+    private var initialized = false
+    private var pending: Pair<String, MethodChannel.Result>? = null
+
+    fun register(messenger: BinaryMessenger) {
+        MethodChannel(messenger, "bacy10/installed-voice").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "speak" -> {
+                    val text = call.argument<String>("text")?.trim().orEmpty()
+                    if (text.isEmpty() || text.length > 1800 || pending != null) {
+                        result.success(false)
+                    } else {
+                        val id = UUID.randomUUID().toString()
+                        pending = Pair(id, result)
+                        if (initialized) play(id, text) else {
+                            try {
+                                engine = TextToSpeech(context) { status ->
+                                    main.post {
+                                        if (pending?.first != id) return@post
+                                        if (status == TextToSpeech.SUCCESS) {
+                                            initialized = true
+                                            play(id, text)
+                                        } else {
+                                            stop()
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) { stop() }
+                        }
+                    }
+                }
+                "stop" -> { stop(); result.success(null) }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun complete(id: String?, ok: Boolean) {
+        val active = pending
+        if (active != null && active.first == id) {
+            pending = null
+            active.second.success(ok)
+        }
+    }
+
+    private fun stop() {
+        complete(pending?.first, false)
+        try { engine?.stop() } catch (_: Exception) {}
+        try { engine?.shutdown() } catch (_: Exception) {}
+        engine = null
+        initialized = false
+    }
+
+    private fun play(id: String, text: String) {
+        try {
+            val tts = engine ?: return complete(id, false)
+            val voice = tts.voices.orEmpty()
+                .filter { !it.isNetworkConnectionRequired &&
+                    it.locale.language == "en" &&
+                    !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+                .sortedWith(compareByDescending<android.speech.tts.Voice> {
+                    it.locale.country == "ZA"
+                }.thenByDescending { it.quality })
+                .firstOrNull() ?: return complete(id, false)
+            if (tts.setVoice(voice) != TextToSpeech.SUCCESS || tts.voice?.name != voice.name) {
+                return complete(id, false)
+            }
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) { main.post { complete(utteranceId, true) } }
+                @Deprecated("Required Android callback")
+                override fun onError(utteranceId: String?) { main.post { complete(utteranceId, false) } }
+                override fun onError(utteranceId: String?, errorCode: Int) { main.post { complete(utteranceId, false) } }
+                override fun onStop(utteranceId: String?, interrupted: Boolean) { main.post { complete(utteranceId, false) } }
+            })
+            if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
+                complete(id, false)
+            }
+        } catch (_: Exception) { complete(id, false) }
     }
 }

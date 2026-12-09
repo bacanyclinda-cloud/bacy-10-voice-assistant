@@ -30,7 +30,18 @@ String _synthesize(String root, String filename, String text) {
   } finally { engine.free(); }
 }
 
+Future<String> _synthesizeOffThread((String, String, String) request) =>
+    Isolate.run(() => _synthesize(request.$1, request.$2, request.$3));
+
+class OfflineSystemVoiceUnavailable implements Exception {
+  const OfflineSystemVoiceUnavailable();
+}
+
 class ChatGptPlanVoice {
+  ChatGptPlanVoice({this.useInstalledAndroidVoice = false});
+  final bool useInstalledAndroidVoice;
+  static const _installed = MethodChannel('bacy10/installed-voice');
+  bool get _usingInstalled => useInstalledAndroidVoice && Platform.isAndroid;
   static const _prefix = 'assets/chatgpt_kokoro/';
   final _player = AudioPlayer();
   static Future<String>? _assets;
@@ -92,6 +103,20 @@ class ChatGptPlanVoice {
     final epoch = ++_speechEpoch;
     Directory? temp;
     try {
+      if (_usingInstalled) {
+        final clipped=String.fromCharCodes(text.runes.take(800));
+        try {
+          final ok=await _installed.invokeMethod<bool>('speak', {'text':clipped})
+              .timeout(const Duration(seconds:55));
+          if(ok!=true&&epoch==_speechEpoch&&!_closed)throw const OfflineSystemVoiceUnavailable();
+        } on TimeoutException {
+          await _installed.invokeMethod<void>('stop');
+          throw const OfflineSystemVoiceUnavailable();
+        } on PlatformException {
+          throw const OfflineSystemVoiceUnavailable();
+        }
+        return;
+      }
       final root = await _sharedAssets();
       if (_closed || epoch != _speechEpoch) return;
       final cache = await getTemporaryDirectory();
@@ -102,7 +127,7 @@ class ChatGptPlanVoice {
       for (final part in parts) {
         if (_closed || epoch != _speechEpoch) break;
         final file = '${temp.path}/speech.wav';
-        await Isolate.run(() => _synthesize(root, file, part));
+        await _synthesizeOffThread((root, file, part));
         if (_closed || epoch != _speechEpoch) break;
         final done = Completer<void>();
         _playbackDone = done;
@@ -129,6 +154,7 @@ class ChatGptPlanVoice {
     _speechEpoch++;
     final done = _playbackDone;
     if (done != null && !done.isCompleted) done.complete();
+    if (_usingInstalled) { await _installed.invokeMethod<void>('stop'); }
     if (!_closed) await _player.stop();
   }
 
@@ -137,6 +163,6 @@ class ChatGptPlanVoice {
     _closed = true;
     final done = _playbackDone;
     if (done != null && !done.isCompleted) done.complete();
-    await _player.dispose();
+    try{if(_usingInstalled)await _installed.invokeMethod<void>('stop');}finally{await _player.dispose();}
   }
 }

@@ -20,6 +20,13 @@ import 'package:voice_assistant/chatgpt_plan/bacy_exports.dart';
 class _RealLocalHttp extends HttpOverrides {}
 
 void main() {
+  test('voice recovery leaves model failures distinguishable', () {
+    expect(BacyOfflineGuard.isVoicePhase('Offline speech synthesis'), isTrue);
+    expect(BacyOfflineGuard.isVoicePhase('Offline speech recognition'), isTrue);
+    expect(BacyOfflineGuard.isVoicePhase('Gemma model loading'), isFalse);
+    expect(BacyOfflineGuard.isVoicePhase(null), isFalse);
+  });
+
   Stream<String> events(List<Map<String, Object?>> frames) =>
       Stream.fromIterable([for (final frame in frames) ...['data: ${jsonEncode(frame)}', '']]);
 
