@@ -687,6 +687,61 @@ def choose_key(primary, backup, check=status):
     owner_gemini=await asyncio.to_thread(
         choose_key, owner_providers.get('gemini_api_key'),
         owner_providers.get('gemini_backup_api_key'))""")
+    # LiveKit's realtime adapter retains the current chat context and tools.
+    # Only use explicitly configured, distinct, authorized backup credentials.
+    fallback = root / "agent/src/provider_fallback.py"
+    fallback.write_text('''"""Realtime Gemini fallback using LiveKit's native adapter."""
+from livekit.agents import llm
+
+def build_realtime_model(factory, *, backup_key=None, **kwargs):
+    primary = factory(**kwargs)
+    if not isinstance(backup_key, str) or not 8 < len(backup_key) < 400:
+        return primary
+    if backup_key == kwargs.get("api_key"):
+        return primary
+    backup_options = {**kwargs, "api_key": backup_key}
+    backup = factory(**backup_options)
+    return llm.RealtimeModelFallbackAdapter(
+        [primary, backup], cooldown=60.0, regenerate_on_swap=False
+    )
+
+def remaining_backup(config, selected):
+    primary = config.get("gemini_api_key")
+    backup = config.get("gemini_backup_api_key")
+    # A rejected primary must not be reintroduced after preflight selected backup.
+    if selected == primary and isinstance(backup, str) and 8 < len(backup) < 400 and backup != selected:
+        return backup
+    return None
+''', encoding="utf-8")
+    replace_once(agent, "from google.genai import types as genai_types",
+        "from google.genai import types as genai_types\\nfrom provider_fallback import build_realtime_model, remaining_backup")
+    replace_once(agent, "gemini_api_key: str | None = None,",
+        "gemini_api_key: str | None = None, gemini_fallback_api_key: str | None = None,")
+    replace_once(agent, "llm=google.beta.realtime.RealtimeModel(",
+        "llm=build_realtime_model(google.beta.realtime.RealtimeModel, backup_key=gemini_fallback_api_key,")
+    replace_once(agent, "gemini_api_key=owner_gemini,",
+        "gemini_api_key=owner_gemini, gemini_fallback_api_key=remaining_backup(owner_providers, owner_gemini),")
+    (root / "agent/tests/test_provider_fallback.py").write_text('''import provider_fallback as f
+
+def test_realtime_adapter_preserves_options(monkeypatch):
+    seen=[]
+    def factory(**kw):
+        seen.append(kw)
+        return kw
+    monkeypatch.setattr(f.llm, "RealtimeModelFallbackAdapter", lambda models, **kw: (models,kw))
+    models, options=f.build_realtime_model(factory, api_key="primary-test-key", backup_key="backup-test-key", voice="Enceladus")
+    assert [x["api_key"] for x in models] == ["primary-test-key", "backup-test-key"]
+    assert all(x["voice"] == "Enceladus" for x in models)
+    assert options["regenerate_on_swap"] is False
+
+def test_single_key_does_not_wrap():
+    assert f.build_realtime_model(lambda **kw:kw, api_key="primary-test-key") == {"api_key":"primary-test-key"}
+
+def test_rejected_primary_is_not_reintroduced():
+    cfg={"gemini_api_key":"primary-test-key","gemini_backup_api_key":"backup-test-key"}
+    assert f.remaining_backup(cfg,"backup-test-key") is None
+    assert f.remaining_backup(cfg,"primary-test-key") == "backup-test-key"
+''', encoding="utf-8")
     native = root / "mobile/android/app/src/main/kotlin/com/livekit/example/VoiceAssistant/MainActivity.kt"
     replace_once(native, '                                        "Set media volume to " + percent.toString() + " percent."',
         '''                                        val actual = mgr.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
