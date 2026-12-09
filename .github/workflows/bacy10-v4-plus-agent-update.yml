@@ -35,7 +35,7 @@ jobs:
           uv lock --python 3.12
           uv sync --python 3.12 --locked
           uv run python -m compileall -q src
-          uv run pytest -q tests/test_owner_instruction_recovery.py tests/test_provider_preflight.py
+          PYTHONPATH=src uv run pytest -q tests/test_owner_instruction_recovery.py tests/test_provider_preflight.py tests/test_provider_fallback.py
       - name: Verify realtime speech settings with actual SDK
         working-directory: source/agent
         run: |
@@ -62,6 +62,20 @@ jobs:
               ),
           )
           assert model is not None
+          from livekit.agents import llm
+          import sys
+          sys.path.insert(0, "src")
+          from provider_fallback import build_realtime_model
+          adapter=build_realtime_model(
+              google.beta.realtime.RealtimeModel,
+              model="gemini-3.8-live",
+              api_version="v1beta",
+              voice="Enceladus",
+              language="en-GB",
+              api_key="placeholder-primary",
+              backup_key="placeholder-backup",
+          )
+          assert isinstance(adapter, llm.RealtimeModelFallbackAdapter)
           PY
   deploy:
     if: github.ref == 'refs/heads/work/bacy-v40-utilities'
