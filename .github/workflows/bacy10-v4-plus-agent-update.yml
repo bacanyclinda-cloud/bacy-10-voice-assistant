@@ -4,6 +4,7 @@ on:
     branches: [work/bacy-v40-utilities]
     paths:
       - .github/workflows/bacy10-v4-plus-agent-update.yml
+      - tools/bacy10_owner_instruction_recovery.py
   workflow_dispatch:
 permissions:
   contents: read
