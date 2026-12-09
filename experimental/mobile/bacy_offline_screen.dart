@@ -14,6 +14,7 @@ import '../support/bacy10_memory.dart';
 import 'chatgpt_plan_voice.dart';
 import 'bacy_offline_mic.dart';
 import 'bacy_gemma.dart';
+import 'bacy_model_restore.dart';
 import 'bacy_offline_guard.dart';
 import 'bacy_offline_preferences.dart';
 import 'bacy_voice_turn.dart';
@@ -48,6 +49,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
   bool _checkingDownload=false;
   String? _downloadStatus;
   String? _qwenDownloadStatus;
+  static const _restoreBuild=bool.fromEnvironment('BACY_ORBIT_RESTORE');
   static const _qwenSeparate=bool.fromEnvironment('BACY_QWEN_SEPARATE');
   static const _qwenDownloads=MethodChannel('bacy10/qwen-download');
   final _composer = TextEditingController();
@@ -116,6 +118,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
     }catch(_){if(mounted)setState(()=>_status='Could not read offline storage.');}
     finally{if(mounted)setState(()=>_loading=false);}
     if(mounted&&_model!=null&&!_recovering){
+      if(_restoreBuild&&!_installed&&!await _gemma.installed())return;
       if(widget.preferredBrain!=null){await _applySelectedBrain();return;}
       final advanced=await _storage.read(key:'bacy_preferred_local_model');
       if(!mounted)return;
@@ -249,7 +252,7 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
     }finally{_switching=false;}
   }
   Future<void> _chooseBrain([String? requested])async{
-    if(_busy||_recording)return;
+    if(_busy||_recording||_voiceSession)return;
     final installed=await _gemma.installed();
     if(!mounted)return;
     final choice=requested??await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Padding(
@@ -257,9 +260,11 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
         Text('Offline intelligence',style:Theme.of(ctx).textTheme.titleLarge),
         ListTile(title:const Text('Fast · Qwen 1.5B'),subtitle:Text(_qwenSeparate?'One-time Wi-Fi download':'Included with BACY'),onTap:()=>Navigator.pop(ctx,'qwen')),
         ListTile(title:const Text('Smart · Gemma 4 E4B'),subtitle:Text(installed?'Model saved on your phone':'3.66 GB model · one-time setup'),onTap:()=>Navigator.pop(ctx,installed?'gemma':'download')),
+        if(_qwenSeparate&&!_installed)ListTile(title:const Text('Import Qwen model file'),subtitle:const Text('Use a copy you already have'),onTap:()=>Navigator.pop(ctx,'restore-qwen')),
         if(!installed)ListTile(title:const Text('Import Gemma model file'),subtitle:const Text('Use a previously downloaded official model'),onTap:()=>Navigator.pop(ctx,'import')),
       ]))));
     if(!mounted||choice==null)return;
+    if(choice=='restore-qwen'){await _restoreQwen();return;}
     if(choice=='qwen'){
       if(!_usingGemma&&_ready)return;
       await _guard?.begin('Gemma engine unloading');
@@ -299,6 +304,33 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
     }catch(_){if(mounted)setState(()=>_status='Gemma installation failed. Check space, connection and model file.');}
     finally{if(mounted)setState((){_busy=false;_progress=null;});}
     if(success&&mounted)await _openGemma();
+  }
+  Future<void> _restoreQwen() async {
+    final target=_model;
+    if(target==null||_busy||_recording||_voiceSession||_installed)return;
+    setState((){_busy=true;_progress=0;_status='Choose your saved Qwen file.';});
+    String status='No file selected.';
+    var restored=false;
+    try{
+      final selected=await FilePicker.platform.pickFiles(type:FileType.any,withData:false,withReadStream:true);
+      if(selected==null)return;
+      final file=selected.files.single;
+      if(file.size!=_size)throw const FormatException('Wrong Qwen file size');
+      final source=file.readStream??(file.path==null?null:File(file.path!).openRead());
+      if(source==null)throw const FileSystemException('File unavailable');
+      if(mounted)setState(()=>_status='Checking and saving Qwen…');
+      await restoreBacyModel(source,target,expectedBytes:_size,expectedSha256:_digest,
+        onProgress:(value){if(mounted)setState(()=>_progress=value);});
+      restored=true;
+      status='Qwen is saved.';
+    }on FormatException{
+      status='This is not a complete Qwen model. Your original file was not changed.';
+    }catch(_){
+      status='Could not copy the Qwen model. Check your free storage.';
+    }finally{
+      if(mounted)setState((){_busy=false;_progress=null;_status=status;if(restored)_installed=true;});
+    }
+    if(restored&&mounted&&widget.active)await _chooseBrain('qwen');
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
@@ -522,9 +554,10 @@ class _BacyOfflineScreenState extends State<BacyOfflineScreen> with WidgetsBindi
             if(widget.embedded)const SizedBox.square(dimension:220,child:BacyOrbitStage())
             else const SizedBox(width:250,height:90,child:BacyPresence(animate:false)),
             Text('Offline mode',style:theme.textTheme.headlineSmall,textAlign:TextAlign.center),
-            const SizedBox(height:12),const Text('The model and voice are included. No internet is needed. Switch to online mode for cloud tools.',textAlign:TextAlign.center),
+            const SizedBox(height:12),Text(_restoreBuild?'Import a saved model. You don’t need to download it again.':'Use saved models without internet. Switch to online mode for cloud tools.',textAlign:TextAlign.center),
             const SizedBox(height:20),
-            if(!_loading)FilledButton(onPressed:_busy?null:(_installed?_open:_install),
+            if(!_loading&&_restoreBuild)FilledButton(onPressed:_busy?null:_chooseBrain,child:const Text('Open or import a model')),
+            if(!_loading&&!_restoreBuild)FilledButton(onPressed:_busy?null:(_installed?_open:_install),
               child:Text(_installed?'Open offline mode':'Prepare included model')),
           ]))):widget.embedded&&_messages.isEmpty&&_partial.isEmpty
           ? Center(child:LayoutBuilder(builder:(context,limits)=>SizedBox.square(

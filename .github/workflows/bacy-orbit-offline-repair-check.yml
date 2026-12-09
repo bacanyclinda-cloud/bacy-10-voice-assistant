@@ -1,4 +1,4 @@
-name: Validate Orbit offline recovery source
+name: Build Orbit Restore Android preview
 on:
   push:
     branches: [work/bacy-orbit-offline-recovery]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   android-source:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,13 +24,35 @@ jobs:
       - name: Generate BACY Orbit source
         run: |
           python tools/bacy10_build_livekit_package.py --experimental-chatgpt --output source
-          python tools/bacy10_orbit_candidate.py source/mobile
+          python tools/bacy10_orbit_candidate.py source/mobile --restore
+          python tools/bacy10_bundle_kokoro.py source/mobile
+          python tools/bacy10_bundle_complete.py source/mobile --separate-model
+          python tools/bacy10_bundle_asr.py source/mobile
       - name: Analyze and test recovery
         working-directory: source/mobile
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test test/bacy_design_test.dart
-      - name: Compile Android voice bridge for ARM64 (validation only)
+      - name: Build the side-by-side ARM64 restore app
         working-directory: source/mobile
-        run: flutter build apk --debug --target-platform android-arm64 --dart-define=BACY_QWEN_SEPARATE=true --dart-define=BACY_ORBIT_PREVIEW=true
+        run: flutter build apk --release --target-platform android-arm64 --dart-define=BACY_QWEN_SEPARATE=true --dart-define=BACY_ORBIT_PREVIEW=true --dart-define=BACY_ORBIT_RESTORE=true
+      - name: Verify package ID, signature, and archive
+        run: |
+          set -euo pipefail
+          apk=source/mobile/build/app/outputs/flutter-apk/app-release.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          "${tools%/*}/aapt" dump badging "$apk" > /tmp/orbit-restore-badging
+          grep -F "package: name='za.co.bacy10.personalassistant.orbit.restore' versionCode='49' versionName='4.0.5'" /tmp/orbit-restore-badging
+          grep -F "native-code: 'arm64-v8a'" /tmp/orbit-restore-badging
+          "$tools" verify --verbose "$apk"
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" > /tmp/orbit-restore-files
+          if grep -Eq 'assets/bacy_local/part-[0-9]+\.bin' /tmp/orbit-restore-files; then exit 1; fi
+          cp "$apk" BACY-Orbit-Restore-4.0.5.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          path: BACY-Orbit-Restore-4.0.5.apk
+          archive: false
+          retention-days: 7
+          if-no-files-found: error

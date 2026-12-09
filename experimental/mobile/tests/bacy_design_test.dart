@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:voice_assistant/chatgpt_plan/chatgpt_plan_client.dart';
 import 'package:voice_assistant/chatgpt_plan/bacy_offline_preferences.dart';
 import 'dart:io';
+import 'package:voice_assistant/chatgpt_plan/bacy_model_restore.dart';
 import 'package:crypto/crypto.dart';
 import 'dart:typed_data';
 import 'package:voice_assistant/chatgpt_plan/bacy_voice_turn.dart';
@@ -20,6 +21,25 @@ import 'package:voice_assistant/chatgpt_plan/bacy_exports.dart';
 class _RealLocalHttp extends HttpOverrides {}
 
 void main() {
+  test('restore verifies both size and digest before replacing anything', () async {
+    final work = await Directory.systemTemp.createTemp('bacy-model-verify');
+    addTearDown(() => work.delete(recursive:true));
+    final source=File('${work.path}/backup.gguf');
+    final target=File('${work.path}/installed.gguf');
+    await source.writeAsString('model');
+    await target.writeAsString('original');
+    final digest=sha256.convert(utf8.encode('model')).toString();
+    await expectLater(restoreBacyModel(source.openRead(),target,
+      expectedBytes:5,expectedSha256:'wrong'),throwsFormatException);
+    await expectLater(restoreBacyModel(source.openRead(),target,
+      expectedBytes:4,expectedSha256:digest),throwsFormatException);
+    expect(await target.readAsString(),'original');
+    await restoreBacyModel(source.openRead(),target,expectedBytes:5,expectedSha256:digest);
+    expect(await target.readAsString(),'model');
+    expect(await source.readAsString(),'model');
+    expect(await work.list().length,2);
+  });
+
   test('voice recovery leaves model failures distinguishable', () {
     expect(BacyOfflineGuard.isVoicePhase('Offline speech synthesis'), isTrue);
     expect(BacyOfflineGuard.isVoicePhase('Offline speech recognition'), isTrue);
