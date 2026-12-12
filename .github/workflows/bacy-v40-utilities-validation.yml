@@ -30,13 +30,14 @@ jobs:
           python tools/bacy10_v40_utility_backport.py source/mobile
           python tools/bacy10_v40_plus_preview.py source/mobile
           python tools/bacy10_same_endpoint_recovery.py source/mobile
+          python tools/bacy10_voice_budget_upgrade.py source/mobile
       - name: Test document tools
         working-directory: source/mobile
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings lib/screens/bacy_office_export.dart lib/support/bacy_exports.dart test/bacy_v40_export_test.dart
-          flutter analyze --no-fatal-infos --no-fatal-warnings lib/screens/bacy10_owner_instructions_screen.dart lib/support/bacy10_token_client.dart lib/support/bacy10_token_recovery.dart test/bacy10_token_recovery_test.dart
-          flutter test test/bacy_v40_export_test.dart test/bacy10_token_recovery_test.dart
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib/screens/bacy10_owner_instructions_screen.dart lib/support/bacy10_token_client.dart lib/support/bacy10_token_recovery.dart test/bacy10_token_recovery_test.dart lib/screens/bacy10_voice_budget_screen.dart lib/support/bacy10_voice_budget.dart test/bacy10_voice_budget_test.dart
+          flutter test test/bacy_v40_export_test.dart test/bacy10_token_recovery_test.dart test/bacy10_voice_budget_test.dart
       - name: Build the installable V4 Plus preview
         working-directory: source/mobile
         run: flutter build apk --release --target-platform android-arm64,android-x64
