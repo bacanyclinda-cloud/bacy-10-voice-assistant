@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in {1..20}; do
-            state=$(gh run view 48960619004 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
+            state=$(gh run view 48961294494 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
             if [[ "$state" == "completed:success" ]]; then echo "PRIMARY_DEPLOYMENT: SUCCESS"; exit 0; fi
             if [[ "$state" == completed:* ]]; then echo "PRIMARY_DEPLOYMENT: FAILED"; exit 1; fi
             sleep 6
@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           espeak-ng -v en-gb -s 145 -w /tmp/bacy-voice-input.wav 'Please reply with just the word pineapple.'
-          ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -af volume=-6dB -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
           python - <<'PY'
           import asyncio, json, os, uuid
           from pathlib import Path
@@ -71,6 +71,7 @@ jobs:
               own_track=''
               remote_tracks=set()
               started=False
+              observed=[]
               def spawn(coro):
                   t=asyncio.create_task(coro)
                   tasks.add(t)
@@ -94,12 +95,14 @@ jobs:
                       text=await reader.read_all()
                   except Exception:
                       return
+                  attrs=reader.info.attributes
+                  sid=attrs.get('lk.transcribed_track_id')
+                  if started:
+                      observed.append((sid==own_track,sid in remote_tracks,attrs.get('lk.transcription_final'),len(text)))
                   if not started or 'pineapple' not in text.lower():
                       return
-                  attrs=reader.info.attributes
-                  if attrs.get('lk.transcription_final')!='true':
+                  if str(attrs.get('lk.transcription_final','')).lower()!='true':
                       return
-                  sid=attrs.get('lk.transcribed_track_id')
                   if sid==own_track:
                       input_confirmed.set()
                   elif sid in remote_tracks:
@@ -126,7 +129,7 @@ jobs:
                   own_track=pub.sid
                   await asyncio.wait_for(audio_ready.wait(),30)
                   print('AGENT_AUDIO_TRACK: PASS',flush=True)
-                  await asyncio.sleep(3)
+                  await asyncio.sleep(5)
                   started=True
                   pcm=Path('/tmp/bacy-voice-input.pcm').read_bytes()
                   chunk=1920
@@ -137,13 +140,14 @@ jobs:
                   for _ in range(100):
                       await source.capture_frame(rtc.AudioFrame(data=bytes(chunk),sample_rate=48000,num_channels=1,samples_per_channel=960))
                   await source.wait_for_playout()
-                  print('SYNTHETIC_SPEECH_SENT: PASS',flush=True)
+                  print('SYNTHETIC_SPEECH_SENT: PASS (attenuated by 6 dB)',flush=True)
                   try:
                       await asyncio.wait_for(asyncio.gather(input_confirmed.wait(),reply.wait(),output_audio.wait()),25)
                   finally:
                       print('INPUT_TRANSCRIPTION_MATCH:',input_confirmed.is_set(),flush=True)
                       print('AGENT_REPLY_MATCH:',reply.is_set(),flush=True)
                       print('REMOTE_AUDIO_RECEIVED:',output_audio.is_set(),flush=True)
+                      print('TRANSCRIPT_STREAM_DIAGNOSTICS:',observed[:30],flush=True)
                   print('REAL_VOICE_SMOKE_TEST: PASS',flush=True)
               finally:
                   try:
