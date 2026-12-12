@@ -49,6 +49,16 @@ def apply(root:Path):
         'bacy_speech_logging.getLogger("bacy10.speech").warning('
         '"Speech recognition: English en-ZA hint supported=%s; end silence=1250ms; prefix=650ms; speech start=HIGH", '
         '"language_codes" in genai_types.AudioTranscriptionConfig.model_fields)')
+    # Gemini's native activity detector owns turn boundaries. A separate
+    # multimodal turn detector and adaptive interruption gate are incompatible
+    # with the native realtime model's server-side activity detection.
+    for old,new in (
+        ('turn_detection=inference.TurnDetector(),', 'turn_detection="realtime_llm",'),
+        ('interruption={"mode": "adaptive"},', 'interruption={"enabled": True},'),
+    ):
+        if src.count(old)!=1:
+            raise RuntimeError(f"Unexpected voice turn configuration: {old}")
+        src=src.replace(old,new,1)
     agent.write_text(src,encoding="utf-8")
     tests=root/"agent/tests/test_v39_live_websocket.py"
     tests.write_text(
@@ -66,6 +76,9 @@ def test_live_api_version_is_pinned_to_working_endpoint():
     assert 'START_SENSITIVITY_HIGH' in agent
     assert 'END_SENSITIVITY_LOW' in agent
     assert 'prefix_padding_ms=650' in agent
+    assert 'turn_detection="realtime_llm"' in agent
+    assert 'turn_detection=inference.TurnDetector()' not in agent
+    assert 'interruption={"enabled": True}' in agent
     assert 'silence_duration_ms=1250' in agent
     assert 'mcp.MCPToolset' in agent
 def test_existing_owner_data_untouched():
