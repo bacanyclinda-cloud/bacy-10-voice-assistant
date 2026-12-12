@@ -16,6 +16,15 @@ class BacyOwnerInstructionsScreen extends StatefulWidget {
 
 class _OwnerInstructionsState extends State<BacyOwnerInstructionsScreen> {
   final editor = TextEditingController();
+  static const fields = <String,String>{
+    'owner_behavior_preferences':'Personality and conversation',
+    'owner_voice_style':'Speaking style and delivery',
+    'owner_workflow_preferences':'Work and tool preferences',
+    'owner_preference_profanity':'Profanity preference',
+    'owner_preference_roasting':'Playful roasting preference',
+  };
+  String selected = 'owner_behavior_preferences';
+  Map<String,String> saved = {};
   bool busy = true;
   String status = '';
 
@@ -25,7 +34,8 @@ class _OwnerInstructionsState extends State<BacyOwnerInstructionsScreen> {
     try {
       final facts=await BacyMemory.readAll();
       if(mounted)setState(() {
-        editor.text=facts['owner_behavior_preferences'] ?? '';
+        saved=facts;
+        editor.text=facts[selected] ?? '';
         busy=false;
       });
     } catch (_) {if(mounted)setState(() {busy=false;status='Unable to read memories.';});}
@@ -38,8 +48,9 @@ class _OwnerInstructionsState extends State<BacyOwnerInstructionsScreen> {
     }
     setState(() {busy=true;status='Saving to private memory…';});
     try {
-      final response=await BacyMemory.remember('owner_behavior_preferences',v);
-      if(mounted)setState(()=>status='$response Reconnect voice to apply.');
+      final key=selected;
+      final response=await BacyMemory.remember(key,v);
+      if(mounted)setState(() {if(response.startsWith('Saved '))saved[key]=v;status='$response Reconnect voice to apply.';});
     } catch (_){if(mounted)setState(()=>status='Save failed. Please try again.');}
     finally {if(mounted)setState(()=>busy=false);}
   }
@@ -47,8 +58,9 @@ class _OwnerInstructionsState extends State<BacyOwnerInstructionsScreen> {
   Future<void> _remove() async {
     setState(()=>busy=true);
     try {
-      final result=await BacyMemory.forget('owner_behavior_preferences');
-      if(mounted)setState(() {editor.clear();status=result;});
+      final key=selected;
+      final result=await BacyMemory.forget(key);
+      if(mounted)setState(() {if(result.startsWith('Removed ')){saved.remove(key);editor.clear();}status=result;});
     } catch(_){if(mounted)setState(()=>status='Removal failed.');}
     finally {if(mounted)setState(()=>busy=false);}
   }
@@ -65,6 +77,15 @@ class _OwnerInstructionsState extends State<BacyOwnerInstructionsScreen> {
       const Text('Edit your speaking style, coding preferences and phone-tool behaviour. Saves to your existing private cloud memory when online. These preferences do not override Android permissions or provider limits.',
         style:TextStyle(color:Color(0xFFAEC2D0),height:1.4)),
       const SizedBox(height:16),
+      DropdownButtonFormField<String>(
+        initialValue:selected,
+        decoration:const InputDecoration(labelText:'Preference category'),
+        dropdownColor:const Color(0xFF17212D),
+        style:const TextStyle(color:Colors.white),
+        items:fields.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value))).toList(),
+        onChanged:busy?null:(key){if(key!=null)setState((){selected=key;editor.text=saved[key]??'';status='';});},
+      ),
+      const SizedBox(height:12),
       TextField(controller:editor,maxLines:9,maxLength:1200,enabled:!busy,
         style:const TextStyle(color:Colors.white),
         decoration:const InputDecoration(
@@ -208,6 +229,11 @@ def test_editable_owner_instruction_screen():
  assert "owner_behavior_preferences" in s
  assert "BacyMemory.remember" in s
  assert "BacyMemory.forget" in s
+ assert "owner_voice_style" in s
+ assert "owner_workflow_preferences" in s
+ assert "owner_preference_profanity" in s
+ assert "owner_preference_roasting" in s
+ assert "BacyMemory.remember(key,v)" in s
 def test_connection_catalog_is_honest():
  s=(R/'mobile/lib/screens/bacy10_connections_catalog_screen.dart').read_text()
  assert "NOT an active connection" in s
