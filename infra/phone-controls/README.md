@@ -2,6 +2,14 @@
 
 This test build installs alongside V4 Plus. Open **BACY 10 Controls** and use your existing pairing code. Local keys, permissions and timers stay separate. Avoid running both wake listeners at once.
 
+### Set up only what you use
+
+1. Keep V4 Plus installed. The new app uses a separate package and a test signature. Pair it with your existing code. The old app's private local files do not migrate automatically.
+2. For flashlight and photos, allow Camera. For calls, check the exact recipient at the confirmation dialog. Phone, Contacts and SMS access are requested separately. Message submission is not proof of delivery.
+3. For brightness and rotation, allow Modify system settings. For Do Not Disturb, allow notification policy access. For timers and alarms, allow both notifications and Alarms and reminders. For notification review or precise media seeking, enable notification access only if needed.
+4. For visible app controls, enable the BACY accessibility service. If Android marks a sideloaded service restricted, review the app and your device's security requirements before granting anything.
+5. To view health data on the phone, use Android 14 or newer with a Health Connect data source. The app doesn't pair with a watch by itself. For connected devices, configure the relevant home or fitness app before asking BACY to open it.
+
 Start with “Check my battery and tell me my media volume.” Then try “Set a timer called Tea for five minutes” and “How much time is left on Tea?” Allow the requested access and repeat a command if Android showed a permission prompt. Keep the app in the foreground for prompts and camera controls.
 
 **Access is optional.** Grant only the access you want to use. Accessibility can read visible screen content and tap controls. Notification access can see messages. Health readings and notification previews are shown locally. Avoid screen sharing while viewing private data. Revoking a permission disables dependent features.
@@ -109,7 +117,7 @@ The table describes software paths, not physical device verification. Existing f
 | Draft SMS | Existing | System messaging app |
 | Draft RCS | Handoff | Messaging app chooses RCS if available |
 | Draft chat message | Existing | WhatsApp draft |
-| Send SMS | Confirm | Tap Send in messaging app |
+| Send SMS | Confirm | Review exact recipient and content on device. Needs SEND_SMS and a default SIM. Use a Messages draft if Android restricts this permission |
 | Send RCS | Confirm | Tap Send in RCS-capable messaging app |
 | Send chat message | Confirm | Tap Send in chat app |
 | Read notifications aloud | Confirm | Notification access. Tap Read aloud locally |
