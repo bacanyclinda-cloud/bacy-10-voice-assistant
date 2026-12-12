@@ -37,7 +37,7 @@ jobs:
           python additions/infra/voice-style/personality.py source/agent
           python additions/infra/phone-controls/extend.py source/agent
           python additions/infra/voice-style/preference_context.py source/agent
-      - name: Resolve and validate the enhanced agent
+      - name: Check startup preference timing and extended controls
         working-directory: source/agent
         run: |
           set -euo pipefail
