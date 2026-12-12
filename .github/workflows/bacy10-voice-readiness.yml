@@ -67,5 +67,10 @@ jobs:
               raise SystemExit('Unexpected agent list schema')
           matches=[a for a in agents if str(a.get('agentName','')).strip().lower()=='bacy-10']
           print(f'SLOT_{slot}: AUTHENTICATED; BACY_AGENT_COUNT={len(matches)}; TOTAL_AGENT_COUNT={len(agents)}')
+          for a in matches:
+              version=str(a.get('version','unknown'))
+              deployments=a.get('agentDeployments',[]) or []
+              print(f'SLOT_{slot}_VERSION: {version}')
+              print(f'SLOT_{slot}_DEPLOYMENT_STATES: '+','.join(str(x.get('status','unknown')) for x in deployments))
           PY
           done
