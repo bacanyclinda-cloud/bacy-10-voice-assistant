@@ -60,7 +60,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..75}; do
-            state=$(gh run view 48972498776 --repo "$GITHUB_REPOSITORY" --json status,conclusion,jobs --jq 'if any(.jobs[].steps[]; (.name | startswith("Verify package")) and .conclusion=="success") then "ready" else .status end')
+            state=$(gh run view 48973033559 --repo "$GITHUB_REPOSITORY" --json status,conclusion,jobs --jq 'if any(.jobs[].steps[]; (.name | startswith("Verify package")) and .conclusion=="success") then "ready" else .status end')
             if [[ "$state" == ready ]]; then exit 0; fi
             if [[ "$state" == completed ]]; then exit 1; fi
             sleep 12
