@@ -1,0 +1,74 @@
+name: BACY-10 primary voice identity audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bacy10-primary-identity-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: livekit-production
+    steps:
+      - name: Check out last successfully deployed V4 Plus source
+        uses: actions/checkout@v4
+        with:
+          ref: 52a4d5043506290bb83536854c4da062a7a902e6
+          persist-credentials: false
+      - name: Fingerprint original identity, memory, and voice sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum tools/bacy10_build_livekit_package.py tools/bacy10_owner_instruction_recovery.py tools/bacy10_v28_cloud_memory_upgrade.py tools/bacy10_memory_reliability_upgrade.py tools/bacy10_v39_live_websocket_fix.py tools/bacy10_gmail_tools.py cloud/bacy10-memory-worker.mjs
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('tools/bacy10_build_livekit_package.py').read_text()
+          for anchor in ('apply_owner_instruction_recovery(output)', 'apply_cloud_memory(output)', 'apply_durable_memory(output)', 'apply_gmail_tools(output)', 'apply_v4_plus_reliability(output)'):
+              assert anchor in p, anchor
+          print('PRIMARY_SOURCE_IDENTITY_CHECK: PASS')
+          PY
+      - name: Install official LiveKit CLI
+        run: curl -fsSL https://get.livekit.io/cli | bash
+      - name: Read-only check of original deployment
+        env:
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+          LIVEKIT_LEGACY_AUTH: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/bacy-primary-agents.json" "$RUNNER_TEMP/bacy-primary-status.json" "$RUNNER_TEMP/bacy-primary-cli.log"' EXIT
+          test -n "$LIVEKIT_URL" && test -n "$LIVEKIT_API_KEY" && test -n "$LIVEKIT_API_SECRET"
+          if [[ "$LIVEKIT_URL" != 'wss://vgf-bg4iwvpa.livekit.cloud' ]]; then
+            echo 'PRIMARY_PROJECT_URL: differs from last successful deploy workflow; original target used for read-only inspection'
+          else
+            echo 'PRIMARY_PROJECT_URL: matches last successful deploy workflow'
+          fi
+          if ! lk project add --url 'wss://vgf-bg4iwvpa.livekit.cloud' --api-key "$LIVEKIT_API_KEY" --api-secret "$LIVEKIT_API_SECRET" --default bacy-primary > "$RUNNER_TEMP/bacy-primary-cli.log" 2>&1; then
+            echo 'PRIMARY_CLI_AUTH: failed'
+            exit 1
+          fi
+          if ! lk agent list --json > "$RUNNER_TEMP/bacy-primary-agents.json" 2>> "$RUNNER_TEMP/bacy-primary-cli.log"; then
+            echo 'PRIMARY_AGENT_LIST: failed'
+            exit 1
+          fi
+          python - "$RUNNER_TEMP/bacy-primary-agents.json" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]))
+          agents=data.get('agents',[]) if isinstance(data,dict) else data
+          matches=[a for a in agents if str(a.get('agentName','')).strip().lower()=='bacy-10']
+          print('PRIMARY_AGENT_MATCHES:',len(matches))
+          if len(matches)!=1 or matches[0].get('agentId')!='CA_wS6rCnkzXSK3':
+              raise SystemExit('Original agent identity not confirmed; no modification performed.')
+          print('PRIMARY_AGENT_IDENTITY: PASS')
+          PY
+          if lk agent status --id CA_wS6rCnkzXSK3 --json > "$RUNNER_TEMP/bacy-primary-status.json" 2>> "$RUNNER_TEMP/bacy-primary-cli.log"; then
+            echo 'PRIMARY_STATUS_READ: PASS'
+          else
+            echo 'PRIMARY_STATUS_READ: FAILED'
+            exit 1
+          fi
