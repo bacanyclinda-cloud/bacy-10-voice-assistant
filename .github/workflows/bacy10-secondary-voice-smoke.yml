@@ -35,8 +35,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          espeak-ng -v en-us -s 135 -w /tmp/bacy-voice-input.wav 'Pineapple. Please repeat the word pineapple.'
-          ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -af volume=-6dB -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='Please say the word banana. Just say banana.':voice=slt" /tmp/bacy-voice-input.wav
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -af adelay=750,volume=-3dB -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
           python - <<'PY'
           import asyncio, json, os, uuid
           from pathlib import Path
@@ -95,7 +95,7 @@ jobs:
                       # Only the synthetic test room is observed; no owner's calls.
                       if sid==own_track and str(attrs.get('lk.transcription_final','')).lower()=='true':
                           print('SYNTHETIC_INPUT_TRANSCRIPT:',repr(text[:150]),flush=True)
-                  if not started or 'pineapple' not in text.lower():
+                  if not started or 'banana' not in text.lower():
                       return
                   if str(attrs.get('lk.transcription_final','')).lower()!='true':
                       return
@@ -136,7 +136,7 @@ jobs:
                   for _ in range(100):
                       await source.capture_frame(rtc.AudioFrame(data=bytes(chunk),sample_rate=48000,num_channels=1,samples_per_channel=960))
                   await source.wait_for_playout()
-                  print('SYNTHETIC_SPEECH_SENT: PASS (attenuated by 6 dB)',flush=True)
+                  print('SYNTHETIC_SPEECH_SENT: PASS (attenuated by 3 dB)',flush=True)
                   try:
                       await asyncio.wait_for(asyncio.gather(input_confirmed.wait(),reply.wait(),output_audio.wait()),25)
                   finally:
