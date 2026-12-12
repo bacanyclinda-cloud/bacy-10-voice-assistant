@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          espeak-ng -v en-gb -s 145 -w /tmp/bacy-voice-input.wav 'Please reply with just the word pineapple.'
+          espeak-ng -v en-us -s 135 -w /tmp/bacy-voice-input.wav 'Pineapple. Please repeat the word pineapple.'
           ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -af volume=-6dB -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
           python - <<'PY'
           import asyncio, json, os, uuid
