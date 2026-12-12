@@ -25,7 +25,7 @@ dependencies {
 manifest=main/"AndroidManifest.xml"
 replace(manifest,'android:label="BACY-10 V4 Plus"','android:label="BACY 10 Controls"')
 xml=manifest.read_text()
-perms=["MODIFY_AUDIO_SETTINGS","ACCESS_NOTIFICATION_POLICY","WRITE_SETTINGS","SCHEDULE_EXACT_ALARM","RECEIVE_BOOT_COMPLETED","POST_NOTIFICATIONS","PACKAGE_USAGE_STATS","READ_CONTACTS","CALL_PHONE","CAMERA","health.READ_STEPS","health.READ_HEART_RATE"]
+perms=["MODIFY_AUDIO_SETTINGS","ACCESS_NOTIFICATION_POLICY","WRITE_SETTINGS","SCHEDULE_EXACT_ALARM","RECEIVE_BOOT_COMPLETED","POST_NOTIFICATIONS","PACKAGE_USAGE_STATS","READ_CONTACTS","CALL_PHONE","SEND_SMS","CAMERA","health.READ_STEPS","health.READ_HEART_RATE"]
 add="".join(f'<uses-permission android:name="android.permission.{p}" />\n' for p in perms if f'"android.permission.{p}"' not in xml)
 replace(manifest,"<application",add+'<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n<application')
 replace(manifest,"</application>", """<activity android:name=".PortraitActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
@@ -75,7 +75,7 @@ class Controls(private val a: Activity, private val cmd: MethodCall) {
     private val cr = a.contentResolver
     private val op = cmd.argument<String>("control").orEmpty()
     private val n = cmd.argument<Int>("value") ?: -1
-    private val text = cmd.argument<String>("label").orEmpty().trim().take(500)
+    private val text = cmd.argument<String>("label").orEmpty().trim().also { require(it.length<=500) { "Use at most 500 characters." } }
     private val target = cmd.argument<String>("target").orEmpty().trim().take(140)
     private val sdk = Build.VERSION.SDK_INT
     private fun open(intent: Intent, message:String): String {
@@ -184,6 +184,18 @@ class Controls(private val a: Activity, private val cmd: MethodCall) {
             "clock" -> ClockStore(a).act(target,text,n,cmd.argument<String>("days").orEmpty())
             "clock_snooze" -> open(Intent(AlarmClock.ACTION_SNOOZE_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SNOOZE_DURATION,n.coerceAtLeast(1)),"Requested snooze from Clock.")
             "clock_dismiss" -> open(Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE,AlarmClock.ALARM_SEARCH_MODE_NEXT),"Requested dismissal from Clock.")
+            "send_sms" -> {
+                val number=target.replace(Regex("[ ()-]"),"")
+                if(!number.matches(Regex("[+]?[0-9]{3,18}"))||text.isBlank()||text.length>=500)
+                    return "Provide a valid number and a message under 500 characters."
+                if(!permit(Manifest.permission.SEND_SMS))return "Grant SMS access if available, or use a Messages draft instead."
+                confirm("Send SMS to $number?",text+"\\n\\nCarrier charges may apply."){
+                    val sms=android.telephony.SmsManager.getDefault()
+                    val parts=sms.divideMessage(text)
+                    sms.sendMultipartTextMessage(number,null,parts,null,null)
+                    Toast.makeText(a,"Submitted to carrier. Delivery unverified.",Toast.LENGTH_LONG).show()
+                }
+            }
             "call","speaker","video_call" -> call()
             "notifications","reply" -> notifications()
             "seek","replay" -> {
@@ -431,8 +443,8 @@ object HealthReader {
         val range=TimeInstantRangeFilter.Builder().setStartTime(start).setEndTime(java.time.Instant.now()).build()
         fun show(value:String){if(!a.isFinishing)AlertDialog.Builder(a).setTitle("Health Connect · today").setMessage(value).setPositiveButton("OK",null).show()}
         if(steps){
-            val req=android.health.connect.AggregateRecordsRequest.Builder(range).addAggregationType(StepsRecord.STEPS_COUNT_TOTAL).build()
-            hc.aggregate(req,a.mainExecutor,object:OutcomeReceiver<android.health.connect.AggregateRecordsResponse<Long>,HealthConnectException>{
+            val req=android.health.connect.AggregateRecordsRequest.Builder<Long>(range).addAggregationType(StepsRecord.STEPS_COUNT_TOTAL).build()
+            hc.aggregate<Long>(req,a.mainExecutor,object:OutcomeReceiver<android.health.connect.AggregateRecordsResponse<Long>,HealthConnectException>{
                 override fun onResult(r:android.health.connect.AggregateRecordsResponse<Long>){show(r.get(StepsRecord.STEPS_COUNT_TOTAL)?.let{"$it steps"}?:"No steps recorded.")}
                 override fun onError(e:HealthConnectException){show("Check Health Connect access.")}
             })
