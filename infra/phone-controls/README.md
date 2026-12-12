@@ -1,0 +1,152 @@
+# BACY 10 Controls 4.1
+
+This test build installs alongside V4 Plus. Open **BACY 10 Controls** and use your existing pairing code. Local keys, permissions and timers stay separate. Avoid running both wake listeners at once.
+
+Start with “Check my battery and tell me my media volume.” Then try “Set a timer called Tea for five minutes” and “How much time is left on Tea?” Allow the requested access and repeat a command if Android showed a permission prompt. Keep the app in the foreground for prompts and camera controls.
+
+**Access is optional.** Grant only the access you want to use. Accessibility can read visible screen content and tap controls. Notification access can see messages. Health readings and notification previews are shown locally. Avoid screen sharing while viewing private data. Revoking a permission disables dependent features.
+
+BACY timers and alarms use exact-alarm access and Android notifications. Check notification sound, Do Not Disturb and battery settings, and test a short timer before relying on it. Keep important alarms in your regular Clock until you have tested delivery on your phone. A call or audio routing can affect audible alerts.
+
+## Individual controls
+
+The table describes software paths, not physical device verification. Existing features come from the original Android sources. New features use the added native handlers. Settings and Confirm require user interaction. Handoff needs another app or service and may open a screen without finishing the task. Assisted actions use the voice model and available phone tools.
+
+| Control | Support | Requirement or behaviour |
+| --- | --- | --- |
+| Turn flashlight on | Existing | Camera permission and a flash |
+| Turn flashlight off | Existing | Camera permission |
+| Turn Wi-Fi on | Settings | Use Wi-Fi switch |
+| Turn Wi-Fi off | Settings | Can disconnect the voice session |
+| Turn Bluetooth on | Settings | Use Bluetooth switch |
+| Turn Bluetooth off | Settings | Can disconnect headsets |
+| Turn airplane mode on | Settings | Disconnects mobile voice data |
+| Turn airplane mode off | Settings | Use system switch |
+| Turn Battery Saver on | Settings | Battery Saver page |
+| Turn Battery Saver off | Settings | Battery Saver page |
+| Turn Do Not Disturb on | New | Notification policy access. Requests priority mode |
+| Turn Do Not Disturb off | New | Other Android modes can remain enabled |
+| Turn NFC on | Settings | Requires NFC hardware |
+| Turn NFC off | Settings | Requires NFC hardware |
+| Check volume levels | New | Returns media, notifications, ring and alarm levels |
+| Turn overall volume up | New | Adjusts Android's active stream |
+| Turn overall volume down | New | Adjusts Android's active stream |
+| Mute volume | New | Active or specified stream |
+| Unmute volume | New | Active or specified stream |
+| Set media volume by level | New | Android stream index |
+| Set media volume by percentage | Existing | Rounded to an available level |
+| Set notification volume by level | New | Some phones link it to ring volume |
+| Set notification volume by percentage | New | Some phones link it to ring volume |
+| Set ring volume by level | New | Crossing silent mode may require notification policy access |
+| Set ring volume by percentage | New | Crossing silent mode may require notification policy access |
+| Set alarm volume by level | New | Android may impose a minimum |
+| Set alarm volume by percentage | New | Android may impose a minimum |
+| Check brightness | New | System brightness setting and adaptive mode |
+| Increase brightness | New | Modify system settings access. Changes to manual |
+| Decrease brightness | New | Modify system settings access. Changes to manual |
+| Set brightness percentage | New | Modify system settings access. Changes to manual |
+| Enable adaptive brightness | New | Modify system settings access |
+| Disable adaptive brightness | New | Modify system settings access |
+| Enable dark theme | Settings | Display |
+| Disable dark theme | Settings | Display |
+| Enable Night Light or Eye Comfort Shield | Settings | Night Display or Display on supported phones |
+| Disable Night Light or Eye Comfort Shield | Settings | Night Display or Display on supported phones |
+| Enable auto-rotate | New | Modify system settings access |
+| Disable auto-rotate | New | Modify system settings access |
+| Open Wi-Fi settings | Existing | System activity |
+| Open Bluetooth settings | Existing | System activity |
+| Open Display settings | Existing | System activity |
+| Open Battery settings | Existing | Battery Saver page |
+| Open Sound settings | Existing | System activity |
+| Open Storage settings | New | Internal storage settings |
+| Open Location settings | Existing | System activity |
+| Open Accessibility settings | Existing | System activity |
+| Check battery percentage | New | System battery reading |
+| Check charging status | New | Charging, full or unplugged |
+| Check Ring, Vibrate or Silent | New | Ringer mode |
+| Check mobile data by app | New | Usage access. Local monthly usage by UID, names when available |
+| Power off phone | Confirm | Accessibility opens power menu. Choose Power off |
+| Restart phone | Confirm | Accessibility opens power menu. Choose Restart |
+| Lock screen | New | Accessibility, Android 9+ |
+| Take photo | New | Visible camera saves to gallery |
+| Take selfie | New | Visible front camera |
+| Take photo after three seconds | New | Visible countdown, up to 60 seconds |
+| Take photo after ten seconds | New | Keep camera visible |
+| Record video | Confirm | Start and stop in camera app |
+| Take screenshot | New | Accessibility, Android 9+. Secure screens can block capture |
+| Set alarm for time | New | BACY clock or system Clock handoff |
+| Set alarm after duration | New | BACY clock |
+| Set named alarm | New | Use a unique label |
+| Set recurring alarm | New | Local weekdays |
+| List upcoming alarms | New | BACY list. Open Clock for other apps |
+| Change alarm time | New | BACY alarms |
+| Rename alarm | New | BACY alarms |
+| Enable alarm | New | BACY alarms |
+| Disable alarm | New | BACY alarms |
+| Snooze ringing alarm | New | BACY or supported Android Clock intent |
+| Dismiss ringing alarm | New | BACY or supported Android Clock intent |
+| Delete specific alarm | New | BACY alarms |
+| Delete all alarms | Confirm | BACY alarms only. Confirm dialog |
+| Set countdown timer | New | BACY timer or Clock handoff |
+| Set named timer | New | Unique label |
+| Set multiple simultaneous timers | New | Different labels |
+| Check timer remaining | New | BACY timer list |
+| Pause timer | New | BACY timers |
+| Resume timer | New | BACY timers |
+| Add time to timer | New | BACY timers |
+| Stop timer | New | Delete the named BACY timer |
+| Cancel timer | New | Delete the named BACY timer |
+| Start stopwatch | New | Local stopwatch |
+| Pause stopwatch | New | Retains elapsed time |
+| Stop stopwatch | New | Retains elapsed time |
+| Reset stopwatch | New | Clears elapsed time |
+| Trigger Google Assistant routine | Handoff | Default assistant may require repeating the request |
+| Trigger Gemini routine | Handoff | Depends on assistant integration |
+| Call saved contact | Confirm | Contacts and phone permissions, exact match |
+| Dial spoken number | Confirm | Check number in native dialog |
+| Place speakerphone call | Confirm | Telecom and dialler support |
+| Place video call | Confirm | Requires video-capable calling account |
+| Draft SMS | Existing | System messaging app |
+| Draft RCS | Handoff | Messaging app chooses RCS if available |
+| Draft chat message | Existing | WhatsApp draft |
+| Send SMS | Confirm | Tap Send in messaging app |
+| Send RCS | Confirm | Tap Send in RCS-capable messaging app |
+| Send chat message | Confirm | Tap Send in chat app |
+| Read notifications aloud | Confirm | Notification access. Tap Read aloud locally |
+| Read notifications on screen | New | Notification access. Unlocked device |
+| Reply to incoming message | Confirm | Notification access and an inline reply action |
+| Open installed app by name | Existing | Launchable apps |
+| Open website | Existing | HTTP or HTTPS link |
+| Analyse current screen | Existing | Accessible text or screen sharing |
+| Summarise current screen | Existing | Accessible text or screen sharing |
+| Translate current screen | Existing | Accessible text or screen sharing |
+| Answer questions about current screen | Existing | Accessible text or screen sharing |
+| Play music | Handoff | Compatible media search app |
+| Play specific song | Handoff | Player search |
+| Play album | Handoff | Player search |
+| Play artist | Handoff | Player search |
+| Play playlist | Handoff | Player search |
+| Pause playback | Existing | Active media player |
+| Resume playback | Existing | Active media player |
+| Next track | Existing | Player media key |
+| Previous track | Existing | Player media key |
+| Replay current track | New | Notification access and seekable media session |
+| Fast-forward by duration | New | Notification access and seekable media session |
+| Rewind by duration | New | Notification access and seekable media session |
+| Identify nearby song | Handoff | Google music search if installed |
+| Identify on-device song | Handoff | Requires compatible listening app. No internal audio capture |
+| Start workout | Handoff | Fitness intent or supported visible app control |
+| Pause workout | Handoff | Requires app support |
+| Resume workout | Handoff | Requires app support |
+| End workout | Handoff | Requires app support |
+| Check heart rate | New | Android 14+ Health Connect. Latest synced sample today on device |
+| Check daily steps | New | Android 14+ Health Connect. Aggregated steps today on device |
+| Control smart lights | Handoff | Connected assistant or home app |
+| Control smart plugs | Handoff | Connected assistant or home app |
+| Control thermostat | Handoff | Connected assistant or home app |
+| Control smart locks | Handoff | Use home app and complete authentication yourself |
+| Control home cameras | Handoff | Use connected camera app |
+| Activate smart home scene | Handoff | Connected assistant or home app |
+| Create custom home widget | Confirm | Pin a custom text tile launching BACY. No Gemini widget generator |
+| Perform cross-app tasks | Assisted | Check current screen, open apps and tap permitted visible labels with Accessibility |
+| Combine phone controls | Assisted | Sequential tool calls. Confirm prompts before continuing |
