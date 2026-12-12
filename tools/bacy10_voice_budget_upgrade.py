@@ -74,6 +74,15 @@ class VoiceBudget {
     _clock.reset();
   });
 
+  static bool mayRejoin(String detail) {
+    final error = detail.toLowerCase();
+    return !const ['401','402','403','429','quota','limit reached',
+      'resource_exhausted','unauthorized','unauthorised','permission denied',
+      'billing','payment','exhausted','pairing','authentication','token',
+      'kicked','removed','duplicate identity','duplicate_identity',
+      'room deleted','room_deleted'].any(error.contains);
+  }
+
   static String? warning(int? seconds) {
     if (seconds == null) return null;
     if (seconds == 0) return 'Estimated voice budget exhausted. Check official billing.';
@@ -148,6 +157,12 @@ void main() {
     expect(VoiceBudget.estimate(20,30),0);
     expect(VoiceBudget.estimate(0,0),0);
   });
+  test('automatic rejoin never retries explicit auth or quota errors',(){
+    expect(VoiceBudget.mayRejoin('network timeout'),isTrue);
+    for(final error in ['429','quota exhausted','403','invalid pairing','billing','room deleted']){
+      expect(VoiceBudget.mayRejoin(error),isFalse);
+    }
+  });
   test('warnings are labelled estimates and require a baseline',(){
     expect(VoiceBudget.warning(null),isNull);
     expect(VoiceBudget.warning(901),isNull);
@@ -185,5 +200,56 @@ def apply(mobile):
     screen=mobile/'lib/screens/agent_screen.dart'
     once(screen,"import 'bacy10_provider_settings_screen.dart';","import 'bacy10_provider_settings_screen.dart';\nimport 'bacy10_voice_budget_screen.dart';")
     once(screen,"              const Positioned.fill(child: BacyResultsPanel()),","              const Positioned.fill(child: BacyResultsPanel()),\n              const Positioned(top:65,left:16,right:16,child:BacyVoiceBudgetNotice()),")
+
+    # One automatic rejoin following an established, unexpectedly lost call.
+    # No account rotation, no repeated loops, and no restart after hang-up.
+    once(ctrl,"  void connect() async {","""  Timer? _voiceRejoinTimer;
+  bool _voiceRejoinUsed = false;
+  bool _voiceHangupRequested = false;
+
+  void _cancelVoiceRejoin() {
+    _voiceRejoinTimer?.cancel();
+    _voiceRejoinTimer = null;
+  }
+
+  void _scheduleVoiceRejoin() {
+    final detail = (session.error?.message ?? session.agent.error?.message ?? '');
+    if (_voiceHangupRequested || _hasCleanedUp || _voiceRejoinUsed ||
+        isSessionStarting || !VoiceBudget.mayRejoin(detail)) return;
+    _voiceRejoinUsed = true;
+    _cancelVoiceRejoin();
+    _voiceRejoinTimer = Timer(const Duration(seconds: 2), () {
+      _voiceRejoinTimer = null;
+      if (_voiceHangupRequested || _hasCleanedUp || isSessionStarting ||
+          appScreenState != AppScreenState.agent ||
+          session.connectionState != sdk.ConnectionState.disconnected ||
+          !VoiceBudget.mayRejoin(session.error?.message ?? session.agent.error?.message ?? '')) return;
+      connect(automatic: true);
+    });
+  }
+
+  void connect({bool automatic = false}) async {
+    if (isSessionStarting || _hasCleanedUp) return;
+    _cancelVoiceRejoin();
+    if (!automatic) {
+      _voiceHangupRequested = false;
+      _voiceRejoinUsed = false;
+    }""")
+    once(ctrl,"  Future<void> disconnect() async {","""  Future<void> disconnect() async {
+    _voiceHangupRequested = true;
+    _cancelVoiceRejoin();""")
+    once(ctrl,"    _hasCleanedUp = true;","""    _hasCleanedUp = true;
+    _voiceHangupRequested = true;
+    _cancelVoiceRejoin();""")
+    once(ctrl,"    _lastConnectionState = state;","""    final previous = _lastConnectionState;
+    _lastConnectionState = state;""")
+    once(ctrl,"        VoiceBudget.instance.start().catchError((Object _) {});","""        _cancelVoiceRejoin();
+        VoiceBudget.instance.start().catchError((Object _) {});""")
+    once(ctrl,"        VoiceBudget.instance.stop().catchError((Object _) {});","""        VoiceBudget.instance.stop().catchError((Object _) {});
+        if (previous == sdk.ConnectionState.connected ||
+            previous == sdk.ConnectionState.reconnecting) {
+          _scheduleVoiceRejoin();
+        }""")
+
 if __name__=='__main__':
     apply(Path(sys.argv[1]))
