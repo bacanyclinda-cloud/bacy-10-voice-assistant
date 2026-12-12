@@ -1,0 +1,82 @@
+name: Create BACY-10 agents in empty secondary projects
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bacy10-create-secondary-agents.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: bacy10-secondary-create
+jobs:
+  create:
+    if: github.ref == 'refs/heads/main'
+    environment: livekit-production
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Retrieve exact last successful production revision
+        uses: actions/checkout@v4
+        with:
+          ref: 60c77231c981da0659d862d8fee594bf619e5758
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - name: Generate original agent without modifying identity
+        run: python tools/bacy10_build_livekit_package.py --output source
+      - name: Resolve and validate the original agent
+        working-directory: source/agent
+        run: |
+          set -euo pipefail
+          uv lock --python 3.12
+          uv sync --python 3.12 --locked
+          uv run python -m compileall -q src
+          PYTHONPATH=src uv run pytest -q tests/test_owner_instruction_recovery.py tests/test_provider_preflight.py tests/test_provider_fallback.py tests/test_v39_live_websocket.py::test_live_api_version_is_pinned_to_working_endpoint
+      - name: Check private memory service test suite
+        run: node --test cloud/bacy10-memory-worker.test.mjs
+      - name: Install LiveKit CLI
+        run: curl -fsSL https://get.livekit.io/cli | bash
+      - name: Create only in an empty secondary project
+        working-directory: source/agent
+        env:
+          LIVEKIT_LEGACY_AUTH: '1'
+          TARGET: ${{ secrets[format('LIVEKIT_URL_{0}', matrix.slot)] }}
+          KEY: ${{ secrets[format('LIVEKIT_API_KEY_{0}', matrix.slot)] }}
+          SECRET: ${{ secrets[format('LIVEKIT_API_SECRET_{0}', matrix.slot)] }}
+          ORIGINAL: ${{ secrets.LIVEKIT_URL }}
+          ORIGINAL_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          BACY10_AGENT_KEY: ${{ secrets.BACY10_AGENT_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          url="${TARGET%/}"
+          [[ "$url" =~ ^wss://[a-z0-9-]+\.livekit\.cloud$ ]]
+          [[ -n "$ORIGINAL" && "$url" != "${ORIGINAL%/}" && "$url" != wss://vgf-bg4iwvpa.livekit.cloud ]]
+          [[ -n "$KEY" && -n "$ORIGINAL_KEY" && "$KEY" != "$ORIGINAL_KEY" && -n "$SECRET" ]]
+          [[ -n "$GOOGLE_API_KEY" && ${#BACY10_AGENT_KEY} -ge 32 ]]
+          lk project add --url "$url" --api-key "$KEY" --api-secret "$SECRET" --default secondary
+          unset KEY SECRET ORIGINAL_KEY
+          lk --project secondary agent list --json | python -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d==[] or isinstance(d,dict) and d.get("agents")==[] else "Expected an empty project")'
+          rm -f livekit.toml
+          file="$RUNNER_TEMP/agent.env"
+          trap 'rm -f "$file"' EXIT
+          printf 'GOOGLE_API_KEY=%s\nBACY10_AGENT_KEY=%s\nBACY10_APP_URL=%s\n' "$GOOGLE_API_KEY" "$BACY10_AGENT_KEY" "https://bacy-orbit-voice-companion.lovable.app" > "$file"
+          lk --project secondary agent create --region eu-central --secrets-file "$file"
+          for attempt in {1..30}; do
+            if lk --project secondary agent list --json | python -c '
+          import json,sys
+          d=json.load(sys.stdin)
+          agents=d.get("agents",[]) if isinstance(d,dict) else d
+          sys.exit(0 if len(agents)==1 and agents[0].get("agentName")=="bacy-10" and any(x.get("status")=="Running" for x in agents[0].get("agentDeployments",[])) else 1)'; then
+              echo "BACY-10 running"
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
