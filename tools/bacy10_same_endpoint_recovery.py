@@ -9,19 +9,33 @@ DART = r'''import 'package:http/http.dart' as http;
 Future<http.StreamedResponse> sendVoiceTokenRequest(
   http.Client client, http.BaseRequest source, Uri endpoint, {
   Future<void> Function(Duration)? wait,
+  bool allowIndependentBackup = false,
 }) async {
   final pause = wait ?? Future<void>.delayed;
   final body = await source.finalize().toBytes();
   final headers = Map<String, String>.from(source.headers);
-  for (var attempt = 0; attempt < 3; attempt++) {
-    final request = http.Request(source.method, endpoint)
+  http.Request makeRequest(Uri target) {
+    final request = http.Request(source.method, target)
       ..followRedirects = false
       ..persistentConnection = source.persistentConnection
       ..bodyBytes = body;
     request.headers.addAll(headers);
+    return request;
+  }
+  for (var attempt = 0; attempt < 3; attempt++) {
     try {
-      final response = await client.send(request);
-      if (attempt == 2 || !const {502, 503, 504}.contains(response.statusCode)) {
+      final response = await client.send(makeRequest(endpoint));
+      if (!const {502, 503, 504}.contains(response.statusCode)) return response;
+      if (attempt == 2) {
+        if (!allowIndependentBackup || endpoint.scheme != 'https' || endpoint.path != '/token' || endpoint.hasQuery) return response;
+        try {
+          final backup = await client.send(makeRequest(endpoint.replace(path:'/token/backup')));
+          if (backup.statusCode == 200 || backup.statusCode == 201) {
+            await response.stream.drain<void>();
+            return backup;
+          }
+          await backup.stream.drain<void>();
+        } on http.ClientException { /* Keep original failure. */ }
         return response;
       }
       await response.stream.drain<void>();
@@ -84,6 +98,28 @@ void main() {
     expect(calls, 3);
   });
 
+  test('uses same-origin independent backup only after transient gateway failures', () async {
+    var calls = 0;
+    final c = MockClient((r) async {
+      calls++;
+      expect(r.url.host, endpoint.host);
+      expect(r.headers['authorization'], 'Bearer fake-test-only');
+      if (calls <= 3) {expect(r.url.path, '/token');return http.Response('',503);}
+      expect(r.url.path, '/token/backup');
+      return http.Response('',201);
+    });
+    final result=await sendVoiceTokenRequest(c,input(),endpoint,wait:noWait,allowIndependentBackup:true);
+    expect(result.statusCode,201);
+    expect(calls,4);
+  });
+  test('quota and authentication errors never activate independent backup', () async {
+    for(final status in [401,403,429]) {
+      var calls=0;
+      final c=MockClient((r) async {calls++;return http.Response('',status);});
+      final result=await sendVoiceTokenRequest(c,input(),endpoint,wait:noWait,allowIndependentBackup:true);
+      expect(result.statusCode,status);expect(calls,1);
+    }
+  });
   test('recovers a client transport exception', () async {
     var calls = 0;
     final c = MockClient((r) async {
@@ -114,7 +150,7 @@ def apply(mobile):
         raise RuntimeError('Token client source changed; refusing unsafe replacement')
     s = s.replace(old, """    final custom = await BacyProviderSettings.tokenEndpoint();
     final endpoint = custom == null ? request.url : Uri.parse(custom);
-    return sendVoiceTokenRequest(_delegate, request, endpoint);""")
+    return sendVoiceTokenRequest(_delegate, request, endpoint, allowIndependentBackup: custom == null);""")
     imp = "import 'bacy10_provider_settings.dart';"
     if s.count(imp) != 1:
         raise RuntimeError('Provider import mismatch')
