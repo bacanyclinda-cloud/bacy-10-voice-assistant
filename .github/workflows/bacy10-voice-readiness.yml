@@ -70,7 +70,7 @@ jobs:
               echo "SLOT_$slot: PROJECT_CONFIGURATION_FAILED"
               continue
             fi
-            if ! lk agent list --json > "$RUNNER_TEMP/bacy-readiness-$slot.json" 2>> "$RUNNER_TEMP/bacy-readiness-$slot.log"; then
+            if ! env -u LIVEKIT_URL -u LIVEKIT_API_KEY -u LIVEKIT_API_SECRET lk --project "bacy-readiness-$slot" agent list --json > "$RUNNER_TEMP/bacy-readiness-$slot.json" 2>> "$RUNNER_TEMP/bacy-readiness-$slot.log"; then
               echo "SLOT_$slot: AGENT_LIST_FAILED"
               continue
             fi
@@ -86,6 +86,7 @@ jobs:
           for a in matches:
               version=str(a.get('version','unknown'))
               deployments=a.get('agentDeployments',[]) or []
+              print(f'SLOT_{slot}_AGENT_ID: {a.get("agentId","unknown")}')
               print(f'SLOT_{slot}_VERSION: {version}')
               print(f'SLOT_{slot}_DEPLOYMENT_STATES: '+','.join(str(x.get('status','unknown')) for x in deployments))
           PY
