@@ -10,7 +10,7 @@ permissions:
 jobs:
   real-audio:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     environment: livekit-production
     steps:
       - uses: actions/setup-python@v5
@@ -27,8 +27,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in {1..20}; do
-            state=$(gh run view 48961294494 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
+          for attempt in {1..50}; do
+            state=$(gh run view 48962650768 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
             if [[ "$state" == "completed:success" ]]; then echo "PRIMARY_DEPLOYMENT: SUCCESS"; exit 0; fi
             if [[ "$state" == completed:* ]]; then echo "PRIMARY_DEPLOYMENT: FAILED"; exit 1; fi
             sleep 6
@@ -99,6 +99,9 @@ jobs:
                   sid=attrs.get('lk.transcribed_track_id')
                   if started:
                       observed.append((sid==own_track,sid in remote_tracks,attrs.get('lk.transcription_final'),len(text)))
+                      # Only the synthetic test room is observed; no owner's calls.
+                      if sid==own_track and str(attrs.get('lk.transcription_final','')).lower()=='true':
+                          print('SYNTHETIC_INPUT_TRANSCRIPT:',repr(text[:150]),flush=True)
                   if not started or 'pineapple' not in text.lower():
                       return
                   if str(attrs.get('lk.transcription_final','')).lower()!='true':
