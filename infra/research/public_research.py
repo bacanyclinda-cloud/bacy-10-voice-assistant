@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl, quote
 import json
 import re
@@ -18,6 +18,8 @@ def public_terms(value):
     q = " ".join(value.split())
     if not q or len(q) > 240:
         raise ValueError("Give a short public search topic.")
+    if ".onion" in q.casefold():
+        raise ValueError("Use read_onion_page for an onion address.")
     if re.search(r"(?i)(?:bearer\s+\S+|password\s*[:=]|api[_ -]?key\s*[:=]|sk-[\w-]{16,}|AIza[\w-]{30,}|gh[pousr]_[\w-]{16,}|eyJ[\w-]+\.[\w-]+\.|[?&](?:token|key|secret)=|\S+@\S+\.\S+|\b\d{12,19}\b)", q):
         raise ValueError("Search with public keywords only. Remove private identifiers and credentials.")
     return q
