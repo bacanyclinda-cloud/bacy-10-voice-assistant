@@ -30,7 +30,7 @@ def pre(root:Path):
                     if isinstance(facts,dict):
                         preferred=[(k,v) for k,v in facts.items()
                                    if str(k).startswith("owner_preference_")
-                                   or str(k) in ("owner_voice_style","owner_behavior_preferences")]
+                                   or str(k) in ("owner_voice_style","owner_behavior_preferences","owner_workflow_preferences")]
                         others=[(k,v) for k,v in facts.items() if (k,v) not in preferred]
                         for k,v in (preferred+others)[:35]:
                             if not isinstance(v,str) or v=="__BACY10_DELETED__":
@@ -57,7 +57,9 @@ def pre(root:Path):
                                     total+=n
                                 if total%10==0:
                                     continue
-                            memory_lines.append(f"Owner fact {str(k)[:65]}: {v.replace(chr(10),' ')[:500]}")
+                            limit=1200 if (k,v) in preferred else 500
+                            label="Owner preference" if (k,v) in preferred else "Owner fact"
+                            memory_lines.append(f"{label} {str(k)[:65]}: {v.replace(chr(10),' ')[:limit]}")
 """ +s[b:]
     s=s.replace("# Previous owner conversation and personal memory",
                 "# Owner facts and explicit preferences, without previous assistant dialogue",1)
@@ -105,6 +107,8 @@ def test_legacy_directives_deleted():
     assert 'conversation_item_added' in agent
     assert '"action":"append_turn"' in agent
     assert 'owner_behavior_preferences' in agent
+    assert 'owner_workflow_preferences' in agent
+    assert 'limit=1200 if (k,v) in preferred else 500' in agent
 def test_unforced_personality_and_real_tools():
     agent=(ROOT/'agent/src/agent.py').read_text()
     assert 'Never use JSON, markdown, lists, tables, code' not in agent
