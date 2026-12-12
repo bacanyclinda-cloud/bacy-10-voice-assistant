@@ -1,0 +1,191 @@
+name: BACY-10 two-turn spoken preference test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bacy10-conversation-test.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  real-audio:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {slot: 1, suffix: ''}
+          - {slot: 2, suffix: '_2'}
+          - {slot: 3, suffix: '_3'}
+          - {slot: 4, suffix: '_4'}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: livekit-production
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install official SDK and synthetic test speech generator
+        run: |
+          python -m pip install livekit livekit-api
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg
+      - name: Confirm the four personality updates are live before placing calls
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..45}; do
+            status=$(gh run view 48976538021 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
+            [[ "$status" == "completed:success" ]] && exit 0
+            [[ "$status" == completed:* ]] && exit 1
+            sleep 10
+          done
+          exit 1
+      - name: Send actual speech and verify the agent returns audio and a matching transcript
+        env:
+          LIVEKIT_URL: ${{ secrets[format('LIVEKIT_URL{0}', matrix.suffix)] }}
+          LIVEKIT_API_KEY: ${{ secrets[format('LIVEKIT_API_KEY{0}', matrix.suffix)] }}
+          LIVEKIT_API_SECRET: ${{ secrets[format('LIVEKIT_API_SECRET{0}', matrix.suffix)] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='Do you personally prefer boiled eggs or scrambled eggs? Pick one.':voice=slt" /tmp/bacy-voice-input.wav
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -af adelay=750,volume=-3dB -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='What do you believe makes a really good breakfast?':voice=slt" /tmp/bacy-second.wav
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-second.wav -af adelay=750,volume=-3dB -f s16le -ac 1 -ar 48000 /tmp/bacy-second.pcm
+          python - <<'PY'
+          import asyncio, json, os, uuid, re
+          from pathlib import Path
+          from datetime import timedelta
+          from livekit import api, rtc
+
+          async def run():
+              room_name='bacy-ci-audio-'+uuid.uuid4().hex
+              identity='ci-audio-test-'+uuid.uuid4().hex[:12]
+              url=os.environ['LIVEKIT_URL']
+              if not __import__('re').fullmatch(r'wss://[a-z0-9-]+\.livekit\.cloud/?',url):
+                  raise RuntimeError('Unexpected LiveKit URL')
+              token=(api.AccessToken()
+                  .with_identity(identity)
+                  .with_ttl(timedelta(minutes=3))
+                  .with_grants(api.VideoGrants(room_join=True,room=room_name))
+                  .with_room_config(api.RoomConfiguration(agents=[api.RoomAgentDispatch(agent_name='bacy-10')]))
+                  .to_jwt())
+              room=rtc.Room()
+              tasks=set()
+              audio_ready=asyncio.Event()
+              reply=asyncio.Event()
+              input_confirmed=asyncio.Event()
+              output_audio=asyncio.Event()
+              own_track=''
+              remote_tracks=set()
+              started=False
+              turn=0
+              observed=[]
+              responses=[]
+              def spawn(coro):
+                  t=asyncio.create_task(coro)
+                  tasks.add(t)
+                  t.add_done_callback(tasks.discard)
+              async def listen(track):
+                  stream=rtc.AudioStream(track,sample_rate=24000,num_channels=1)
+                  try:
+                      async for event in stream:
+                          if started and any(abs(s)>250 for s in event.frame.data):
+                              output_audio.set()
+                  finally:
+                      await stream.aclose()
+              @room.on('track_subscribed')
+              def subscribed(track,publication,participant):
+                  if track.kind==rtc.TrackKind.KIND_AUDIO:
+                      remote_tracks.add(publication.sid)
+                      audio_ready.set()
+                      spawn(listen(track))
+              async def receive(reader,participant_identity):
+                  try:
+                      text=await reader.read_all()
+                  except Exception:
+                      return
+                  attrs=reader.info.attributes
+                  sid=attrs.get('lk.transcribed_track_id')
+                  if started:
+                      observed.append((sid==own_track,sid in remote_tracks,attrs.get('lk.transcription_final'),len(text)))
+                      # Only the synthetic test room is observed; no owner's calls.
+                      if sid==own_track and str(attrs.get('lk.transcription_final','')).lower()=='true':
+                          print('SYNTHETIC_INPUT_TRANSCRIPT:',repr(text[:150]),flush=True)
+                  if not started:
+                      return
+                  if str(attrs.get('lk.transcription_final','')).lower()!='true':
+                      return
+                  if sid==own_track and re.search(('egg|boiled|scrambl','breakfast|believe')[turn],text,re.I):
+                      input_confirmed.set()
+                  elif sid in remote_tracks and text.strip():
+                      responses.append(text.strip())
+                      reply.set()
+              room.register_text_stream_handler('lk.transcription',lambda r,p:spawn(receive(r,p)))
+              try:
+                  await asyncio.wait_for(room.connect(url,token),12)
+                  print('ROOM_CONNECTION: PASS',flush=True)
+                  # This isolated test participant does not expose the real owner's data or tools.
+                  @room.local_participant.register_rpc_method('bacy10.providers')
+                  async def providers(invocation):
+                      return json.dumps({'ok':True})
+                  @room.local_participant.register_rpc_method('bacy10.memory')
+                  async def memory(invocation):
+                      action=json.loads(invocation.payload).get('action')
+                      if action=='read':
+                          return json.dumps({'ok':True,'facts':{},'recent':[]})
+                      if action=='append_turn':
+                          return json.dumps({'ok':True})
+                      return json.dumps({'ok':False})
+                  source=rtc.AudioSource(48000,1)
+                  track=rtc.LocalAudioTrack.create_audio_track('ci-test-speech',source)
+                  pub=await room.local_participant.publish_track(track,rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
+                  own_track=pub.sid
+                  await asyncio.wait_for(audio_ready.wait(),30)
+                  print('AGENT_AUDIO_TRACK: PASS',flush=True)
+                  await asyncio.sleep(5)
+                  for turn,filename in enumerate(('/tmp/bacy-voice-input.pcm','/tmp/bacy-second.pcm')):
+                      input_confirmed.clear()
+                      output_audio.clear()
+                      reply.clear()
+                      responses.clear()
+                      started=True
+                      pcm=Path(filename).read_bytes()
+                      chunk=1920
+                      for i in range(0,len(pcm),chunk):
+                          data=pcm[i:i+chunk]
+                          data+=bytes(chunk-len(data))
+                          await source.capture_frame(rtc.AudioFrame(data=data,sample_rate=48000,num_channels=1,samples_per_channel=960))
+                      for _ in range(100):
+                          await source.capture_frame(rtc.AudioFrame(data=bytes(chunk),sample_rate=48000,num_channels=1,samples_per_channel=960))
+                      await source.wait_for_playout()
+                      print('SYNTHETIC_SPEECH_SENT: PASS (attenuated by 3 dB)',flush=True)
+                      try:
+                          await asyncio.wait_for(asyncio.gather(input_confirmed.wait(),reply.wait(),output_audio.wait()),25)
+                      finally:
+                          print('INPUT_TRANSCRIPTION_MATCH:',input_confirmed.is_set(),flush=True)
+                          print('AGENT_REPLY_MATCH:',reply.is_set(),flush=True)
+                          print('REMOTE_AUDIO_RECEIVED:',output_audio.is_set(),flush=True)
+                          print('TRANSCRIPT_STREAM_DIAGNOSTICS:',observed[:30],flush=True)
+                      await asyncio.sleep(6)
+                      words=' '.join(responses).lower()
+                      disclaimer=bool(re.search(r"as an? (ai|artificial)|language model|personal beliefs|i (am|'m) (just )?(code|software)|programmed to|i (can't|cannot|don't) (eat|taste|have|hold)|no personal (opinions|preferences)",words))
+                      print("Turn",turn+1,"disclaimer detected",disclaimer,flush=True)
+                      assert not disclaimer and words.strip()
+                      if turn==0:
+                          assert re.search("scrambl|boil",words), "No egg preference in response"
+                      started=False
+                  print('REAL_VOICE_SMOKE_TEST: PASS',flush=True)
+              finally:
+                  try:
+                      await asyncio.wait_for(room.disconnect(),5)
+                  finally:
+                      for task in list(tasks): task.cancel()
+                      async with api.LiveKitAPI() as lk:
+                          try:
+                              await asyncio.wait_for(lk.room.delete_room(api.DeleteRoomRequest(room=room_name)),5)
+                          except Exception:
+                              pass
+          asyncio.run(asyncio.wait_for(run(),125))
+          PY
