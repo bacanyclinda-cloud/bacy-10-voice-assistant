@@ -1,0 +1,50 @@
+name: BACY-10 original agent recovery package
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bacy10-recovery-package.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Retrieve exact last successful production revision
+        uses: actions/checkout@v4
+        with:
+          ref: 52a4d5043506290bb83536854c4da062a7a902e6
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - name: Generate original agent without modifying identity
+        run: python tools/bacy10_build_livekit_package.py --output source
+      - name: Resolve and validate the original agent
+        working-directory: source/agent
+        run: |
+          set -euo pipefail
+          uv lock --python 3.12
+          uv sync --python 3.12 --locked
+          uv run python -m compileall -q src
+          PYTHONPATH=src uv run pytest -q tests/test_owner_instruction_recovery.py tests/test_provider_preflight.py tests/test_provider_fallback.py tests/test_v39_live_websocket.py::test_live_api_version_is_pinned_to_working_endpoint
+      - name: Check private memory service test suite
+        run: node --test cloud/bacy10-memory-worker.test.mjs
+      - name: Build portable recovery bundle and source manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p recovery
+          git rev-parse HEAD > recovery/source-revision.txt
+          cd source/agent
+          find src -type f -name '*.py' -print0 | sort -z | xargs -0 sha256sum > ../../recovery/agent-source-sha256.txt
+          tar --exclude='./.venv' --exclude='./.git' --exclude='*/__pycache__' --exclude='./.pytest_cache' --exclude='./.env' --exclude='./.env.local' --exclude='*/.env' --exclude='*/.env.local' --exclude='*/node_modules' -czf ../../recovery/BACY10-original-agent.tar.gz .
+      - name: Publish exact source recovery bundle (no runtime credentials)
+        uses: actions/upload-artifact@v4
+        with:
+          name: BACY10-original-agent-recovery
+          path: recovery/
+          retention-days: 7
+          if-no-files-found: error
