@@ -53,14 +53,18 @@ async def _read(url):
     with tempfile.TemporaryDirectory(prefix="bacy-tor-") as folder:
         # Local socket is accessible only within this invocation's private directory.
         sock=str(Path(folder)/"client.sock")
+        config=Path(folder)/"torrc"
+        config.write_text("ClientOnly 1\n")
         proc=await asyncio.create_subprocess_exec(
-            "tor","-f","/dev/null","--DataDirectory",folder,
+            "tor","-f",str(config),"--DataDirectory",folder,
             "--ClientOnly","1","--SocksPort","unix:"+sock,
             "--Log","notice stdout","--__OwningControllerProcess",str(os.getpid()),
             stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         try:
             while True:
                 line=await proc.stdout.readline()
+                if os.environ.get("GITHUB_ACTIONS") and b"[warn]" in line:
+                    print(line.decode("utf8","replace")[:280],flush=True)
                 if not line:
                     raise RuntimeError("The Tor client stopped before connecting.")
                 if b"Bootstrapped 100%" in line:
@@ -80,6 +84,8 @@ async def _read(url):
                     if p.returncode is None:
                         p.kill()
                         await p.wait()
+                if os.environ.get("GITHUB_ACTIONS"):
+                    print("Tor HTTP client status",p.returncode,flush=True)
                 if p.returncode:
                     raise RuntimeError("The onion service did not return a readable page over Tor.")
                 body,status,kind,redirect=data.rsplit(b"\n",3)
