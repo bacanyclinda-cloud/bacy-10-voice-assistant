@@ -1,0 +1,53 @@
+name: BACY-10 independent recovery bridge validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'infra/livekit-selfhost-recovery.mjs'
+      - '.github/workflows/bacy10-selfhost-validation.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify token routing and independent backup security
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createHmac } from 'node:crypto';
+          import bridge from './infra/livekit-selfhost-recovery.mjs';
+          const env={LIVEKIT_URL:'wss://primary.example.test',LIVEKIT_API_KEY:'primary-test',LIVEKIT_API_SECRET:'primary-test-secret',BACY10_PAIRING_KEY:'fake-test-code',SELF_HOSTED_ENABLED:'true',SELF_HOSTED_LIVEKIT_URL:'wss://backup.example.test',SELF_HOSTED_API_KEY:'backup-test',SELF_HOSTED_API_SECRET:'backup-test-secret'};
+          const req=(path,code='fake-test-code')=>new Request('https://bridge.example.test'+path,{method:'POST',headers:{Authorization:'Bearer '+code}});
+          function validate(token,key,secret){
+            const [h,p,s]=token.split('.');
+            const claims=JSON.parse(Buffer.from(p,'base64url'));
+            assert.equal(claims.iss,key);
+            assert.equal(claims.roomConfig.agents[0].agentName,'bacy-10');
+            assert.equal(s,createHmac('sha256',secret).update(h+'.'+p).digest('base64url'));
+          }
+          const primary=await bridge.fetch(req('/token'),env);
+          assert.equal(primary.status,201);
+          const a=await primary.json();
+          assert.equal(a.server_url,env.LIVEKIT_URL);
+          validate(a.participant_token,env.LIVEKIT_API_KEY,env.LIVEKIT_API_SECRET);
+          const backup=await bridge.fetch(req('/token/backup'),env);
+          assert.equal(backup.status,201);
+          const b=await backup.json();
+          assert.equal(new URL(b.server_url).host,'backup.example.test');
+          validate(b.participant_token,env.SELF_HOSTED_API_KEY,env.SELF_HOSTED_API_SECRET);
+          assert.equal((await bridge.fetch(req('/token/backup','wrong'),env)).status,401);
+          assert.equal((await bridge.fetch(req('/token/backup'),{...env,SELF_HOSTED_ENABLED:'false'})).status,503);
+          for(const url of ['wss://another.livekit.cloud','wss://another.livekit.cloud.','ws://backup.example.test','wss://localhost','wss://backup.example.test/?token=x']){
+            assert.equal((await bridge.fetch(req('/token/backup'),{...env,SELF_HOSTED_LIVEKIT_URL:url})).status,503);
+          }
+          console.log('PASS: primary token, independent backup token, signatures, original agent name, pairing enforcement, disabled and cloud backup rejection');
+          JS
