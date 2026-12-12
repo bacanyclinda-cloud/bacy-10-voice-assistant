@@ -1,4 +1,4 @@
-name: BACY 10 saved preference and phone tool integration
+name: BACY 10 conversational follow-through
 on:
   push:
     branches: [main]
@@ -16,10 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: qMa3X6QKW8pr}
-          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: qfjhNS2UQf4c}
-          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: VAPmck5kqG86}
-          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: hxabYjghkUeZ}
+          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: DaJLMBwpmeLR}
+          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: ZbaFxZkUDqAC}
+          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: fP8Y8YLQkimF}
+          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: 9YJtRyNo298b}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
