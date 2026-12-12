@@ -17,7 +17,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify deployed source and project isolation
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node infra/voice-routing/test.mjs
+      - name: Preserve original bindings and enable new-call routing
         env:
           CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           URL1: ${{ secrets.LIVEKIT_URL }}
@@ -40,11 +44,14 @@ jobs:
           auth={'Authorization':'Bearer '+os.environ['CF']}
           def check(r):
               print('Cloudflare status',r.status_code,flush=True)
+              if not r.ok:
+                  print('Error codes', [x.get('code') for x in r.json().get('errors',[])])
               r.raise_for_status()
               return r
           current=check(requests.get(endpoint,headers=auth,timeout=20)).text
           original=Path('infra/livekit-selfhost-recovery.mjs').read_text().strip()
-          assert original in current and current.count('Content-Disposition:')==1
+          router=Path('infra/voice-routing/router.mjs').read_text().strip()
+          assert current.split('\r\n\r\n',1)[-1].rsplit('\r\n--',1)[0].strip() in (original,router) and current.count('Content-Disposition:')==1
           settings=check(requests.get(endpoint+'/settings',headers=auth,timeout=20)).json()['result']
           print('Binding names', [x['name'] for x in settings['bindings']])
           for prefix in ['URL','API_KEY','API_SECRET']:
@@ -52,4 +59,38 @@ jobs:
               assert len(values)==4 and '' not in values
               if prefix=='URL': assert all(re.fullmatch(r'wss://[a-z0-9-]+\.livekit\.cloud',x) for x in values)
           print('Four distinct credentials verified')
+          prior={b['name']:b for b in settings['bindings']}
+          keep={'BACY10_PAIRING_KEY','LIVEKIT_URL','LIVEKIT_API_KEY','LIVEKIT_API_SECRET'}
+          assert keep.issubset(prior)
+          assert prior['LIVEKIT_URL']['text'].rstrip('/')==os.environ['URL1'].rstrip('/')
+          cron=endpoint+'/schedules'
+          schedules=check(requests.get(cron,headers=auth,timeout=20)).json()['result']['schedules']
+          assert all(s['cron']=='*/2 * * * *' for s in schedules)
+          bindings=[{'name':'ROUTING','type':'kv_namespace','namespace_id':'79547031fd224cf3bfd8426917682a43'}]
+          for i in '234':
+              for k in ['URL','API_KEY','API_SECRET']:
+                  bindings.append({'name':'LIVEKIT_'+k+'_'+i,'type':'secret_text','text':os.environ[k+i]})
+          assert set(prior).issubset(keep|{b['name'] for b in bindings})
+          def upload(source,extras):
+              meta={'main_module':'bridge.mjs','compatibility_date':settings['compatibility_date'],
+                    'bindings':[{'name':name,'type':'inherit'} for name in keep]+extras}
+              files={'metadata':(None,json.dumps(meta),'application/json'),
+                     'bridge.mjs':('bridge.mjs',source,'application/javascript+module')}
+              check(requests.put(endpoint,headers=auth,files=files,timeout=45))
+          upload(router,bindings)
+          try:
+              new=check(requests.get(endpoint+'/settings',headers=auth,timeout=20)).json()['result']
+              assert {b['name'] for b in new['bindings']}==keep|{b['name'] for b in bindings}
+              check(requests.put(cron,headers=auth,json=[{'cron':'*/2 * * * *'}],timeout=20))
+              import time
+              time.sleep(5)
+              url='https://bacy10-livekit-bridge.loopsecure-bacanyclinda.workers.dev'
+              assert requests.get(url+'/health',timeout=15).json()['configured']
+              assert requests.post(url+'/token',timeout=15).status_code==401
+              print('PASS deployed, original pairing preserved, scheduler configured')
+          except Exception:
+              if original in current:
+                  upload(original,[])
+                  check(requests.put(cron,headers=auth,json=[],timeout=20))
+              raise
           PY
