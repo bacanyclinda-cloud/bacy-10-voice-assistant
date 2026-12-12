@@ -7,6 +7,7 @@ on:
 permissions: {}
 jobs:
   inspect:
+    name: Verify BACY-10 identities and states across four projects
     runs-on: ubuntu-latest
     timeout-minutes: 8
     environment: livekit-production
