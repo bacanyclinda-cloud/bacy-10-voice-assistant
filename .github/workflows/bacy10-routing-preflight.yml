@@ -1,17 +1,55 @@
-name: BACY-10 routing configuration check
+name: BACY-10 token bridge deployment
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/bacy10-routing-preflight.yml']
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
+concurrency: bacy10-token-bridge
 jobs:
-  check:
+  bridge:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment: livekit-production
     steps:
-      - name: Check deployment access without reading secret values
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify deployed source and project isolation
+        env:
+          CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          URL1: ${{ secrets.LIVEKIT_URL }}
+          API_KEY1: ${{ secrets.LIVEKIT_API_KEY }}
+          API_SECRET1: ${{ secrets.LIVEKIT_API_SECRET }}
+          URL2: ${{ secrets.LIVEKIT_URL_2 }}
+          API_KEY2: ${{ secrets.LIVEKIT_API_KEY_2 }}
+          API_SECRET2: ${{ secrets.LIVEKIT_API_SECRET_2 }}
+          URL3: ${{ secrets.LIVEKIT_URL_3 }}
+          API_KEY3: ${{ secrets.LIVEKIT_API_KEY_3 }}
+          API_SECRET3: ${{ secrets.LIVEKIT_API_SECRET_3 }}
+          URL4: ${{ secrets.LIVEKIT_URL_4 }}
+          API_KEY4: ${{ secrets.LIVEKIT_API_KEY_4 }}
+          API_SECRET4: ${{ secrets.LIVEKIT_API_SECRET_4 }}
         run: |
-          echo "CLOUDFLARE_API_TOKEN configured = ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}"
-          echo "CF_API_TOKEN configured = ${{ secrets.CF_API_TOKEN != '' }}"
-          echo "CLOUDFLARE_WORKERS_API_TOKEN configured = ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN != '' }}"
+          python - <<'PY'
+          from pathlib import Path
+          import requests, os, re, json
+          endpoint='https://api.cloudflare.com/client/v4/accounts/0f09be76e1058d00a2c1217a327aa00d/workers/scripts/bacy10-livekit-bridge'
+          auth={'Authorization':'Bearer '+os.environ['CF']}
+          def check(r):
+              print('Cloudflare status',r.status_code,flush=True)
+              r.raise_for_status()
+              return r
+          current=check(requests.get(endpoint,headers=auth,timeout=20)).text
+          original=Path('infra/livekit-selfhost-recovery.mjs').read_text().strip()
+          assert original in current and current.count('Content-Disposition:')==1
+          settings=check(requests.get(endpoint+'/settings',headers=auth,timeout=20)).json()['result']
+          print('Binding names', [x['name'] for x in settings['bindings']])
+          for prefix in ['URL','API_KEY','API_SECRET']:
+              values={os.environ[prefix+str(i)].strip().rstrip('/') for i in range(1,5)}
+              assert len(values)==4 and '' not in values
+              if prefix=='URL': assert all(re.fullmatch(r'wss://[a-z0-9-]+\.livekit\.cloud',x) for x in values)
+          print('Four distinct credentials verified')
+          PY
