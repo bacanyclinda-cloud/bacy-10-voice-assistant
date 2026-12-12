@@ -7,10 +7,19 @@ on:
 permissions:
   contents: read
   actions: read
-concurrency: bacy10-verify-preference-restore
+concurrency: bacy10-owner-voice-style
 jobs:
   upgrade:
     if: github.ref == 'refs/heads/main'
+    environment: livekit-production
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: qMa3X6QKW8pr}
+          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: qfjhNS2UQf4c}
+          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: VAPmck5kqG86}
+          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: hxabYjghkUeZ}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -37,7 +46,7 @@ jobs:
           python additions/infra/voice-style/personality.py source/agent
           python additions/infra/phone-controls/extend.py source/agent
           python additions/infra/voice-style/preference_context.py source/agent
-      - name: Check startup preference timing and extended controls
+      - name: Resolve and validate the enhanced agent
         working-directory: source/agent
         run: |
           set -euo pipefail
@@ -47,3 +56,57 @@ jobs:
           PYTHONPATH=src uv run pytest -q tests/test_preference_context.py tests/test_controls.py tests/test_owner_instruction_recovery.py tests/test_provider_preflight.py tests/test_provider_fallback.py tests/test_v39_live_websocket.py::test_live_api_version_is_pinned_to_working_endpoint
       - name: Check private memory service test suite
         run: node --test cloud/bacy10-memory-worker.test.mjs
+      - name: Wait for the signed Android controls APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..75}; do
+            state=$(gh run view 48973033559 --repo "$GITHUB_REPOSITORY" --json status,conclusion,jobs --jq 'if any(.jobs[].steps[]; (.name | startswith("Verify package")) and .conclusion=="success") then "ready" else .status end')
+            if [[ "$state" == ready ]]; then exit 0; fi
+            if [[ "$state" == completed ]]; then exit 1; fi
+            sleep 12
+          done
+          exit 1
+      - name: Install LiveKit CLI
+        run: curl -fsSL https://get.livekit.io/cli | bash
+      - name: Update exact existing agent and retain server secrets
+        working-directory: source/agent
+        env:
+          LIVEKIT_LEGACY_AUTH: '1'
+          TARGET: ${{ secrets[format('LIVEKIT_URL{0}', matrix.suffix)] }}
+          KEY: ${{ secrets[format('LIVEKIT_API_KEY{0}', matrix.suffix)] }}
+          SECRET: ${{ secrets[format('LIVEKIT_API_SECRET{0}', matrix.suffix)] }}
+          EXPECTED: ${{ matrix.agent }}
+          PRIOR: ${{ matrix.prior }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${TARGET%/}" =~ ^wss://[a-z0-9-]+\.livekit\.cloud$ && -n "$KEY" && -n "$SECRET" ]]
+          lk project add --url "$TARGET" --api-key "$KEY" --api-secret "$SECRET" --default selected
+          unset KEY SECRET
+          cat > "$RUNNER_TEMP/verify.py" <<'PY'
+          import json,os,sys
+          d=json.load(sys.stdin)
+          agents=d.get('agents',[]) if isinstance(d,dict) else d
+          rows=[a for a in agents if a.get('agentId')==os.environ['EXPECTED'] and a.get('agentName')=='bacy-10']
+          if len(rows)!=1: sys.exit("Identity mismatch")
+          a=rows[0]
+          version=a.get('version')
+          states=[s.get('status') for s in a.get('agentDeployments',[])]
+          print("BACY version",version,"states",states,flush=True)
+          if not version or not states or any(s!='Running' for s in states): sys.exit(1)
+          sys.exit(0 if (version==os.environ['PRIOR'])==(sys.argv[1]=='before') else 1)
+          PY
+          check_version() {
+            lk --project selected agent list --json | python "$RUNNER_TEMP/verify.py" "$1"
+          }
+          check_version before
+          lk --project selected agent deploy --id "$EXPECTED"
+          for attempt in {1..48}; do
+            if check_version after; then
+              echo "PASS verified new version running"
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
