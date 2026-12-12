@@ -1,0 +1,46 @@
+name: BACY public research source connectivity
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bacy10-research-check.yml', 'infra/research/onion_page.py']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test direct public feeds
+        run: |
+          python tools/bacy10_build_livekit_package.py --output source
+          export PYTHONPATH=infra/research:source/agent/src
+          python - <<'PY'
+          from public_research import lookup
+          from concurrent.futures import ThreadPoolExecutor
+          def run(x):
+              try:
+                  r=lookup(x[1],x[0])
+                  print(x[0],r.get("engine") or r.get("source") or r.get("clarify"),str(r.get("results",[{}])[0].get("title",""))[:80],r.get("as_of",""),r.get("place",""),flush=True)
+              except Exception as e: print(x[0],type(e).__name__,str(e)[:75],flush=True)
+          with ThreadPoolExecutor(6) as pool: list(pool.map(run,[("web","South African Reserve Bank"),("news","South Africa"),("papers","solar energy"),("reference","Nelson Mandela"),("weather","Johannesburg, ZA"),("currency","100 USD ZAR")]))
+          PY
+      - name: Verify the Tor Project homepage via its published onion address
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tor curl
+          export PYTHONPATH=infra/research
+          python - <<'PY'
+          import asyncio
+          from onion_page import read_onion
+          result=asyncio.run(read_onion("http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/"))
+          if "error" in result: raise SystemExit(result["error"])
+          assert "Tor Project" in result["text"]
+          print("PASS official Tor Project page via Tor",len(result["text"]))
+          PY
