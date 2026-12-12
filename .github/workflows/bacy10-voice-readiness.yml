@@ -33,6 +33,8 @@ jobs:
           set -euo pipefail
           umask 077
           trap 'rm -f "$RUNNER_TEMP"/bacy-readiness-*' EXIT
+          declare -A project_slots
+          declare -A credential_slots
           for slot in 1 2 3 4; do
             suffix="_$slot"
             [[ "$slot" != 1 ]] || suffix=""
@@ -49,6 +51,20 @@ jobs:
             if ! [[ "$url" =~ ^wss://[a-zA-Z0-9-]+\.livekit\.cloud/?$ ]]; then
               echo "SLOT_$slot: INVALID_CLOUD_URL"
               continue
+            fi
+            normalized="${url%/}"
+            project_hash="$(printf '%s' "$normalized" | sha256sum | cut -d' ' -f1)"
+            cred_hash="$(printf '%s\n%s\n%s' "$normalized" "$key" "$secret" | sha256sum | cut -d' ' -f1)"
+            if [[ -n "${project_slots[$project_hash]:-}" ]]; then
+              echo "SLOT_$slot: SAME_PROJECT_AS_SLOT_${project_slots[$project_hash]}"
+            else
+              project_slots[$project_hash]="$slot"
+              echo "SLOT_$slot: DISTINCT_PROJECT"
+            fi
+            if [[ -n "${credential_slots[$cred_hash]:-}" ]]; then
+              echo "SLOT_$slot: SAME_CREDENTIAL_SET_AS_SLOT_${credential_slots[$cred_hash]}"
+            else
+              credential_slots[$cred_hash]="$slot"
             fi
             if ! lk project add --url "$url" --api-key "$key" --api-secret "$secret" --default "bacy-readiness-$slot" > "$RUNNER_TEMP/bacy-readiness-$slot.log" 2>&1; then
               echo "SLOT_$slot: PROJECT_CONFIGURATION_FAILED"
