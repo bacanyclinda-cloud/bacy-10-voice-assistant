@@ -1,0 +1,71 @@
+name: BACY-10 voice readiness (read only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bacy10-voice-readiness.yml']
+permissions: {}
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: livekit-production
+    steps:
+      - name: Install official LiveKit CLI
+        run: curl -fsSL https://get.livekit.io/cli | bash
+      - name: Validate project authentication and existing agents without deployment
+        shell: bash
+        env:
+          LIVEKIT_LEGACY_AUTH: '1'
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+          LIVEKIT_URL_2: ${{ secrets.LIVEKIT_URL_2 }}
+          LIVEKIT_API_KEY_2: ${{ secrets.LIVEKIT_API_KEY_2 }}
+          LIVEKIT_API_SECRET_2: ${{ secrets.LIVEKIT_API_SECRET_2 }}
+          LIVEKIT_URL_3: ${{ secrets.LIVEKIT_URL_3 }}
+          LIVEKIT_API_KEY_3: ${{ secrets.LIVEKIT_API_KEY_3 }}
+          LIVEKIT_API_SECRET_3: ${{ secrets.LIVEKIT_API_SECRET_3 }}
+          LIVEKIT_URL_4: ${{ secrets.LIVEKIT_URL_4 }}
+          LIVEKIT_API_KEY_4: ${{ secrets.LIVEKIT_API_KEY_4 }}
+          LIVEKIT_API_SECRET_4: ${{ secrets.LIVEKIT_API_SECRET_4 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP"/bacy-readiness-*' EXIT
+          for slot in 1 2 3 4; do
+            suffix="_$slot"
+            [[ "$slot" != 1 ]] || suffix=""
+            urlname="LIVEKIT_URL$suffix"
+            keyname="LIVEKIT_API_KEY$suffix"
+            secretname="LIVEKIT_API_SECRET$suffix"
+            url="${!urlname}"
+            key="${!keyname}"
+            secret="${!secretname}"
+            if [[ -z "$url" || -z "$key" || -z "$secret" ]]; then
+              echo "SLOT_$slot: MISSING_CREDENTIAL"
+              continue
+            fi
+            if ! [[ "$url" =~ ^wss://[a-zA-Z0-9-]+\.livekit\.cloud/?$ ]]; then
+              echo "SLOT_$slot: INVALID_CLOUD_URL"
+              continue
+            fi
+            if ! lk project add --url "$url" --api-key "$key" --api-secret "$secret" --default "bacy-readiness-$slot" > "$RUNNER_TEMP/bacy-readiness-$slot.log" 2>&1; then
+              echo "SLOT_$slot: PROJECT_CONFIGURATION_FAILED"
+              continue
+            fi
+            if ! lk agent list --json > "$RUNNER_TEMP/bacy-readiness-$slot.json" 2>> "$RUNNER_TEMP/bacy-readiness-$slot.log"; then
+              echo "SLOT_$slot: AGENT_LIST_FAILED"
+              continue
+            fi
+            python - "$slot" "$RUNNER_TEMP/bacy-readiness-$slot.json" <<'PY'
+          import json,sys
+          slot=sys.argv[1]
+          data=json.load(open(sys.argv[2]))
+          agents=data.get('agents',[]) if isinstance(data,dict) else data
+          if not isinstance(agents,list):
+              raise SystemExit('Unexpected agent list schema')
+          matches=[a for a in agents if str(a.get('agentName','')).strip().lower()=='bacy-10']
+          print(f'SLOT_{slot}: AUTHENTICATED; BACY_AGENT_COUNT={len(matches)}; TOTAL_AGENT_COUNT={len(agents)}')
+          PY
+          done
