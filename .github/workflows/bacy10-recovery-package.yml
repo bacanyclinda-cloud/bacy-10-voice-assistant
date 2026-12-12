@@ -14,7 +14,7 @@ jobs:
       - name: Retrieve exact last successful production revision
         uses: actions/checkout@v4
         with:
-          ref: 52a4d5043506290bb83536854c4da062a7a902e6
+          ref: 60c77231c981da0659d862d8fee594bf619e5758
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -41,6 +41,11 @@ jobs:
           cd source/agent
           find src -type f -name '*.py' -print0 | sort -z | xargs -0 sha256sum > ../../recovery/agent-source-sha256.txt
           tar --exclude='./.venv' --exclude='./.git' --exclude='*/__pycache__' --exclude='./.pytest_cache' --exclude='./.env' --exclude='./.env.local' --exclude='*/.env' --exclude='*/.env.local' --exclude='*/node_modules' -czf ../../recovery/BACY10-original-agent.tar.gz .
+      - name: Verify archive integrity and record checksum
+        run: |
+          gzip -t recovery/BACY10-original-agent.tar.gz
+          cd recovery
+          sha256sum BACY10-original-agent.tar.gz > archive-sha256.txt
       - name: Publish exact source recovery bundle (no runtime credentials)
         uses: actions/upload-artifact@v4
         with:
