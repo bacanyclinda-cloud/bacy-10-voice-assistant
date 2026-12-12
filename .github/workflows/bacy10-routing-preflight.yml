@@ -1,0 +1,17 @@
+name: BACY-10 routing configuration check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bacy10-routing-preflight.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    environment: livekit-production
+    steps:
+      - name: Check deployment access without reading secret values
+        run: |
+          echo "CLOUDFLARE_API_TOKEN configured = ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}"
+          echo "CF_API_TOKEN configured = ${{ secrets.CF_API_TOKEN != '' }}"
+          echo "CLOUDFLARE_WORKERS_API_TOKEN configured = ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN != '' }}"
