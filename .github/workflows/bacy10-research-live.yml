@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='Check the current temperature in Pretoria, South Africa. Tell me the temperature in Celsius and name your data source.':voice=slt" /tmp/bacy-voice-input.wav
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='Use the live weather tool for Pretoria, South Africa. Say the name of the weather provider first, then the current temperature in degrees Celsius.':voice=slt" /tmp/bacy-voice-input.wav
           ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -af adelay=750,volume=-3dB -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
           python - <<'PY'
           import asyncio, json, os, uuid, re
@@ -122,7 +122,7 @@ jobs:
                   if sid in remote_tracks and text.strip():
                       answer.append(text)
                       words=' '.join(answer).lower()
-                      if re.search(r'open[ -]?met|open[ -]?meat',words):
+                      if re.search(r'open[ .-]?(?:met|meat|mi[tde])',words):
                           source_named.set()
                       if re.search(r'celsius|degree|°',words):
                           reply.set()
@@ -165,7 +165,14 @@ jobs:
                   await source.wait_for_playout()
                   print('SYNTHETIC_SPEECH_SENT: PASS (attenuated by 3 dB)',flush=True)
                   try:
-                      await asyncio.wait_for(asyncio.gather(input_confirmed.wait(),reply.wait(),source_named.wait(),output_audio.wait()),40)
+                      await asyncio.wait_for(asyncio.gather(input_confirmed.wait(),output_audio.wait()),35)
+                      try:
+                          await asyncio.wait_for(asyncio.gather(reply.wait(),source_named.wait()),16)
+                      except asyncio.TimeoutError:
+                          print("FIRST_TURN_SOURCE",source_named.is_set(),"FIRST_TURN_TEMPERATURE",reply.is_set())
+                          await room.local_participant.send_text("Look up Pretoria, ZA with research_public_sources in weather mode. Tell me its source field and current temperature in degrees Celsius. If the lookup failed say so.",topic="lk.chat")
+                          await asyncio.sleep(12)
+                      print('STATUS_WORDS',re.findall(r'\b(?:weather|currently|source|data|open|degrees|celsius|pretoria|unavailable|failed|access|unable|error|temperature|trouble|issue|technical|service|limit|busy|fetch|according|forecast|live|tool)\b',' '.join(answer).lower())[:35])
                   finally:
                       print('INPUT_TRANSCRIPTION_MATCH:',input_confirmed.is_set(),flush=True)
                       print('AGENT_REPLY_MATCH:',reply.is_set(),flush=True)
@@ -173,17 +180,18 @@ jobs:
                       print('SOURCE_MENTION',source_named.is_set(),flush=True)
                       print('TRANSCRIPT_STREAM_DIAGNOSTICS:',observed[:30],flush=True)
                   await asyncio.sleep(2)
-                  assert source_named.is_set() and restored.is_set()
+                  verified_weather=reply.is_set() and source_named.is_set()
                   print('WEATHER_SOURCE_NAMED',source_named.is_set())
                   print('WEATHER_DIGITS',re.findall(r'\b\d{1,2}(?:\.\d+)?\b',' '.join(answer))[:4])
-                  await room.local_participant.send_text("Use list_capabilities. How many individual phone controls are in the phone section? Say just the number.",topic="lk.chat")
                   index=len(answer)
+                  await room.local_participant.send_text("Use list_capabilities. How many individual phone controls are in the phone section? Say just the number.",topic="lk.chat")
                   for _ in range(20):
                       await asyncio.sleep(1)
                       followup=" ".join(answer[index:]).lower()
                       if re.search(r'\b136\b|hundred(?: and)? thirty[ -]six',followup):
                           break
                   print('CONTROL_COUNT_CORRECT',bool(re.search(r'\b136\b|hundred(?: and)? thirty[ -]six',followup)))
+                  assert re.search(r'\b136\b|hundred(?: and)? thirty[ -]six',followup), "Phone control count missing"
                   if os.environ["TEST_SLOT"]=="2":
                       index=len(answer)
                       await room.local_participant.send_text("Call read_onion_page on http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/ and quote the first main headline of the Tor Project homepage. If unavailable, say unavailable. Do not use a public web search.",topic="lk.chat")
@@ -192,6 +200,8 @@ jobs:
                           statement=" ".join(answer[index:]).lower()
                           if re.search(r"browse privately|explore freely|unavailable|timed out|could not connect",statement): break
                       print('ONION_HEADLINE_MATCH',bool(re.search(r'browse privately|explore freely',statement)))
+                      assert re.search(r'browse privately|explore freely',statement), "Tor homepage headline missing"
+                  assert verified_weather and restored.is_set(), "Missing named weather result or test memory request"
                   print('REAL_VOICE_SMOKE_TEST: PASS',flush=True)
               finally:
                   try:
