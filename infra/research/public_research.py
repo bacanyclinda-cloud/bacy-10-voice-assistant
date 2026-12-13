@@ -324,3 +324,10 @@ def web_address(value):
         host+=":"+str(parsed.port)
     return urlunsplit((parsed.scheme,host,quote(parsed.path,safe="/%:@-._~!$&'()*+,;="),
                        parsed.query.replace(" ","%20"),parsed.fragment.replace(" ","%20")))
+
+
+def maps_search_link(query):
+    query=public_terms(query)
+    if len(query)>180 or "://" in query:
+        raise ValueError("Use a short place name or business category and area.")
+    return "https://www.google.com/maps/search/?"+urlencode({"api":"1","query":query})
