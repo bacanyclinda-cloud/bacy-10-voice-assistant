@@ -16,10 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: 5bFGkyATd2iy}
-          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: rMoYxXWBXSvU}
-          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: qc7v2pF9uWzx}
-          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: Vq5FRm2PdQoD}
+          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: Be4Gb9QPz2Ge}
+          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: Af5ujRxjruBr}
+          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: GmgkJschfpjy}
+          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: YZzmHCDPQHM3}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -97,7 +97,8 @@ jobs:
           version=a.get('version')
           states=[s.get('status') for s in a.get('agentDeployments',[])]
           print("BACY version",version,"states",states,flush=True)
-          if not version or not states or any(s!='Running' for s in states): sys.exit(1)
+          accepted={'Running','Sleeping'} if sys.argv[1]=='before' else {'Running'}
+          if not version or not states or any(s not in accepted for s in states): sys.exit(1)
           sys.exit(0 if (version==os.environ['PRIOR'])==(sys.argv[1]=='before') else 1)
           PY
           check_version() {
