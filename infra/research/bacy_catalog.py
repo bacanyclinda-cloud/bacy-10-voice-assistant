@@ -11,7 +11,9 @@ DIRECTORIES=("facebook.com","instagram.com","tiktok.com","linkedin.com","x.com",
              "brabys.com","snupit.co.za","yellowpages.co.za","cylex.net","cybo.com",
              "africabizinfo.com","zaubee.com","foursquare.com","yellosa.co.za",
              "openstreetmap.org","wikipedia.org","business.site","hellopeter.com",
-             "youtube.com","businesslist.co.za","linktr.ee","whatsapp.com","hotfrog.co.za")
+             "youtube.com","businesslist.co.za","linktr.ee","whatsapp.com","hotfrog.co.za",
+             "worldplaces.me","mapcarta.com","worldorgs.com","showaround.com","restaurantguru.com",
+             "zomato.com","tripadvisor.co.uk","foursquare.co.za","sa-venues.com","wanderlog.com")
 
 def site_kind(url):
     try:
