@@ -1,4 +1,4 @@
-name: BACY 10 conversational opinions and public venue search
+name: BACY 10 research and full capabilities
 on:
   push:
     branches: [main]
@@ -16,10 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: mNhSvjQTqac7}
-          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: XoVJfg8DahGF}
-          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: RbXf473S4AGh}
-          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: KwxzwJMHyBqM}
+          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: 5bFGkyATd2iy}
+          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: rMoYxXWBXSvU}
+          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: qc7v2pF9uWzx}
+          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: Vq5FRm2PdQoD}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -35,6 +35,7 @@ jobs:
           sparse-checkout: |
             infra/voice-style
             infra/phone-controls
+            infra/research
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -47,6 +48,7 @@ jobs:
           python additions/infra/phone-controls/extend.py source/agent
           python additions/infra/voice-style/preference_context.py source/agent
           python additions/infra/voice-style/conversation.py source/agent
+          python additions/infra/research/install.py source/agent
       - name: Resolve and validate the enhanced agent
         working-directory: source/agent
         run: |
@@ -54,7 +56,7 @@ jobs:
           uv lock --python 3.12
           uv sync --python 3.12 --locked
           uv run python -m compileall -q src
-          PYTHONPATH=src uv run pytest -q tests/test_social_search.py tests/test_preference_context.py tests/test_controls.py tests/test_owner_instruction_recovery.py tests/test_provider_preflight.py tests/test_provider_fallback.py tests/test_v39_live_websocket.py::test_live_api_version_is_pinned_to_working_endpoint
+          PYTHONPATH=src uv run pytest -q tests/test_research.py tests/test_catalog.py tests/test_quick_search.py tests/test_social_search.py tests/test_preference_context.py tests/test_controls.py tests/test_owner_instruction_recovery.py tests/test_provider_preflight.py tests/test_provider_fallback.py tests/test_v39_live_websocket.py::test_live_api_version_is_pinned_to_working_endpoint
       - name: Check private memory service test suite
         run: node --test cloud/bacy10-memory-worker.test.mjs
       - name: Wait for the signed Android controls APK
