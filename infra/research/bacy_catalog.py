@@ -13,7 +13,8 @@ DIRECTORIES=("facebook.com","instagram.com","tiktok.com","linkedin.com","x.com",
              "openstreetmap.org","wikipedia.org","business.site","hellopeter.com",
              "youtube.com","businesslist.co.za","linktr.ee","whatsapp.com","hotfrog.co.za",
              "worldplaces.me","mapcarta.com","worldorgs.com","showaround.com","restaurantguru.com",
-             "zomato.com","tripadvisor.co.uk","foursquare.co.za","sa-venues.com","wanderlog.com")
+             "zomato.com","tripadvisor.co.uk","foursquare.co.za","sa-venues.com","wanderlog.com",
+             "cylex.net.za","placedigger.com","hungryfoody.com","zaubacorp.com","foodbevg.com")
 
 def site_kind(url):
     try:
@@ -28,8 +29,23 @@ def site_kind(url):
         return "unknown"
 
 
+
+# Preserve the public switchboard or shop line exactly as published, including
+# leading zeros. Never take the first random sequence of digits on a page.
+def shop_phones(tags):
+    phones=[]
+    for key in ("contact:phone","phone","contact:mobile","mobile"):
+        for item in re.split(r"[;,/]",str(tags.get(key) or "")):
+            line=item.strip()
+            digits=re.sub(r"\D","",line)
+            if (re.fullmatch(r"\+?[0-9() .-]{7,28}",line) and 7<=len(digits)<=15
+                    and len(set(digits))>1 and all(re.sub(r"\D","",n)!=digits for n in phones)):
+                phones.append(line)
+    return phones[:2]
+
+
 def listings(category, area):
-    # One bounded public place search. No contacts, private addresses or bulk export.
+    # Public shop listings only. Keep the source URL for each business line.
     topic=public_terms(category+" in "+area)
     data=json.loads(get("https://nominatim.openstreetmap.org/search",{
         "q":topic,"format":"jsonv2","limit":10,"extratags":1,"namedetails":1,
@@ -47,23 +63,36 @@ def listings(category, area):
         url=tags.get("website") or tags.get("contact:website") or ""
         if site_kind(url)=="possible site":
             continue
-        rows.append({"name":name[:120],"area":area,"evidence":"No standalone website listed in this record",
-                     "listing":"https://www.openstreetmap.org/"+row["osm_type"]+"/"+str(row["osm_id"])})
+        link="https://www.openstreetmap.org/"+row["osm_type"]+"/"+str(row["osm_id"])
+        phones=shop_phones(tags)
+        rows.append({"name":name[:120],"area":area,"listing_location":str(row.get("display_name",""))[:240],
+                     "evidence":"No standalone website listed in this record","listing":link,
+                     "listed_business_phones":phones,"phone_source":link if phones else None})
+    rows.sort(key=lambda row:not row["listed_business_phones"])
     return rows[:5]
 
 
 async def business(category,area,name):
     area=public_terms(area)
     if name.strip():
-        query=public_terms(name+" "+area+" official website")
-        try:
-            evidence=await asyncio.to_thread(research,query,"web")
-        except SearchUnavailable:
-            return {"status":"Unknown. Search failed. No conclusion about website ownership."}
-        for result in evidence["results"]:
-            result["link_type"]=site_kind(result["url"])
-        evidence["status"]="Verify name and area on candidate pages. Search snippets alone do not establish ownership or absence."
-        return evidence
+        name=public_terms(name)
+        async def search(suffix):
+            query=public_terms(name+" "+area+" "+suffix)
+            try:
+                return await asyncio.to_thread(research,query,"web")
+            except (SearchUnavailable,TimeoutError,OSError):
+                return {}
+        sites,contacts=await asyncio.gather(search("official website"),search("contact phone number"))
+        results={}
+        for data in (sites,contacts):
+            for row in data.get("results",[]):
+                row["link_type"]=site_kind(row["url"])
+                results.setdefault(row["url"],row)
+        return {"business":name,"area":area,"results":list(results.values()),
+                "website_search_succeeded":bool(sites.get("results")),
+                "contact_search_succeeded":bool(contacts.get("results")),
+                "checked_utc":sites.get("checked_utc") or contacts.get("checked_utc"),
+                "status":"Open matching pages. Confirm branch and location. Check tel links and labelled contact details. A failed search leaves status unknown."}
     category=public_terms(category)
     try:
         candidates=await asyncio.to_thread(listings,category,area)
@@ -71,7 +100,7 @@ async def business(category,area,name):
         candidates=[]
     if candidates:
         return {"candidates":candidates,"source":"© OpenStreetMap contributors",
-                "next":"Check each by name plus area with this tool before reporting."}
+                "next":"Check each trading name and location with this tool. Verify any listed business lines. Missing phone fields require a public contact lookup."}
     data=await asyncio.to_thread(research,category+" in "+area,"web")
     data["status"]="Use these to identify local businesses. No website checks yet. Verify each by name."
     return data
