@@ -1,6 +1,8 @@
-# BACY 10 Controls 4.1
+# BACY Voice Controls 4.2 and BACY 10 Controls 4.1
 
-This test build installs alongside V4 Plus. Open **BACY 10 Controls** and use your existing pairing code. Local keys, permissions and timers stay separate. Avoid running both wake listeners at once.
+Voice Controls 4.2 is an optional, separately installed test build. Keep the older app and its data. Pair **BACY Voice Controls** with your existing code. Under Android Settings → Accessibility → Installed apps, enable **BACY Voice Controls**. Run one wake listener at a time. Start a new session and try “Open Chrome”, “Scroll down”, “Scroll right”, “Tap Search”, and “Type Cape Town events”. Use the exact label shown on screen. To disable the feature turn off the accessibility service.
+
+Scrolling depends on the app exposing a scroll action in that direction. Dictation enters words at the cursor or replaces selected text in an editable field. It does not press Send. Use one instruction at a time. Keep passwords, confidential data and login codes out of cloud voice sessions. These controls use the connected BACY session. They do not supply the full numbered overlay of [Google Voice Access](https://support.google.com/accessibility/android/answer/6151854?hl=en).
 
 ### Set up only what you use
 
@@ -158,3 +160,9 @@ The table describes software paths, not physical device verification. Existing f
 | Create custom home widget | Confirm | Pin a custom text tile launching BACY. No Gemini widget generator |
 | Perform cross-app tasks | Assisted | Check current screen, open apps and tap permitted visible labels with Accessibility |
 | Combine phone controls | Assisted | Sequential tool calls. Confirm prompts before continuing |
+| Scroll up | Voice 4.2 | Accessibility and a supported vertical view |
+| Scroll down | Voice 4.2 | Accessibility and a supported vertical view |
+| Scroll left | Voice 4.2 | Accessibility and horizontal scrolling support |
+| Scroll right | Voice 4.2 | Accessibility and horizontal scrolling support |
+| Type dictated text | Voice 4.2 | Visible focused editable field. Replaces selected text. Does not send |
+| Tap visible label | Existing | Android Accessibility and exact visible label |
