@@ -16,10 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: Be4Gb9QPz2Ge}
-          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: Af5ujRxjruBr}
-          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: GmgkJschfpjy}
-          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: YZzmHCDPQHM3}
+          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: dtjVaKbF4RBt}
+          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: HCkPN6XYpeGu}
+          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: 52oJK7U4JFfv}
+          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: pT6deQnAGJfC}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
