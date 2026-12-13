@@ -1,4 +1,4 @@
-name: BACY 10 live research answer verification
+name: Verify Google Maps and voice commands in isolated LiveKit rooms
 on:
   workflow_dispatch:
   push:
@@ -35,13 +35,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..50}; do
-            state=$(gh run view 49099191753 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
+            state=$(gh run view 49103895047 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
             if [[ "$state" == "completed:success" ]]; then exit 0; fi
             if [[ "$state" == completed:* ]]; then exit 1; fi
             sleep 10
           done
           exit 1
-      - name: Check live weather and individual phone control count from an isolated voice room
+      - name: Verify Maps voice search and device commands with a simulated phone
         env:
           TEST_SLOT: ${{ matrix.slot }}
           LIVEKIT_URL: ${{ secrets[format('LIVEKIT_URL{0}', matrix.suffix)] }}
@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='Look up the current temperature in Pretoria, South Africa. Name the weather source and give the temperature in degrees Celsius.':voice=slt" /tmp/bacy-voice-input.wav
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='On my phone open Google Maps and show me coffee shops in Pretoria, South Africa.':voice=slt" /tmp/bacy-voice-input.wav
           ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -af adelay=750,volume=-3dB -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
           python - <<'PY'
           import asyncio, json, os, uuid, re
@@ -73,7 +73,8 @@ jobs:
               room=rtc.Room()
               tasks=set()
               audio_ready=asyncio.Event()
-              reply=asyncio.Event()
+              maps=asyncio.Event()
+              followup=asyncio.Event()
               input_confirmed=asyncio.Event()
               output_audio=asyncio.Event()
               own_track=''
@@ -82,7 +83,7 @@ jobs:
               observed=[]
               answer=[]
               restored=asyncio.Event()
-              source_named=asyncio.Event()
+              slot=os.environ['TEST_SLOT']
               def spawn(coro):
                   t=asyncio.create_task(coro)
                   tasks.add(t)
@@ -117,15 +118,10 @@ jobs:
                       return
                   if str(attrs.get('lk.transcription_final','')).lower()!='true':
                       return
-                  if sid==own_track and re.search("temperature|pretoria|weather",text,re.I):
+                  if sid==own_track and re.search("maps|coffee|pretoria",text,re.I):
                       input_confirmed.set()
                   if sid in remote_tracks and text.strip():
                       answer.append(text)
-                      words=' '.join(answer).lower()
-                      if re.search(r'open[ .-]?(?:met|meat|mi[tde])',words):
-                          source_named.set()
-                      if re.search(r'celsius|degree|°',words):
-                          reply.set()
               room.register_text_stream_handler('lk.transcription',lambda r,p:spawn(receive(r,p)))
               try:
                   await asyncio.wait_for(room.connect(url,token),12)
@@ -145,7 +141,21 @@ jobs:
                       return json.dumps({'ok':False})
                   @room.local_participant.register_rpc_method('bacy10.phone')
                   async def phone(invocation):
-                      return json.dumps({'ok':False,'message':'No phone control in this isolated test.'})
+                      from urllib.parse import urlsplit,parse_qs
+                      d=json.loads(invocation.payload)
+                      operation=d.get("operation")
+                      if operation=="website":
+                          dest=urlsplit(d["url"])
+                          query=parse_qs(dest.query).get("query",[""])[0].lower()
+                          if dest.hostname in ("www.google.com","google.com") and dest.path.startswith("/maps/search") and 'coffee' in query and 'pretoria' in query:
+                              maps.set()
+                          elif slot=="3" and dest.hostname=="example.com":
+                              followup.set()
+                      if (slot=="1" and operation=="voice_scroll" and d.get("direction")=="right") or (slot=="2" and operation=="voice_type" and d.get("text","").strip().lower()=="morning tea") or (slot=="4" and operation=="screen_tap" and d.get("label","").lower()=="search"):
+                          followup.set()
+                      if operation=="screen_read":
+                          return json.dumps({"ok":True,"message":"Google Maps | Search | Search field focused | Coffee shops"})
+                      return json.dumps({"ok":True,"message":"Android accepted the command."})
                   source=rtc.AudioSource(48000,1)
                   track=rtc.LocalAudioTrack.create_audio_track('ci-test-speech',source)
                   pub=await room.local_participant.publish_track(track,rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
@@ -164,56 +174,33 @@ jobs:
                       await source.capture_frame(rtc.AudioFrame(data=bytes(chunk),sample_rate=48000,num_channels=1,samples_per_channel=960))
                   await source.wait_for_playout()
                   print('SYNTHETIC_SPEECH_SENT: PASS (attenuated by 3 dB)',flush=True)
+                  async def ask(prompt):
+                      await room.local_participant.send_text(prompt,topic="lk.chat")
+                  await asyncio.wait_for(input_confirmed.wait(),18)
                   try:
-                      await asyncio.wait_for(asyncio.gather(input_confirmed.wait(),output_audio.wait()),35)
-                      try:
-                          await asyncio.wait_for(asyncio.gather(reply.wait(),source_named.wait()),16)
-                      except asyncio.TimeoutError:
-                          print("FIRST_TURN_SOURCE",source_named.is_set(),"FIRST_TURN_TEMPERATURE",reply.is_set())
-                          await room.local_participant.send_text("Use research_public_sources with mode weather and exact topic 'Pretoria, Gauteng'. Select Pretoria in Gauteng, South Africa if prompted. Tell me its source field and current temperature in degrees Celsius. If the lookup failed say so.",topic="lk.chat")
-                          try:
-                              await asyncio.wait_for(asyncio.gather(reply.wait(),source_named.wait()),22)
-                          except asyncio.TimeoutError:
-                              print("FOLLOWUP_TIMEOUT")
-                      print('STATUS_WORDS',re.findall(r'\b(?:weather|currently|source|data|open|degrees|celsius|pretoria|unavailable|failed|access|unable|error|temperature|trouble|issue|technical|service|limit|busy|fetch|according|forecast|live|tool)\b',' '.join(answer).lower())[:35])
-                  finally:
-                      print('INPUT_TRANSCRIPTION_MATCH:',input_confirmed.is_set(),flush=True)
-                      print('AGENT_REPLY_MATCH:',reply.is_set(),flush=True)
-                      print('REMOTE_AUDIO_RECEIVED:',output_audio.is_set(),flush=True)
-                      print('SOURCE_MENTION',source_named.is_set(),flush=True)
-                      print('TRANSCRIPT_STREAM_DIAGNOSTICS:',observed[:30],flush=True)
-                  await asyncio.sleep(2)
-                  verified_weather=reply.is_set() and source_named.is_set()
-                  print('WEATHER_SOURCE_NAMED',source_named.is_set())
-                  print('WEATHER_DIGITS',re.findall(r'\b\d{1,2}(?:\.\d+)?\b',' '.join(answer))[:4])
-                  index=len(answer)
-                  await room.local_participant.send_text("Use list_capabilities. How many individual phone controls are in the phone section? Say just the number.",topic="lk.chat")
-                  for _ in range(20):
-                      await asyncio.sleep(1)
-                      followup=" ".join(answer[index:]).lower()
-                      if re.search(r'\b136\b|hundred(?: and)? thirty[ -]six',followup):
-                          break
-                  print('CONTROL_COUNT_CORRECT',bool(re.search(r'\b136\b|hundred(?: and)? thirty[ -]six',followup)))
-                  assert re.search(r'\b136\b|hundred(?: and)? thirty[ -]six',followup), "Phone control count missing"
-                  if os.environ["TEST_SLOT"]=="1":
+                      await asyncio.wait_for(maps.wait(),17)
+                      print("SPOKEN_MAPS_FIRST_TURN",True)
+                  except asyncio.TimeoutError:
+                      print("SPOKEN_MAPS_FIRST_TURN",False)
+                      await ask("Use browse_google_maps with on_phone true for coffee shops in Pretoria, South Africa.")
+                      await asyncio.wait_for(maps.wait(),20)
+                  print("GOOGLE_MAPS_ANDROID_LINK",maps.is_set())
+                  await asyncio.wait_for(output_audio.wait(),15)
+                  await asyncio.sleep(3)
+                  prompt={"1":"On my phone scroll right once.","2":"The text field on my phone is focused. Type exactly morning tea into it. Do not send.","3":"Open example.com on my phone.","4":"Tap the visible Search label on my phone."}[slot]
+                  await ask(prompt)
+                  await asyncio.wait_for(followup.wait(),25)
+                  print("PHONE_RPC_MATCH",slot,followup.is_set())
+                  if slot=="1":
+                      await asyncio.sleep(3)
                       index=len(answer)
-                      await room.local_participant.send_text("In your hosted browser use open_url for https://example.com/ then read_page and tell me the heading and the visible text of the link on the page. No web search. If the page failed, say unavailable.",topic="lk.chat")
-                      for _ in range(32):
+                      await ask("In your hosted browser use browse_google_maps to read Google Maps for barbers in Kempton Park South Africa. Give the name of the first barber and say Google Maps if found. If blocked, say unavailable.")
+                      for _ in range(38):
                           await asyncio.sleep(1)
-                          page=" ".join(answer[index:]).lower()
-                          if re.search(r"learn more|more information|unavailable",page): break
-                      print("EXAMPLE_PAGE_MATCH","example domain" in page and bool(re.search(r"learn more|more information",page)))
-                      assert "example domain" in page and re.search(r"learn more|more information",page)
-                  if os.environ["TEST_SLOT"]=="2":
-                      index=len(answer)
-                      await room.local_participant.send_text("Call read_onion_page on http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/ and quote the first main headline of the Tor Project homepage. If unavailable, say unavailable. Do not use a public web search.",topic="lk.chat")
-                      for _ in range(65):
-                          await asyncio.sleep(1)
-                          statement=" ".join(answer[index:]).lower()
-                          if re.search(r"browse privately|explore freely|unavailable|timed out|could not connect",statement): break
-                      print('ONION_HEADLINE_MATCH',bool(re.search(r'browse privately|explore freely',statement)))
-                      assert re.search(r'browse privately|explore freely',statement), "Tor homepage headline missing"
-                  assert verified_weather and restored.is_set(), "Missing named weather result or test memory request"
+                          spoken=" ".join(answer[index:]).lower()
+                          if "unavailable" in spoken or ("maps" in spoken and "barber" in spoken):break
+                      print("HOSTED_MAPS_SPOKEN", "maps" in spoken and "barber" in spoken and "unavailable" not in spoken)
+                  assert restored.is_set() and output_audio.is_set()
                   print('REAL_VOICE_SMOKE_TEST: PASS',flush=True)
               finally:
                   try:
