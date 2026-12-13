@@ -35,7 +35,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..50}; do
-            state=$(gh run view 49097907354 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
+            state=$(gh run view 49099191753 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
             if [[ "$state" == "completed:success" ]]; then exit 0; fi
             if [[ "$state" == completed:* ]]; then exit 1; fi
             sleep 10
@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='Use the live weather tool for Pretoria in Gauteng province. Say the name of the weather provider first, then the current temperature in degrees Celsius.':voice=slt" /tmp/bacy-voice-input.wav
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='Look up the current temperature in Pretoria, South Africa. Name the weather source and give the temperature in degrees Celsius.':voice=slt" /tmp/bacy-voice-input.wav
           ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -af adelay=750,volume=-3dB -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
           python - <<'PY'
           import asyncio, json, os, uuid, re
@@ -171,7 +171,10 @@ jobs:
                       except asyncio.TimeoutError:
                           print("FIRST_TURN_SOURCE",source_named.is_set(),"FIRST_TURN_TEMPERATURE",reply.is_set())
                           await room.local_participant.send_text("Use research_public_sources with mode weather and exact topic 'Pretoria, Gauteng'. Select Pretoria in Gauteng, South Africa if prompted. Tell me its source field and current temperature in degrees Celsius. If the lookup failed say so.",topic="lk.chat")
-                          await asyncio.sleep(12)
+                          try:
+                              await asyncio.wait_for(asyncio.gather(reply.wait(),source_named.wait()),22)
+                          except asyncio.TimeoutError:
+                              print("FOLLOWUP_TIMEOUT")
                       print('STATUS_WORDS',re.findall(r'\b(?:weather|currently|source|data|open|degrees|celsius|pretoria|unavailable|failed|access|unable|error|temperature|trouble|issue|technical|service|limit|busy|fetch|according|forecast|live|tool)\b',' '.join(answer).lower())[:35])
                   finally:
                       print('INPUT_TRANSCRIPTION_MATCH:',input_confirmed.is_set(),flush=True)
@@ -200,6 +203,7 @@ jobs:
                           page=" ".join(answer[index:]).lower()
                           if re.search(r"learn more|more information|unavailable",page): break
                       print("EXAMPLE_PAGE_MATCH","example domain" in page and bool(re.search(r"learn more|more information",page)))
+                      assert "example domain" in page and re.search(r"learn more|more information",page)
                   if os.environ["TEST_SLOT"]=="2":
                       index=len(answer)
                       await room.local_participant.send_text("Call read_onion_page on http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/ and quote the first main headline of the Tor Project homepage. If unavailable, say unavailable. Do not use a public web search.",topic="lk.chat")
