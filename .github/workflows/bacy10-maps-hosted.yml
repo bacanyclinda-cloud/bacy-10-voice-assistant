@@ -161,14 +161,14 @@ jobs:
                   await asyncio.wait_for(output_audio.wait(),15)
                   await asyncio.sleep(3)
                   index=len(answer)
-                  await ask("Use browse_google_maps in the hosted browser, on_phone false. Query The Premium Barber Kempton Park South Africa. Read the listing and tell me just the street name and website, with the source. Do not guess or use general web search. Say unavailable for missing data.")
+                  await ask("Use browse_google_maps in the hosted browser with on_phone false to find The Premium Barber, Glen Balad Mall, Kempton Park, South Africa. Inspect the page after it loads. If you see a list, click The premium barber and read the place card. Find the street name and website in the card or its visible links. If Maps requires consent, blocks access or shows a blank page say which occurred. Do not guess or use web search.")
                   for _ in range(53):
                       await asyncio.sleep(1)
                       spoken=" ".join(answer[index:]).lower()
-                      if "unavailable" in spoken or ("loam" in spoken and "barber" in spoken and ("za" in spoken or "dot" in spoken)):break
+                      if ("loam" in spoken or "lome" in spoken) and "barber" in spoken and ("za" in spoken or "dot" in spoken):break
                   print("STREET_MATCH",bool(re.search(r'loam|lome|lohm',spoken)))
                   print("DOMAIN_MATCH",bool(re.search(r'premium\s*barber(?:\s*dot\s*|\.)co',spoken)))
-                  print("SOURCE_WORDS",re.findall(r'\b(?:maps|google|website|street|road|unavailable|blocked|consent|could|access|problem|trouble|found|business|listing|phone|barber|salon|premium|browser|verification|visible|page|error|failed|cannot|load|directly|results|available|listed|site)\b',spoken)[:28])
+                  print("SOURCE_WORDS",re.findall(r'\b(?:maps|google|website|street|road|unavailable|blocked|consent|could|access|problem|trouble|found|business|listing|phone|barber|salon|premium|browser|verification|visible|page|error|failed|cannot|load|directly|results|available|listed|site|search|card|click|details|link|human|blank|unusual|traffic|couldn|security|captcha|confirm|mall|balad|glen|timed|blocked|limited|verification|unreachable)\b',spoken)[:60])
                   assert re.search(r'loam|lome|lohm',spoken) or re.search(r'premium\s*barber(?:\s*dot\s*|\.)co',spoken), "Known business details missing"
                   assert restored.is_set() and output_audio.is_set()
                   print('REAL_VOICE_SMOKE_TEST: PASS',flush=True)
