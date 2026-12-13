@@ -217,8 +217,58 @@ def exchange(spec):
 
 
 def lookup(topic,mode):
+    if mode=="directory":
+        return directory(topic)
+    if mode=="archive":
+        return archive(topic)
     if mode=="weather":
         return forecast(topic)
     if mode=="currency":
         return exchange(topic)
     return research(topic,mode)
+
+
+DIRECTORY={
+    "Tor Project www": "http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/",
+    "Tor Project blog": "http://pzhdfe7jraknpj2qgu5cz2u3i4deuyfwmonvzu5i3nyw4t4bmg7o5pad.onion/",
+    "Tor Project research": "http://xhqthou6scpfnwjyzc3ekdgcbvj76ccgyjyxp6cgypxjlcuhnxiktnqd.onion/",
+    "Tor Project metrics": "http://hctxrvjzfpvmzh2jllqhgvvkoepxb4kfzdjm6h7egcwlumggtktiftid.onion/",
+    "Tor Project support": "http://rzuwtpc4wb3xdzrj3yeajsvm3fkq4vbeubm2tdxaqruzzzgs5dwemlad.onion/",
+    "Tor Project archive": "http://uy3qxvwzwoeztnellvvhxh7ju7kfvlsauka7avilcjg7domzxptbq7qd.onion/",
+    "Tor Project community": "http://xmrhfasfg5suueegrnc4gsgyi2tyclcy5oz7f5drnrodmdtob6t2ioyd.onion/",
+    "DW News": "https://dwnewsgngmhlplxy6o2twtfgjnrnjxbegbwqx6wnotdhkzt562tszfid.onion/",
+    "BBC News": "https://www.bbcnewsd73hkzno2ini43t4gblxvycyac5aw4gnv7t2rccijh7745uqd.onion/",
+    "Amnesty International human rights": "https://www.amnestyl337aduwuvpf57irfl54ggtnuera45ygcxzuftwxjvvmpuzqd.onion/",
+    "Internet Archive": "https://archivep75mbjunhxc6x4j5mwjmomyxb573v42baldlqu56ruil2oiad.onion/",
+    "Qubes OS privacy technology": "http://qubesosfasa4zl44o4tws22di6kepyzfeqv3tg4e3ztknltfxqrymdad.onion"
+}
+
+def directory(topic):
+    terms=tokens(topic)-{"tor","project","onion","sites","services","site","service","directory","all","website","websites"}
+    matches=[]
+    for name,url in DIRECTORY.items():
+        if 'news' in topic.lower().split() and 'News' not in name:
+            continue
+        if terms and not terms.intersection(tokens(name)):
+            continue
+        source="https://onion.torproject.org/" if name.startswith("Tor Project") else "https://community.torproject.org/onion-services/"
+        matches.append({"publisher":name,"url":url,"source":source})
+    return {"results":matches,"note":"Selected public listings checked 2026-12-13. Listing does not establish availability. Use read_onion_page to verify live text."}
+
+
+def archive(topic):
+    from datetime import date
+    target,_,day=topic.strip().partition(" ")
+    public_terms(target)
+    u=urlsplit(target)
+    if u.scheme not in ("https","http") or not u.hostname or "." not in u.hostname or u.username or u.query or u.fragment or u.port:
+        raise ValueError("Provide a public HTTP(S) page address without private parameters.")
+    query={"url":target}
+    if day.strip():
+        query["timestamp"]=date.fromisoformat(day.strip()).strftime("%Y%m%d")
+    result=json.loads(get("https://archive.org/wayback/available",query))
+    snap=result.get("archived_snapshots",{}).get("closest",{})
+    address=snap.get("url","").replace("http://web.archive.org/","https://web.archive.org/",1)
+    if not snap.get("available") or str(snap.get("status"))!="200" or not address.startswith("https://web.archive.org/web/"):
+        return {"status":"No capture returned. Coverage is incomplete."}
+    return {"source":"Internet Archive Wayback Machine","capture":address,"captured_utc":snap.get("timestamp"),"requested":query,"note":"Closest archived snapshot. Inspect it before describing historical contents."}
