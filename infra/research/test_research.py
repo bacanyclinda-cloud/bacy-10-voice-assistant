@@ -85,3 +85,65 @@ def test_weather_city_province_country(monkeypatch):
     assert "Eastern Cape" in r.forecast("Pretoria, Eastern Cape, ZA")["place"]
     assert "clarify" in r.forecast("Pretoria, US")
     assert "clarify" in r.forecast("Pretoria")
+
+
+def test_phone_number_provenance(monkeypatch):
+    import bacy_catalog as c
+    row={"name":"ABC Bakery","category":"shop","osm_id":71,"osm_type":"node",
+         "extratags":{"contact:phone":"+27 21 555 0101; bogus","mobile":"082 555 1234"}}
+    monkeypatch.setattr(c,"get",lambda *a:json.dumps([row,dict(row,name="Other",osm_id=72,extratags={})]))
+    first,second=c.listings("bakery","Cape Town")
+    assert first["listed_business_phones"]==["+27 21 555 0101","082 555 1234"]
+    assert first["phone_source"]==first["listing"]=="https://www.openstreetmap.org/node/71"
+    assert not second["listed_business_phones"] and not second["phone_source"]
+
+
+def test_public_contact_search_survives_site_failure(monkeypatch):
+    import bacy_catalog as c
+    def run(q,mode):
+        if "official website" in q:
+            raise c.SearchUnavailable("no results")
+        assert "Bakery Cape Town contact phone number" in q
+        return {"results":[{"url":"https://www.brabys.com/bakery"}]}
+    monkeypatch.setattr(c,"research",run)
+    result=asyncio.run(c.business("","Cape Town","Bakery"))
+    assert not result["website_search_succeeded"] and result["contact_search_succeeded"]
+    assert result["results"][0]["link_type"]=="directory or social"
+
+
+def test_domain_and_voice_links(monkeypatch):
+    assert r.web_address("www dot gov dot za")=="https://www.gov.za"
+    assert r.web_address("example.org/one two")=="https://example.org/one%20two"
+    for url in ("file:///bad","http://internal","https://name@host.za","service.onion","https://127.0.0.1"):
+        with pytest.raises(ValueError):
+            r.web_address(url)
+    monkeypatch.setattr(r,"collect",lambda *a:[{"url":"https://notgov.za","via":["test"]},{"url":"https://www.gov.za","via":["test"]}])
+    assert len(r.lookup("register site:gov.za","web")["results"])==1
+    monkeypatch.setattr(r,"get",lambda *a:'<a class="result-link" href="https://www.gov.za">Register</a><td class="result-snippet">How to <b>register</b></td>')
+    assert "register" in r.duck("register")[0]["summary"]
+
+
+def test_device_routing():
+    import ast
+    from types import SimpleNamespace
+    tree=ast.parse(Path("src/phone_tools.py").read_text())
+    seen=[]
+    async def phone(method,payload):
+        assert method=="bacy10.phone"
+        seen.append(payload)
+        return {"message":"OK"}
+    env={"RunContext":object}
+    for fn in ast.walk(tree):
+        if isinstance(fn,ast.AsyncFunctionDef) and fn.name in ("control_android_screen","open_website_on_phone"):
+            fn.decorator_list=[]
+            exec(compile(ast.Module(body=[fn],type_ignores=[]),"rpc","exec"),env)
+    async def run():
+        obj=SimpleNamespace(_phone=phone)
+        await env["open_website_on_phone"](obj,None,"www dot gov dot za")
+        await env["control_android_screen"](obj,None,"scroll right")
+        await env["control_android_screen"](obj,None,"type","Hello there")
+        await env["control_android_screen"](obj,None,"type","")
+    asyncio.run(run())
+    assert seen==[dict(action="device",operation="website",url="https://www.gov.za"),
+                  dict(action="device",operation="voice_scroll",direction="right"),
+                  dict(action="device",operation="voice_type",text="Hello there")]
