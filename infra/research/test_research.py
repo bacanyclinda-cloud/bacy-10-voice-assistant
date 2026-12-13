@@ -147,3 +147,39 @@ def test_device_routing():
     assert seen==[dict(action="device",operation="website",url="https://www.gov.za"),
                   dict(action="device",operation="voice_scroll",direction="right"),
                   dict(action="device",operation="voice_type",text="Hello there")]
+
+
+def test_maps_routing(monkeypatch):
+    from types import SimpleNamespace
+    import sys,ast
+    from urllib.parse import parse_qs,urlsplit
+    before="Barbers & beauty, Kempton Park, South Africa"
+    link=r.maps_search_link(before)
+    assert urlsplit(link).hostname=="www.google.com"
+    assert parse_qs(urlsplit(link).query)=={"api":["1"],"query":[before]}
+    with pytest.raises(ValueError):
+        r.maps_search_link("https://other.org")
+    tree=ast.parse(Path("src/phone_tools.py").read_text())
+    fn,=[n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name=="browse_google_maps"]
+    fn.decorator_list=[]
+    scope={"RunContext":object}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),"maps","exec"),scope)
+    monkeypatch.setitem(sys.modules,"browser",SimpleNamespace(BrowserError=RuntimeError))
+    calls=[]
+    async def phone(method,payload):
+        calls.append(payload)
+        return {"message":"Opened the link"}
+    async def open_url(url):
+        assert url==link
+    async def read_page(max_chars):
+        return {"text":"Verified visible business label "*10,"url":link}
+    async def blocked(max_chars):
+        return {"text":"Before you continue "*10,"url":"https://consent.google.com"}
+    session=SimpleNamespace(_phone=phone,maps_browser=SimpleNamespace(open_url=open_url,read_page=read_page))
+    maps=scope["browse_google_maps"]
+    assert asyncio.run(maps(session,None,before))["source"]=="Google Maps"
+    session.maps_browser.read_page=blocked
+    assert "source" not in asyncio.run(maps(session,None,before))
+    assert not calls
+    assert asyncio.run(maps(session,None,before,True))["target"]=="Android"
+    assert calls==[{"action":"device","operation":"website","url":link}]
