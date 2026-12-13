@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='Use the live weather tool for Pretoria, South Africa. Say the name of the weather provider first, then the current temperature in degrees Celsius.':voice=slt" /tmp/bacy-voice-input.wav
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='Use the live weather tool for Pretoria in Gauteng province. Say the name of the weather provider first, then the current temperature in degrees Celsius.':voice=slt" /tmp/bacy-voice-input.wav
           ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -af adelay=750,volume=-3dB -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
           python - <<'PY'
           import asyncio, json, os, uuid, re
@@ -170,7 +170,7 @@ jobs:
                           await asyncio.wait_for(asyncio.gather(reply.wait(),source_named.wait()),16)
                       except asyncio.TimeoutError:
                           print("FIRST_TURN_SOURCE",source_named.is_set(),"FIRST_TURN_TEMPERATURE",reply.is_set())
-                          await room.local_participant.send_text("Look up Pretoria, ZA with research_public_sources in weather mode. Tell me its source field and current temperature in degrees Celsius. If the lookup failed say so.",topic="lk.chat")
+                          await room.local_participant.send_text("Use research_public_sources with mode weather and exact topic 'Pretoria, Gauteng'. Select Pretoria in Gauteng, South Africa if prompted. Tell me its source field and current temperature in degrees Celsius. If the lookup failed say so.",topic="lk.chat")
                           await asyncio.sleep(12)
                       print('STATUS_WORDS',re.findall(r'\b(?:weather|currently|source|data|open|degrees|celsius|pretoria|unavailable|failed|access|unable|error|temperature|trouble|issue|technical|service|limit|busy|fetch|according|forecast|live|tool)\b',' '.join(answer).lower())[:35])
                   finally:
@@ -192,6 +192,14 @@ jobs:
                           break
                   print('CONTROL_COUNT_CORRECT',bool(re.search(r'\b136\b|hundred(?: and)? thirty[ -]six',followup)))
                   assert re.search(r'\b136\b|hundred(?: and)? thirty[ -]six',followup), "Phone control count missing"
+                  if os.environ["TEST_SLOT"]=="1":
+                      index=len(answer)
+                      await room.local_participant.send_text("In your hosted browser use open_url for https://example.com/ then read_page and tell me the heading and the visible text of the link on the page. No web search. If the page failed, say unavailable.",topic="lk.chat")
+                      for _ in range(32):
+                          await asyncio.sleep(1)
+                          page=" ".join(answer[index:]).lower()
+                          if re.search(r"learn more|more information|unavailable",page): break
+                      print("EXAMPLE_PAGE_MATCH","example domain" in page and bool(re.search(r"learn more|more information",page)))
                   if os.environ["TEST_SLOT"]=="2":
                       index=len(answer)
                       await room.local_participant.send_text("Call read_onion_page on http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/ and quote the first main headline of the Tor Project homepage. If unavailable, say unavailable. Do not use a public web search.",topic="lk.chat")
