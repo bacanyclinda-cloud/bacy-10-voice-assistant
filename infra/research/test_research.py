@@ -70,3 +70,18 @@ def test_directory_and_archive(monkeypatch):
     monkeypatch.setattr(r,"get",lambda url,args:json.dumps({"archived_snapshots":{"closest":{"available":True,"url":"http://web.archive.org/web/20200101231047/https://example.com/","timestamp":"20200101231047","status":"200"}}}))
     assert r.lookup("https://example.com/ 2020-01-01","archive")["capture"].startswith("https://web.archive.org/")
     with pytest.raises(ValueError):r.archive("http://"+SITE)
+
+
+def test_weather_city_province_country(monkeypatch):
+    def response(url,params):
+        if "geocoding" in url:
+            common=dict(name="Pretoria",country="South Africa",country_code="ZA")
+            return json.dumps({"results":[dict(common,admin1=prov,feature_code=kind,latitude=lat,longitude=28)
+                 for prov,kind,lat in [("Limpopo","MT",-23),("Eastern Cape","PPL",-31),("Gauteng","PPLC",-25)]]})
+        return json.dumps(dict(timezone="Africa/Johannesburg",current={},current_units={},daily={},daily_units={}))
+    monkeypatch.setattr(r,"get",response)
+    for place in ("Pretoria, ZA","Pretoria, Gauteng Province, South Africa","Pretoria, Gauteng"):
+        assert r.forecast(place)["place"]=="Pretoria, Gauteng, South Africa"
+    assert "Eastern Cape" in r.forecast("Pretoria, Eastern Cape, ZA")["place"]
+    assert "clarify" in r.forecast("Pretoria, US")
+    assert "clarify" in r.forecast("Pretoria")
