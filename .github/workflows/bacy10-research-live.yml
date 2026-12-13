@@ -35,7 +35,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..50}; do
-            state=$(gh run view 49103895047 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
+            state=$(gh run view 49104791414 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
             if [[ "$state" == "completed:success" ]]; then exit 0; fi
             if [[ "$state" == completed:* ]]; then exit 1; fi
             sleep 10
@@ -75,6 +75,7 @@ jobs:
               audio_ready=asyncio.Event()
               maps=asyncio.Event()
               followup=asyncio.Event()
+              reads=0
               input_confirmed=asyncio.Event()
               output_audio=asyncio.Event()
               own_track=''
@@ -141,6 +142,7 @@ jobs:
                       return json.dumps({'ok':False})
                   @room.local_participant.register_rpc_method('bacy10.phone')
                   async def phone(invocation):
+                      nonlocal reads
                       from urllib.parse import urlsplit,parse_qs
                       d=json.loads(invocation.payload)
                       operation=d.get("operation")
@@ -154,8 +156,9 @@ jobs:
                       if (slot=="1" and operation=="voice_scroll" and d.get("direction")=="right") or (slot=="2" and operation=="voice_type" and d.get("text","").strip().lower()=="morning tea") or (slot=="4" and operation=="screen_tap" and d.get("label","").lower()=="search"):
                           followup.set()
                       if operation=="screen_read":
-                          return json.dumps({"ok":True,"message":"Google Maps | Search | Search field focused | Coffee shops"})
-                      return json.dumps({"ok":True,"message":"Android accepted the command."})
+                          reads+=1
+                          return json.dumps({"ok":True,"message":"Visible controls in com.google.android.apps.maps: Search | Coffee shops in Pretoria | Copper Finch Cafe | Directions | Open | Search field focused"})
+                      return json.dumps({"ok":True,"message":"Opened the link in your browser." if operation=="website" else "Android accepted the command."})
                   source=rtc.AudioSource(48000,1)
                   track=rtc.LocalAudioTrack.create_audio_track('ci-test-speech',source)
                   pub=await room.local_participant.publish_track(track,rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
@@ -194,12 +197,14 @@ jobs:
                   if slot=="1":
                       await asyncio.sleep(3)
                       index=len(answer)
-                      await ask("In your hosted browser use browse_google_maps to read Google Maps for barbers in Kempton Park South Africa. Give the name of the first barber and say Google Maps if found. If blocked, say unavailable.")
-                      for _ in range(38):
+                      reads=0
+                      await ask("On my phone browse Google Maps for coffee shops in Pretoria. Read the results on screen and say the name of the visible cafe.")
+                      for _ in range(30):
                           await asyncio.sleep(1)
                           spoken=" ".join(answer[index:]).lower()
-                          if "unavailable" in spoken or ("maps" in spoken and "barber" in spoken):break
-                      print("HOSTED_MAPS_SPOKEN", "maps" in spoken and "barber" in spoken and "unavailable" not in spoken)
+                          if "copper" in spoken and "finch" in spoken:break
+                      print("ANDROID_MAPS_VISIBLE_RESULT",reads,"copper" in spoken and "finch" in spoken)
+                      assert reads and "copper" in spoken and "finch" in spoken, "Expected simulated Maps result missing"
                   assert restored.is_set() and output_audio.is_set()
                   print('REAL_VOICE_SMOKE_TEST: PASS',flush=True)
               finally:
