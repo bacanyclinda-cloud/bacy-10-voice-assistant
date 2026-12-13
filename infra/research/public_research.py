@@ -170,18 +170,29 @@ def forecast(place):
     q=public_terms(place)
     if len(q)>90:
         raise ValueError("Use a town or city.")
-    town,_,country=q.partition(",")
-    params={"name":town.strip(),"count":6,"language":"en","format":"json"}
-    if len(country.strip())==2:
-        params["countryCode"]=country.strip().upper()
+    parts=[v.strip() for v in q.split(",") if v.strip()]
+    if not 1<=len(parts)<=3:
+        raise ValueError("Use a city, optional province and country.")
+    town=parts[0]
+    qualifiers={v.casefold().removesuffix(" province") for v in parts[1:]}
+    params={"name":town,"count":10,"language":"en","format":"json"}
+    if len(parts)>1 and len(parts[-1])==2:
+        params["countryCode"]=parts[-1].upper()
     cities=json.loads(get("https://geocoding-api.open-meteo.com/v1/search",params)).get("results",[])
-    if country.strip():
-        cities=[c for c in cities if country.strip().casefold() in
-                [str(c.get(k,"")).casefold() for k in ("country","country_code","admin1")]]
+    cities=[c for c in cities if qualifiers.issubset(
+        {str(c.get(k,"")).casefold() for k in ("country","country_code","admin1")})]
     if not cities:
-        return {"clarify":"Which town and two-letter country code?"}
-    exact=[c for c in cities if c["name"].casefold()==town.strip().casefold()]
+        return {"clarify":"Which city, province and country?"}
+    exact=[c for c in cities if c["name"].casefold()==town.casefold()]
     options=exact or cities
+    # A city lookup should not select a mountain. Prefer a unique national
+    # capital within an explicitly specified country and identify it aloud.
+    populated=[c for c in options if c.get("feature_code","").startswith("PPL")]
+    options=populated or options
+    capitals=[c for c in options if c.get("feature_code")=="PPLC" and
+              qualifiers.intersection(str(c.get(k,"")).casefold() for k in ("country","country_code"))]
+    if len(capitals)==1 and exact:
+        options=capitals
     def name(c):
         return ", ".join(filter(None,[c["name"],c.get("admin1"),c.get("country")]))
     if len({name(c) for c in options})>1:
