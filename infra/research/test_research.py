@@ -183,3 +183,19 @@ def test_maps_routing(monkeypatch):
     assert not calls
     assert asyncio.run(maps(session,None,before,True))["target"]=="Android"
     assert calls==[{"action":"device","operation":"website","url":link}]
+    async def fast(_):
+        pass
+    monkeypatch.setattr(asyncio,"sleep",fast)
+    views=iter(["Visible controls in com.example.chat: unrelated private screen",
+                "Visible controls in com.google.android.apps.maps: Barbers in Kempton Park | Example Shop | Directions",
+                "Visible controls in com.google.android.apps.maps: Barbers in Kempton Park | Example Shop | Directions"])
+    async def screen(method,payload):
+        if payload["operation"]=="website":
+            return {"message":"Opened the link in your browser."}
+        assert payload["operation"]=="screen_read"
+        return {"message":next(views, "Visible controls in com.example.chat: unrelated private screen")}
+    session._phone=screen
+    response=asyncio.run(maps(session,None,before,True,True))
+    assert "Example Shop" in response["visible_labels"] and "private screen" not in str(response)
+    response=asyncio.run(maps(session,None,before,True,True))
+    assert not response.get("source") and "private screen" not in str(response)
