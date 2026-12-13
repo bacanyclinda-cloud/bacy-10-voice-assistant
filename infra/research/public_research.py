@@ -35,7 +35,15 @@ def bing(q):
 
 def duck(q):
     parser = _LiteParser()
-    parser.feed(get("https://lite.duckduckgo.com/lite/", {"q":q}))
+    html=get("https://lite.duckduckgo.com/lite/", {"q":q})
+    for chunk in re.split(r"(?i)(?=<a\s[^>]*result-link)",html):
+        before=len(parser.results)
+        parser.feed(chunk)
+        if len(parser.results)>before:
+            snippet=re.search(r"(?is)<td[^>]*result-snippet[^>]*>(.*?)</td>",chunk)
+            if snippet:
+                parser.results[before]["summary"]=_clean(snippet.group(1))[:420]
+    # Lite puts descriptions in separate table cells after the result links.
     return parser.results[:8]
 
 
@@ -154,9 +162,18 @@ def research(query, mode="web"):
     }
     if mode not in providers:
         raise ValueError("Choose web, news, papers, reference or compare.")
-    rows=collect(q,providers[mode])
+    restriction=re.search(r"(?i)(?:^|\s)site:([\w.-]+)(?=\s|$)",q)
+    domain=restriction[1].casefold().strip(".") if restriction else ""
+    def matches_domain(row):
+        host=urlsplit(row["url"]).hostname or ""
+        return not domain or host==domain or host.endswith("."+domain)
+    rows=[r for r in collect(q,providers[mode]) if matches_domain(r)]
     if not rows and mode=="web":
-        rows=collect(q,{"Wikipedia":wiki,"Google News":headlines})
+        if domain:
+            short=public_terms(q.replace(restriction[0]," ").strip()+" "+domain)
+            rows=[r for r in collect(short,providers[mode]) if matches_domain(r)]
+        else:
+            rows=collect(q,{"Wikipedia":wiki,"Google News":headlines})
     if not rows:
         raise SearchUnavailable("No relevant sources returned. Try a shorter query or another mode.")
     if mode=="news":
@@ -283,3 +300,27 @@ def archive(topic):
     if not snap.get("available") or str(snap.get("status"))!="200" or not address.startswith("https://web.archive.org/web/"):
         return {"status":"No capture returned. Coverage is incomplete."}
     return {"source":"Internet Archive Wayback Machine","capture":address,"captured_utc":snap.get("timestamp"),"requested":query,"note":"Closest archived snapshot. Inspect it before describing historical contents."}
+
+
+def web_address(value):
+    """Turn a spoken domain or ordinary web link into an unambiguous destination."""
+    raw=value.strip().strip('<>"').strip()
+    if not raw or len(raw)>1200 or any(ord(c)<32 for c in raw) or chr(92) in raw:
+        raise ValueError("Provide a public website address.")
+    if "://" not in raw:
+        host,slash,path=raw.partition("/")
+        host=re.sub(r"(?i)\s+dot\s+|\s*\.\s*", ".", host).rstrip(".")
+        raw="https://"+host+slash+path
+    parsed=urlsplit(raw)
+    host=(parsed.hostname or "").rstrip(".").encode("idna").decode("ascii").lower()
+    if parsed.scheme not in ("https","http") or parsed.username is not None or parsed.password is not None:
+        raise ValueError("Use a public HTTP or HTTPS URL without credentials.")
+    if host.endswith(".onion"):
+        raise ValueError("Use read_onion_page for onion services.")
+    if (not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z][a-z0-9-]{1,62}",host) or
+        host.endswith((".local",".internal",".localhost",".home",".lan")) or parsed.port not in (None,80,443)):
+        raise ValueError("Search for the official domain first or give a public web URL.")
+    if parsed.port:
+        host+=":"+str(parsed.port)
+    return urlunsplit((parsed.scheme,host,quote(parsed.path,safe="/%:@-._~!$&'()*+,;="),
+                       parsed.query.replace(" ","%20"),parsed.fragment.replace(" ","%20")))
