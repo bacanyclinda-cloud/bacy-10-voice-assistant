@@ -1,4 +1,4 @@
-name: BACY 10 browser, business phones and voice navigation
+name: BACY 10 Google Maps and phone searches
 on:
   push:
     branches: [main]
@@ -16,10 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: FF4MqCA4gYht}
-          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: QS94DxDVhasZ}
-          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: 6z398FS5p4ZB}
-          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: f9h3fgqwsZa2}
+          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: cYgZanAoGCb2}
+          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: XrEz7PDbd77j}
+          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: HEifmZFm5fbz}
+          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: vCqPBKUY37dM}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
