@@ -55,10 +55,18 @@ def test_v3_and_public_separation():
 
 def test_install():
     text=Path("src/phone_tools.py").read_text()
-    assert text.count("self.research_sources,")==1 and text.count("self.read_onion_page,")==1
+    assert text.count("self.research_public_sources,")==1 and text.count("self.read_onion_page,")==1
     for name in ("agent.py","prompts.py"):
         prompt=(Path("src")/name).read_text()
         assert "# Live research" in prompt
         assert "# Everyday conversation" in prompt
         assert "find_social_venues" in prompt
 
+
+def test_directory_and_archive(monkeypatch):
+    for row in r.directory("all")["results"]:
+        assert tor.onion_url(row["url"]).startswith("http")
+    assert any(x["publisher"]=="BBC News" for x in r.lookup("news BBC","directory")["results"])
+    monkeypatch.setattr(r,"get",lambda url,args:json.dumps({"archived_snapshots":{"closest":{"available":True,"url":"http://web.archive.org/web/20200101231047/https://example.com/","timestamp":"20200101231047","status":"200"}}}))
+    assert r.lookup("https://example.com/ 2020-01-01","archive")["capture"].startswith("https://web.archive.org/")
+    with pytest.raises(ValueError):r.archive("http://"+SITE)
