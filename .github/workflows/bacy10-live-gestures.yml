@@ -35,7 +35,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..50}; do
-            state=$(gh run view 50001959302 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
+            state=$(gh run view 50003073370 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
             if [[ "$state" == "completed:success" ]]; then exit 0; fi
             if [[ "$state" == completed:* ]]; then exit 1; fi
             sleep 10
@@ -190,6 +190,7 @@ jobs:
                   print("FOLLOWUP_COMMAND_MATCH",action==second,flush=True)
                   assert action==second
                   await asyncio.sleep(2)
+                  print("UNEXPECTED_EXTRA_COMMANDS",commands.qsize(),flush=True)
                   assert commands.empty(), "Unexpected extra command"
                   assert restored.is_set()
                   print('REAL_VOICE_SMOKE_TEST: PASS',flush=True)
