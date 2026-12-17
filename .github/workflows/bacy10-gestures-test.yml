@@ -1,0 +1,58 @@
+name: BACY native gesture verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bacy10-gestures-test.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: recovery
+      - uses: actions/checkout@v4
+        with:
+          ref: 60c77231c981da0659d862d8fee594bf619e5758
+          persist-credentials: false
+          path: original
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Build from exact original source and apply recovery patch
+        working-directory: original
+        run: |
+          python tools/bacy10_build_livekit_package.py --output source
+          python tools/bacy10_v40_utility_backport.py source/mobile
+          python tools/bacy10_v40_plus_preview.py source/mobile
+          python ../recovery/tools/bacy10_same_endpoint_recovery.py source/mobile
+          python ../recovery/infra/phone-controls/install.py source/mobile
+          python ../recovery/infra/phone-controls/voice_navigation.py source/mobile
+          python ../recovery/infra/phone-controls/gestures/install.py source/mobile
+      - name: Compile the same accessibility service in an isolated native test app
+        run: bash recovery/infra/phone-controls/gestures/test_app.sh original/source/mobile
+      - name: Enable Android emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check taps, scroll positions and physical swipe directions on Android 16
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash recovery/infra/phone-controls/gestures/run_fixture.sh
