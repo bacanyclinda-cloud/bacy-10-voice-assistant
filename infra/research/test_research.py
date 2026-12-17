@@ -199,3 +199,30 @@ def test_maps_routing(monkeypatch):
     assert "Example Shop" in response["visible_labels"] and "private screen" not in str(response)
     response=asyncio.run(maps(session,None,before,True,True))
     assert not response.get("source") and "private screen" not in str(response)
+
+
+def test_literal_swipes_and_page_directions():
+    from phone_gestures import movement,run_move,tap
+    for direction in ("up","down","left","right"):
+        for verb,operation in [("swipe","voice_swipe"),("scroll","voice_scroll"),("flick","voice_swipe")]:
+            assert movement(f"{verb} {direction}")==dict(action="device",operation=operation,direction=direction)
+    assert movement("Swipe to the RIGHT.")["direction"]=="right"
+    assert movement("scroll_down")["operation"]=="voice_scroll"
+    calls=[]
+    async def rpc(method,request):
+        calls.append(request)
+        return {"message":"Which visible label should I tap?" if not request.get("label") else "OK"}
+    async def exercise():
+        for incomplete in ("swipe","scroll","down left","swipe down twice","click","cancel"):
+            await run_move(rpc,incomplete)
+        assert not calls
+        await run_move(rpc,"swipe left")
+        assert len(calls)==1 and calls[0]["direction"]=="left"
+        await tap(rpc,"Next",2)
+        assert calls[-2]["label"]==""
+        assert calls[-1]==dict(action="device",operation="screen_tap",label="Next",occurrence=2)
+        async def old(method,request):
+            assert not request["label"]
+            return {"message":"Give the exact visible control name."}
+        assert "4.3" in await tap(old,"Next",2)
+    asyncio.run(exercise())
