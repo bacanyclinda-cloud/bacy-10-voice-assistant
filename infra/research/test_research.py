@@ -226,3 +226,26 @@ def test_literal_swipes_and_page_directions():
             return {"message":"Give the exact visible control name."}
         assert "4.3" in await tap(old,"Next",2)
     asyncio.run(exercise())
+
+
+def test_gesture_guard():
+    from phone_gestures import GestureGuard
+    g=GestureGuard()
+    first=dict(operation="screen_tap",label="Next",occurrence=2)
+    g.new_turn("A","Tap the second Next button.")
+    assert g.reserve(dict(operation="screen_tap",label=""))
+    assert g.reserve(first)
+    assert g.reserve(dict(operation="screen_read"))
+    assert not g.reserve(first)
+    g.new_turn("A","Tap the second Next button.")
+    assert not g.reserve(dict(operation="screen_tap",label="Next"))
+    assert not g.reserve(dict(operation="voice_swipe",direction="up"))
+    g.new_turn("B","Again")
+    assert g.reserve(first)
+    assert not g.reserve(first)
+    g.new_turn("C","Scroll down and tap Next")
+    assert g.reserve(dict(operation="voice_scroll",direction="down"))
+    assert g.reserve(first)
+    g.new_turn("D","Scroll twice")
+    assert all(g.reserve(dict(operation="voice_scroll",direction="down")) for _ in range(2))
+    assert GestureGuard().reserve(first)
