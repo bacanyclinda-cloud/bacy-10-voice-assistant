@@ -1,4 +1,4 @@
-name: BACY 10 Android gesture routing
+name: BACY 10 prevent duplicate phone gestures
 on:
   push:
     branches: [main]
@@ -16,10 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: UCeSDtSDRdCB}
-          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: PutY4KBiPN9D}
-          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: APMQbY9dJNxX}
-          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: SWnsxsQxEQwo}
+          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: vHtMWNsQYFcC}
+          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: AaRgXHDXZ5ca}
+          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: vhXSVCrePE4K}
+          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: wRpADyfheSb9}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
