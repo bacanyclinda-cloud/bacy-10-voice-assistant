@@ -37,3 +37,34 @@ async def tap(phone,label,occurrence=0):
         payload["occurrence"]=occurrence
     reply=await phone("bacy10.phone",payload)
     return str(reply.get("message") or "Tap unconfirmed.")
+
+
+class GestureGuard:
+    """One in-memory guard per voice room, reset on each new user instruction."""
+    def __init__(self):
+        self.last_turn=None
+        self.single=False
+        self.repeated=False
+        self.sent=set()
+
+    def new_turn(self,turn_id,text):
+        if turn_id and turn_id==self.last_turn:
+            return
+        self.last_turn=turn_id
+        self.sent.clear()
+        words=re.findall(r"[a-z0-9]+", text.lower())
+        self.repeated=bool(set(words)&{"twice","times","double","repeat"})
+        self.single=(len(words)<=14 and bool(set(words)&{"tap","click","press","swipe","scroll","slide","flick"})
+                     and not set(words)&{"and","then","until","each","after","before"} and not self.repeated)
+
+    def reserve(self,args):
+        op=args.get("operation")
+        if op not in ("voice_scroll","voice_swipe","screen_tap"):
+            return True
+        if op=="screen_tap" and not args.get("label"):
+            return True
+        key=(op,args.get("direction","")," ".join(args.get("label","").casefold().split()),args.get("occurrence",0))
+        if self.sent and (self.single or (key in self.sent and not self.repeated)):
+            return False
+        self.sent.add(key)
+        return True
