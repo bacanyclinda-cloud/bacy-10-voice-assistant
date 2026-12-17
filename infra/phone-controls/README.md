@@ -1,8 +1,25 @@
-# BACY Voice Controls 4.2 and BACY 10 Controls 4.1
+# BACY Voice 4.3
 
-Voice Controls 4.2 is an optional, separately installed test build. Keep the older app and its data. Pair **BACY Voice Controls** with your existing code. Under Android Settings → Accessibility → Installed apps, enable **BACY Voice Controls**. Run one wake listener at a time. Start a new session and try “Open Chrome”, “Scroll down”, “Scroll right”, “Tap Search”, and “Type Cape Town events”. Use the exact label shown on screen. To disable the feature turn off the accessibility service.
+Install BACY Voice 4.3 alongside your current app, enter your pairing code, and select **Settings → Accessibility → Installed apps → BACY Voice 4.3** on the phone. Turn off the old BACY wake listener and use only the new BACY accessibility service while testing. Start a new voice call from 4.3. The test package has a separate app ID because the CI signature changes. Existing settings and timers stay with the old app. To stop phone controls, disable this accessibility service.
 
-Scrolling depends on the app exposing a scroll action in that direction. Dictation enters words at the cursor or replaces selected text in an editable field. It does not press Send. Use one instruction at a time. Keep passwords, confidential data and login codes out of cloud voice sessions. These controls use the connected BACY session. They do not supply the full numbered overlay of [Google Voice Access](https://support.google.com/accessibility/android/answer/6151854?hl=en).
+The service can read visible controls, perform gestures, and type into focused fields. Spoken commands go through cloud voice processing. Keep login codes and passwords out of voice sessions.
+
+## Try these commands
+
+- “Scroll down” reveals the next part of the page. “Scroll up” returns towards the top.
+- “Swipe up” moves a finger upwards. In a vertical list this usually reveals the next items, just like “scroll down”.
+- “Swipe left” and “swipe right” move a finger across the screen. Carousels choose which item appears next.
+- “Tap Search” or “click Settings” uses the visible label. If two labels match, say “Tap the second Search”. Count from the top, then left to right.
+- “Type morning tea” inserts dictation at the cursor in a focused editable field.
+- For short follow-ups, keep the app you want to control in the foreground. For a hosted browser session, name the hosted browser explicitly.
+
+For scrolling, 4.3 first requests a native scroll and falls back to a finger gesture if Android declines it. For a swipe, it sends a finger gesture directly. Android can deliver a gesture without moving the page, especially at the end of a list. App-specific gestures, custom drawings, protected screens, or controls without accessibility labels can still need manual input. Direct touch gestures require Android 7 or later.
+
+## Older builds
+
+Voice Controls 4.2 is an older, separately installed test build. Keep the older app and its data. Pair **BACY Voice Controls** with your existing code. Under Android Settings → Accessibility → Installed apps, enable **BACY Voice Controls**. Run one wake listener at a time. Start a new session and try “Open Chrome”, “Scroll down”, “Scroll right”, “Tap Search”, and “Type Cape Town events”. Use the exact label shown on screen. To disable the feature turn off the accessibility service.
+
+In 4.2, scrolling depends on the app exposing a scroll action in that direction. Dictation enters words at the cursor or replaces selected text in an editable field. It does not press Send. Use one instruction at a time. Keep passwords, confidential data and login codes out of cloud voice sessions. These controls use the connected BACY session. They do not supply the full numbered overlay of [Google Voice Access](https://support.google.com/accessibility/android/answer/6151854?hl=en).
 
 ### Set up only what you use
 
@@ -166,3 +183,8 @@ The table describes software paths, not physical device verification. Existing f
 | Scroll right | Voice 4.2 | Accessibility and horizontal scrolling support |
 | Type dictated text | Voice 4.2 | Visible focused editable field. Replaces selected text. Does not send |
 | Tap visible label | Existing | Android Accessibility and exact visible label |
+| Swipe up | Voice 4.3 | Finger moves up, usually revealing items below |
+| Swipe down | Voice 4.3 | Finger moves down, usually revealing earlier items |
+| Swipe left | Voice 4.3 | Finger moves left across a carousel |
+| Swipe right | Voice 4.3 | Finger moves right across a carousel |
+| Tap a repeated label by position | Voice 4.3 | Say the first or second matching label, counted from the top |
