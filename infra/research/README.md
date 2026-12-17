@@ -1,6 +1,6 @@
 # BACY 10 research and browser controls
 
-Start a new voice session to use the latest cloud agent. Try **“What can you do on this phone?”** or **“List every browser control.”** BACY can look through its function catalogue and the [142 individual phone controls](../phone-controls/README.md#individual-controls). Some controls hand off to an installed app or an Android settings page.
+Start a new voice session to use the latest cloud agent. Try **“What can you do on this phone?”** or **“List every browser control.”** BACY can look through its function catalogue and the [147 individual phone controls](../phone-controls/README.md#individual-controls). Some controls hand off to an installed app or an Android settings page.
 
 ## Things to ask
 
@@ -17,9 +17,9 @@ Start a new voice session to use the latest cloud agent. Try **“What can you d
 
 ## Google Maps and business contacts
 
-The cloud browser works in a new session. For phone scrolling and dictation, download the [Voice Controls 4.2 Android test build](https://github.com/bacanyclinda-cloud/bacy-10-voice-assistant/actions/runs/49103139166/artifacts/16671902512) while the GitHub artifact is available. GitHub may require signing in. See [setup and permissions](../phone-controls/README.md). The signed APK passed an Android 16 emulator installation and launch test. Individual controls still depend on the handset and app.
+The cloud browser works in a new session. For improved swipes, taps and scrolling, download the [BACY Voice 4.3 Android test build](https://github.com/bacanyclinda-cloud/bacy-10-voice-assistant/actions/runs/50001471331/artifacts/17091538021) while the GitHub artifact is available. GitHub may require signing in. See [setup and permissions](../phone-controls/README.md). The signed APK passed an Android 16 emulator installation and launch test. Individual controls still depend on the handset and app.
 
-APK SHA-256 `7a74eb18de639731fa3cac29445462fef97d7e2abe586a04b85721e0c9b92ea1`
+APK SHA-256 `9ba4a72f8b4a78cc16b6c236b2c7675fd623baff9d22835deaed4f990f71854f`
 
 - **“Browse Google Maps for barbers in Kempton Park, South Africa. Check the first three listings for websites and public business phone numbers. Show the sources.”** BACY can inspect the results in the hosted browser. It can also search public contact pages for a matching name and suburb. A missing website button or telephone field is inconclusive. A phone number listed for a shop may be outdated.
 - **“Show me those barbers in Google Maps on my phone.”** BACY sends a [Google Maps search URL](https://developers.google.com/maps/documentation/urls/get-started) to Android. The Maps app or a browser handles the link. Use the phone for near-me searches.
@@ -27,6 +27,10 @@ APK SHA-256 `7a74eb18de639731fa3cac29445462fef97d7e2abe586a04b85721e0c9b92ea1`
 - Use the precise name, city and branch for a follow-up. A directory may have a telephone number even when a map pin has none. Ask BACY to flag conflicts and show a source before calling. No automatic contact is made during a search.
 
 ## Browser and phone
+
+“Swipe up” moves a finger upwards. “Scroll down” asks for content further down the page. Both usually reveal later items in a list. Use “Tap Search” for a visible label or “Tap the second Next” when there are multiple matches. Make one request at a time. If you need another movement, say “again”.
+
+[Android 16 emulator checks](https://github.com/bacanyclinda-cloud/bacy-10-voice-assistant/actions/runs/50001629713) measured actual list positions, horizontal movement, duplicate button selection and touch direction in a test app using the same accessibility service. Individual apps can respond differently.
 
 Say **“Open this page in your browser, inspect it, scroll down and find the pricing table.”** The hosted browser can open links, inspect or read pages, click, scroll, go back, type, press keys, take screenshots and request confirmation for sensitive actions. Its session is separate from your phone.
 
@@ -38,7 +42,7 @@ For an exact page, paste its full v3 onion URL into the chat. The direct page re
 
 **Speaking or pasting an address into a cloud assistant is not anonymous.** The assistant and voice service process your request. Conversation history may retain the address. Keep sensitive browsing, passwords, recovery codes and private links out of BACY. The agent never needs your browser password to use public search.
 
-## All 52 functions in the deployed build
+## All 53 functions in the deployed build
 
 Say **“List your functions, then go through your phone controls page by page and explain which need my help.”** The catalogue looks up the tools in the active session when available. These are the build names for reference. You can use ordinary language.
 
@@ -51,9 +55,9 @@ Say **“List your functions, then go through your phone controls page by page a
 | Create images, lessons and PDFs | `export_pdf_to_phone`, `generate_image_with_ai`, `show_visual_lesson` |
 | Prepare messages, review mail and draft events | `compose_whatsapp_message_on_phone`, `create_calendar_event_draft`, `draft_email_on_phone`, `draft_sms_message`, `draft_whatsapp_on_phone`, `list_latest_email_subjects` |
 | Manage phone media, alarms and hardware | `control_phone_media`, `open_phone_camera`, `open_phone_photo_picker`, `open_selfie_camera`, `set_media_volume`, `set_phone_alarm`, `set_phone_timer`, `set_phone_torch`, `show_phone_alarms` |
-| Use Android apps, screens, calls and settings | `android_control`, `control_android_screen`, `android_system_navigation`, `enable_android_screen_controls`, `inspect_current_android_screen`, `list_installed_android_apps`, `navigate_on_android`, `open_android_app`, `open_device_settings`, `open_phone_dialer`, `open_website_on_phone`, `tap_visible_android_label` |
+| Use Android apps, screens, calls and settings | `android_control`, `control_android_screen`, `swipe_android_screen`, `android_system_navigation`, `enable_android_screen_controls`, `inspect_current_android_screen`, `list_installed_android_apps`, `navigate_on_android`, `open_android_app`, `open_device_settings`, `open_phone_dialer`, `open_website_on_phone`, `tap_visible_android_label` |
 
-The [individual phone controls](../phone-controls/README.md#individual-controls) include the actions handled through `android_control` and other phone tools. Scrolling and dictation require **BACY Voice Controls 4.2** with Accessibility enabled. Other features may need **BACY 10 Controls 4.1** or newer, Android permissions or another installed app. An action can appear in the catalogue even when the device cannot perform it.
+The [individual phone controls](../phone-controls/README.md#individual-controls) include the actions handled through `android_control` and other phone tools. Use **BACY Voice 4.3** with Accessibility enabled to swipe, scroll, select a repeated label by position or dictate into a focused field. Other features may need **BACY 10 Controls 4.1** or newer, Android permissions or another installed app. An action can appear in the catalogue even when the device cannot perform it.
 
 ### Example of a business search
 
