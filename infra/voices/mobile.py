@@ -38,7 +38,7 @@ s=(base/f).read_text()
 a0=s.index('                  PopupMenuButton<String>')
 b=s.index('              Positioned(top: 8, right: 8',a0)
 edit(f,s[a0:b],"""                  IconButton(tooltip:'Voice library',icon:const Icon(Icons.record_voice_over_rounded),
-                    onPressed:()=>Navigator.of(ctx).push(MaterialPageRoute(builder:(_)=>VoiceLibrary(controller)))),
+                    onPressed:()=>Navigator.of(ctx).push(MaterialPageRoute(builder:(_)=>VoiceLibrary(controller))))),
               )),
               Positioned(top:60,left:16,right:16,child:SafeArea(child:Selector<AppCtrl,String?>(
                 selector:(_,c)=>c.voiceNotice,builder:(context,message,_)=>message==null?const SizedBox.shrink():
