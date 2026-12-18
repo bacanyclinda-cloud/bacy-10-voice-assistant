@@ -1,0 +1,224 @@
+name: BACY 10 verify German follow-ups and English return
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bacy10-german-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency: bacy10-owner-voice-style
+jobs:
+  real-audio:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {slot: 1, suffix: ''}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: livekit-production
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install official SDK and synthetic test speech generator
+        run: |
+          python -m pip install livekit livekit-api
+      - name: Verify actual German audio and switch back to English
+        env:
+          TEST_SLOT: ${{ matrix.slot }}
+          LIVEKIT_URL: ${{ secrets[format('LIVEKIT_URL{0}', matrix.suffix)] }}
+          LIVEKIT_API_KEY: ${{ secrets[format('LIVEKIT_API_KEY{0}', matrix.suffix)] }}
+          LIVEKIT_API_SECRET: ${{ secrets[format('LIVEKIT_API_SECRET{0}', matrix.suffix)] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import asyncio, json, os, uuid, re
+          from pathlib import Path
+          from datetime import timedelta
+          from livekit import api, rtc
+
+          async def run():
+              room_name='bacy-ci-audio-'+uuid.uuid4().hex
+              identity='ci-audio-test-'+uuid.uuid4().hex[:12]
+              url=os.environ['LIVEKIT_URL']
+              if not __import__('re').fullmatch(r'wss://[a-z0-9-]+\.livekit\.cloud/?',url):
+                  raise RuntimeError('Unexpected LiveKit URL')
+              token=(api.AccessToken()
+                  .with_identity(identity)
+                  .with_ttl(timedelta(minutes=3))
+                  .with_grants(api.VideoGrants(room_join=True,room=room_name))
+                  .with_room_config(api.RoomConfiguration(agents=[api.RoomAgentDispatch(agent_name='bacy-10')]))
+                  .to_jwt())
+              room=rtc.Room()
+              tasks=set()
+              audio_ready=asyncio.Event()
+              activated=asyncio.Queue()
+              rendered=asyncio.Event()
+              notices=[]
+              saved=[]
+              peers=set()
+              commands=asyncio.Queue()
+              input_confirmed=asyncio.Event()
+              output_audio=asyncio.Event()
+              own_track=''
+              remote_tracks=set()
+              started=False
+              levels=[]
+              observed=[]
+              answer=[]
+              restored=asyncio.Event()
+              slot=os.environ['TEST_SLOT']
+              def spawn(coro):
+                  t=asyncio.create_task(coro)
+                  tasks.add(t)
+                  t.add_done_callback(tasks.discard)
+              async def listen(track):
+                  stream=rtc.AudioStream(track,sample_rate=24000,num_channels=1)
+                  try:
+                      async for event in stream:
+                          if started and any(abs(s)>95 for s in event.frame.data):
+                              levels.append((sum(s*s for s in event.frame.data)/len(event.frame.data))**.5)
+                              output_audio.set()
+                  finally:
+                      await stream.aclose()
+              @room.on('track_subscribed')
+              def subscribed(track,publication,participant):
+                  if track.kind==rtc.TrackKind.KIND_AUDIO:
+                      remote_tracks.add(publication.sid)
+                      audio_ready.set()
+                      spawn(listen(track))
+              async def receive(reader,participant_identity):
+                  try:
+                      text=await reader.read_all()
+                  except Exception:
+                      return
+                  attrs=reader.info.attributes
+                  sid=attrs.get('lk.transcribed_track_id')
+                  if started:
+                      observed.append((sid==own_track,sid in remote_tracks,attrs.get('lk.transcription_final'),len(text)))
+                      # Only the synthetic test room is observed; no owner's calls.
+                      if sid==own_track and str(attrs.get('lk.transcription_final','')).lower()=='true':
+                          print('SYNTHETIC_INPUT_TRANSCRIPT:',repr(text[:150]),flush=True)
+                  if not started:
+                      return
+                  if str(attrs.get('lk.transcription_final','')).lower()!='true':
+                      return
+                  if sid==own_track and text.strip():
+                      input_confirmed.set()
+                  if sid in remote_tracks and text.strip():
+                      answer.append(text)
+              room.register_text_stream_handler('lk.transcription',lambda r,p:spawn(receive(r,p)))
+              try:
+                  await asyncio.wait_for(room.connect(url,token),12)
+                  print('ROOM_CONNECTION: PASS',flush=True)
+                  # This isolated test participant does not expose the real owner's data or tools.
+                  @room.local_participant.register_rpc_method('bacy10.providers')
+                  async def providers(invocation):
+                      peers.add(invocation.caller_identity)
+                      return json.dumps({'ok':True,'voice_library':1,'voice_profile':'voice1'})
+                  @room.local_participant.register_rpc_method('bacy10.voice')
+                  async def voice(invocation):
+                      assert invocation.caller_identity in peers
+                      d=json.loads(invocation.payload)
+                      if d.get('action')=='active':
+                          key=d.get('voice')
+                          saved.append(key)
+                          print('ACTIVE_VOICE',key.split(':')[0],flush=True)
+                          activated.put_nowait(key)
+                      elif d.get('action')=='notice':
+                          notices.append(d.get('message',''))
+                          if notices[-1]=='Original voice: German accent requested.':
+                              output_audio.clear()
+                              rendered.set()
+                              print('NATIVE_ACCENT_DIRECTION: PASS',flush=True)
+                          elif notices[-1].startswith('Speaking with'):
+                              raise AssertionError('Unexpected paid renderer')
+                          else:print('VOICE_NOTICE', 'provider_unavailable' if 'unavailable' in notices[-1].lower() else 'preview_or_other', flush=True)
+                      return json.dumps({'ok':True})
+                  @room.local_participant.register_rpc_method('bacy10.memory')
+                  async def memory(invocation):
+                      action=json.loads(invocation.payload).get('action')
+                      if action=='read':
+                          restored.set()
+                          return json.dumps({'ok':True,'facts':{'test_flower':'My test flower is a daffodil.'},'recent':[]})
+                      if action=='append_turn':
+                          return json.dumps({'ok':True})
+                      return json.dumps({'ok':False})
+                  @room.local_participant.register_rpc_method('bacy10.phone')
+                  async def phone(invocation):
+                      commands.put_nowait(True)
+                      return json.dumps({"ok":False,"message":"Test phone only."})
+                  source=rtc.AudioSource(48000,1)
+                  track=rtc.LocalAudioTrack.create_audio_track('ci-test-speech',source)
+                  pub=await room.local_participant.publish_track(track,rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
+                  own_track=pub.sid
+                  await asyncio.wait_for(audio_ready.wait(),30)
+                  print('AGENT_AUDIO_TRACK: PASS',flush=True)
+                  await asyncio.sleep(7)
+                  started=True
+                  await room.local_participant.send_text("Switch to a German accent.",topic="lk.chat")
+                  assert restored.is_set()
+                  assert len(peers)==1
+                  await asyncio.wait_for(rendered.wait(),24)
+                  await asyncio.wait_for(output_audio.wait(),20)
+                  assert not saved and not any(n.startswith('Speaking with') for n in notices)
+                  print('ORIGINAL_SPEECH_AUDIO: PASS',flush=True)
+                  await asyncio.sleep(2)
+                  answer.clear()
+                  output_audio.clear()
+                  await room.local_participant.send_text("What is my test flower? One short sentence.",topic="lk.chat")
+                  await asyncio.wait_for(output_audio.wait(),20)
+                  for i in range(50):
+                      if "daffodil" in ' '.join(answer).lower():break
+                      await asyncio.sleep(.4)
+                  assert "daffodil" in ' '.join(answer).lower()
+                  assert len(peers)==1 and commands.empty() and not saved
+                  print("SAME_CALL_MEMORY: PASS",flush=True)
+                  async def state():
+                      payload=await room.local_participant.perform_rpc(
+                          destination_identity=next(iter(peers)),method='bacy10.library',
+                          payload=json.dumps({'action':'status'}),response_timeout=6)
+                      return json.loads(payload)
+                  initial=await state()
+                  assert initial=={'ok':True,'voice':'voice1','accent':'German','accent_pinned':True,'language':'english'}, initial
+                  print('ACCENT_PINNED_IN_EXISTING_SESSION: PASS',flush=True)
+                  async def reply(query,condition):
+                      await asyncio.sleep(2)
+                      answer.clear()
+                      output_audio.clear()
+                      await room.local_participant.send_text(query,topic="lk.chat")
+                      await asyncio.wait_for(output_audio.wait(),20)
+                      for _ in range(50):
+                          result=' '.join(answer).lower()
+                          if condition(result):return result
+                          await asyncio.sleep(.4)
+                      raise AssertionError('Unexpected synthetic reply: '+repr(' '.join(answer)[:250]))
+                  def genuine_german(text):
+                      words=set(re.findall(r'[a-zäöüß]+',text))
+                      return len(words & {'ich','du','ist','der','die','das','was','nicht','mein','wo','den','mir','wir','hier','wer','hab','habe','deinen','dein','deine','gefunden','noch','echt','dich','schon','eben','ein','im','liegt','stand','hinter','unter','neben','war','drin','dort','hab','doch','mal','dir','hast','haben','sind','bei','schon','guck','komm'})>=3
+                  german=await reply("Switch to German street mode, then tell me in actual German street slang that you found my missing cake.",genuine_german)
+                  assert await state()=={**initial,'language':'german_street'}
+                  print('NATIVE_GERMAN_AUDIO_AND_TRANSCRIPT: PASS',repr(german[:140]),flush=True)
+                  continued=await reply("As a fictional grumpy detective, tell me where the cake was. Keep your current language, use one bit of street slang, and mention the cake.",lambda x:genuine_german(x) and 'kuchen' in x)
+                  assert 'kuchen' in continued
+                  print('GERMAN_STAYED_ACTIVE_AFTER_ENGLISH_CUE: PASS',repr(continued[:140]),flush=True)
+                  await reply("Switch back to English and tell me where the cake was.",lambda x:'cake' in x and ('the' in x or 'your' in x))
+                  assert await state()==initial
+                  assert len(peers)==1 and commands.empty() and not saved
+                  print('ENGLISH_RESTORED_WITHOUT_VOICE_CHANGE: PASS',flush=True)
+              finally:
+                  try:
+                      await asyncio.wait_for(room.disconnect(),5)
+                  finally:
+                      for task in list(tasks): task.cancel()
+                      async with api.LiveKitAPI() as lk:
+                          try:
+                              await asyncio.wait_for(lk.room.delete_room(api.DeleteRoomRequest(room=room_name)),5)
+                          except Exception:
+                              pass
+          asyncio.run(asyncio.wait_for(run(),180))
+          PY
