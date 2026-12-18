@@ -49,7 +49,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Check taps, scroll positions and physical swipe directions on Android 16
+      - name: Check numbered buttons, gestures and text edits on Android 16
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
