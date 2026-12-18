@@ -1,4 +1,4 @@
-name: BACY 10 screen assistance and voice editing
+name: BACY 10 British address and dry humour
 on:
   push:
     branches: [main]
@@ -16,10 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: xnDqrvhDmczL}
-          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: LaQ8PtX5FvKY}
-          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: 3gurryzRTzxR}
-          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: DAqyKWxyRYxT}
+          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: o5wYuubvZma9}
+          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: M87s8beyxphj}
+          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: 5fioK5yY3eei}
+          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: P53nRSABEuqf}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -49,6 +49,7 @@ jobs:
           python additions/infra/voice-style/preference_context.py source/agent
           python additions/infra/voice-style/conversation.py source/agent
           python additions/infra/research/install.py source/agent
+          python additions/infra/voice-style/boss_register.py source/agent
       - name: Resolve and validate the enhanced agent
         working-directory: source/agent
         run: |
