@@ -98,3 +98,39 @@ def test_accent_selection_tries_matching_backup_only(monkeypatch):
         assert out.key==pool[1]
         assert events[-1]==('notice',pool[1])
     asyncio.run(run())
+
+
+def test_numbered_voice_commands_and_recommendations(monkeypatch):
+    from selection import NUMBERED, VOICE_NUMBERS, numbered_request, recommended, spoken_number
+    assert len(NUMBERED)==len(VOICES)
+    assert numbered_request('switch to voice number three please')==(True,NUMBERED[2])
+    assert numbered_request('voice number eight hundred and thirty three')==(True,NUMBERED[832])
+    assert numbered_request('switch to voice #3')==(True,NUMBERED[2])
+    assert numbered_request('voice number zero')==(True,None)
+    assert numbered_request('voice number nine hundred and ninety nine')==(True,None)
+    assert spoken_number('one hundred and sixty seven')==167
+    assert pick('voice 3','voice1',[])==['voice3']
+    assert all(VOICES[k]['accent']=='British' for k in recommended('best British voice for narration','voice1',[]))
+    assert not recommended('best Martian accent','voice1',[])
+    async def run():
+        out=mod.Output(None,None,'phone','voice1')
+        calls=[]
+        async def sample(key,text):
+            calls.append(key)
+            return True
+        async def remote(*args):return None
+        monkeypatch.setattr(mod,'sample',sample)
+        out.phone=remote
+        listing=await out.command('list German voices')
+        assert 'German' in listing and 'voice number' in listing
+        assert calls==[]
+        page=await out.command('list voices page two')
+        assert 'voice number 6,' in page and 'voice number 10,' in page
+        await out.command('switch to voice number three')
+        assert out.key==NUMBERED[2] and VOICE_NUMBERS[out.key]==3
+        await out.command('best British voice for narration')
+        assert VOICES[out.key]['accent']=='British'
+        assert len(calls)==2
+        await out.command('switch to voice number zero')
+        assert len(calls)==2
+    asyncio.run(run())

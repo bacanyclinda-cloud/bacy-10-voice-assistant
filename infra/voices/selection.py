@@ -54,3 +54,62 @@ def rotate(pool,key):
     if key not in pool:return list(pool)
     i=pool.index(key)+1
     return pool[i:]+pool[:i]
+
+# Catalogue ordinals are independent of the legacy voice1/2/3 commands.
+# Keep verified.json in published order when extending it; append new IDs.
+NUMBERED=tuple(VOICES)
+VOICE_NUMBERS={key:n for n,key in enumerate(NUMBERED,1)}
+SMALL=dict(zip('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(),range(20)))
+TENS=dict(zip('twenty thirty forty fifty sixty seventy eighty ninety'.split(),range(20,100,10)))
+NUM_WORDS=set(SMALL)|set(TENS)|{'hundred','and'}
+def spoken_number(q):
+    if re.fullmatch(r'[0-9]{1,6}',q):return int(q)
+    parts=q.split()
+    value=0
+    if len(parts)>=2 and parts[0] in SMALL and 1<=SMALL[parts[0]]<=9 and parts[1]=='hundred':
+        value=SMALL[parts[0]]*100
+        parts=parts[2:]
+        if parts[:1]==['and']:parts=parts[1:]
+        if not parts:return value
+    if len(parts)==1 and parts[0] in SMALL:return value+SMALL[parts[0]]
+    if len(parts)==1 and parts[0] in TENS:return value+TENS[parts[0]]
+    if len(parts)==2 and parts[0] in TENS and 1<=SMALL.get(parts[1],0)<=9:
+        return value+TENS[parts[0]]+SMALL[parts[1]]
+    return None
+
+def numbered_request(request):
+    q=words(request)
+    m=re.search(r'\b(?:voice number|voice no|catalogue voice|catalog voice|voice slot)\s*(.*)$',q)
+    if not m:
+        m=re.search(r'\bvoice\s*#\s*([0-9]+)\s*(?:please)?\s*$',request,re.I)
+    if not m:return False,None
+    number=spoken_number(re.sub(r' (?:please|now)$','',m.group(1).strip()))
+    return True, NUMBERED[number-1] if number is not None and 1<=number<=len(NUMBERED) else None
+
+def recommended(request,current,previous):
+    q=words(request)
+    candidates=[k for k in pick(request,current,previous) if k in VOICES]
+    if not candidates:
+        constrained=any(contains(q,k) for k in (*REGIONS,*PROVIDERS,'accent','male','female','man','woman','older','deep','deeper','deepest','elderly','mature','senior','baritone','low pitched'))
+        if constrained:return []
+        candidates=list(NUMBERED)
+    themes={
+        'narration':('narrat','story','warm','clear','expressive','smooth'),
+        'story':('story','narrat','warm','expressive'),
+        'podcast':('conversational','natural','friendly','clear'),
+        'professional':('professional','clear','balanced','confident'),
+        'calm':('calm','steady','gentle','soft','warm'),
+        'energetic':('energetic','expressive','lively','bright'),
+    }
+    preferences=tuple(k for intent,keys in themes.items() if contains(q,intent) for k in keys)
+    qualities=('natural','clear','expressive','conversational','balanced')
+    def rank(key):
+        row=VOICES[key]
+        note=row['note'].lower()
+        return (-sum(term in note for term in preferences),-sum(term in note for term in qualities),row['price'],VOICE_NUMBERS[key])
+    return sorted(candidates,key=rank)
+
+def voice_label(key):
+    row=VOICES[key]
+    accent=", "+row['accent'] if row['accent']!='Unspecified' else ''
+    return f"voice number {VOICE_NUMBERS[key]}, {row['name']}{accent}"

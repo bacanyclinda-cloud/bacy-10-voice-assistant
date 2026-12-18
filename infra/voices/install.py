@@ -49,10 +49,11 @@ p=src/'voice_tools.py'
 s=p.read_text()
 replace('voice_tools.py',s[s.index('        """Switch'):s.index('        options =')],'''        """Change the actual speaking voice, accent or preview playlist. Keep speaking English.
         Use this for changing accent, pitch, age or gender, a new voice, playing voice samples or restoring the original.
-        Pass the owner's request, including qualifiers. Do not simulate accents or invent voice IDs.
+        Call this for numbered catalogue voices, best-voice requests and spoken lists as well as changes. Pass the owner's exact words, including the number and all qualifiers. Use the returned catalogue numbers and names; never invent them. Do not simulate accents.
         Args:
             voice: For example "British", "English with a German accent", "Indian accent", "deeper voice",
-                "older male", "try another voice", "play all British voices", "stop previews", "original",
+                "older male", "switch to voice number three", "best British voice for narration",
+                "list German voices", "list voices page two", "try another voice", "play all British voices", "stop previews", "original",
                 a catalogue name, or a legacy choice voice1, voice2 or voice3.
         """
         if self.output is not None:
@@ -64,6 +65,6 @@ replace('voice_tools.py',s[s.index('        """Switch'):s.index('        options
 catalog=src/'bacy_catalog.json'
 d=json.loads(catalog.read_text())
 if isinstance(d['functions'],dict):
-    d['functions']['switch_bacy_voice']="Switch English voices and accents, preview matches, or restore the original voice."
+    d['functions']['switch_bacy_voice']="Switch English voices by catalogue number, recommend or list matches, preview, or restore the original."
     catalog.write_text(json.dumps(d,ensure_ascii=False))
 print("Verified unchanged instructions and installed optional voice renderer")

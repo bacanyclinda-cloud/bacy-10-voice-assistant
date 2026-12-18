@@ -2,7 +2,7 @@
 import asyncio
 from contextlib import suppress
 import json
-from selection import VOICES, pick, words
+from selection import VOICES, NUMBERED, VOICE_NUMBERS, numbered_request, pick, recommended, spoken_number, voice_label, words
 
 def engine_for(key):
     from livekit.agents import inference, APIConnectOptions
@@ -106,7 +106,7 @@ class Output:
                     return msg
                 key=ready
                 row=VOICES[key]
-                message=f"{row['name']} · {row['provider']} selected. Speech uses LiveKit Inference credits."
+                message=f"Selected {voice_label(key)} by {row['provider']}. Speech uses LiveKit Inference credits."
             elif key=='voice1':message='Original British voice restored.'
             else:return 'Unknown voice.'
             await self.phone('active',key,message)
@@ -119,11 +119,28 @@ class Output:
         if q.startswith(('stop','cancel','end previews')):
             self.stop()
             return 'Previews stopped.'
-        if q in ('list','catalogue','library','available voices'):
-            return f"{len(VOICES)} tested inference options. Use the voice icon for search, favourites, rates and previews."
-        pool=pick(request,self.key,self.pool)
+        preview=q.startswith(('play','preview','sample','listen','hear','audition'))
+        listing=q in ('list','catalogue','library','available voices') or q.startswith(('list ','show ','which ','recommend ','give me options','what voices'))
+        if listing:
+            if ' page ' in f' {q} ':
+                page=spoken_number(q.rsplit(' page ',1)[-1]) if ' page ' in q else None
+                if page is None or not 1<=page<=(len(NUMBERED)+4)//5:
+                    return 'That voice page does not exist. Try "list voices page one".'
+                keys=NUMBERED[(page-1)*5:page*5]
+            else:
+                keys=recommended(request,self.key,self.pool)[:5]
+            if not keys:return 'No verified voices match those preferences.'
+            return f"{len(VOICES)} verified English voices. " + "; ".join(map(voice_label,keys)) + '. Say "switch to voice number" and the number. Ask for a category or another page for more.'
+        is_number,key=numbered_request(request)
+        if is_number:
+            if key is None:return f'That voice number is not in the catalogue. Choose a number from 1 to {len(NUMBERED)}.'
+            if preview:return self.preview_keys([key])
+            self.pool=[]
+            return await self.choose(key)
+        rank=any(word in q.split() for word in ('best','highest','recommend','recommended','top'))
+        pool=recommended(request,self.key,self.pool) if rank else pick(request,self.key,self.pool)
         if not pool:return 'No verified match. Ask for a different voice or accent.'
-        if q.startswith(('play','preview','sample','listen','hear','audition')):
+        if preview:
             choices=[key for key in pool if key in VOICES]
             if not choices:return 'For the original voices, select the voice to hear the next reply.'
             return self.preview_keys(choices if 'all' in q.split() else choices[:1])
