@@ -14,7 +14,7 @@
       return 'Connect to a call first.';
     }
     try {
-      final raw=await room.performRpc(sdk.PerformRpcParams(destinationIdentity:who,
+      final raw=await room.localParticipant!.performRpc(sdk.PerformRpcParams(destinationIdentity:who,
         method:'bacy10.library',payload:jsonEncode({'action':action,'key':key}),
         responseTimeoutMs:const Duration(seconds:18)));
       final reply=jsonDecode(raw) as Map;
