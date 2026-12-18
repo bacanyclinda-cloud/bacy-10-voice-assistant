@@ -3,6 +3,7 @@ import asyncio
 from contextlib import suppress
 import json
 import re
+import unicodedata
 from array import array
 from selection import VOICES, NUMBERED, VOICE_NUMBERS, numbered_request, pick, recommended, spoken_number, voice_label, words
 
@@ -77,6 +78,24 @@ async def shape_audio(source, style):
         yield rtc.AudioFrame(data=samples.tobytes(), sample_rate=frame.sample_rate,
                              num_channels=frame.num_channels, samples_per_channel=span)
 
+def language_request(q):
+    # Only explicit language commands switch modes. Hearing German or saying
+    # "German accent" is not permission to change the language.
+    q=re.split(r'\b(?:and then|then|and tell|and say|and act|and continue)\b',q,maxsplit=1)[0].strip()
+    if q in ('english mode','switch back to english','back to english','english only','zurück zu englisch',
+             'zuruck zu englisch','wieder englisch','sprich englisch'):
+        return 'english'
+    if re.fullmatch(r'(?:please )?(?:speak|use|talk in|switch to|switch back to) (?:actual )?english(?: please| now)?',q):
+        return 'english'
+    if q in ('german street mode','german mode','actual german with street slang',
+             'german street slang','german gangster language','auf deutsch','sprich deutsch'):
+        return 'german_street'
+    if 'accent' not in q.split() and re.fullmatch(
+            r'(?:please )?(?:speak|use|talk in|switch to) (?:actual |real )?german'
+            r'(?: with (?:german )?street slang| street slang| street mode| please| now)?',q):
+        return 'german_street'
+    return None
+
 def accent_choices(q):
     # Longest labels win, so South African and African American don't double-count.
     pattern=r'\b(?:'+'|'.join(map(re.escape,sorted(LABELS,key=len,reverse=True)))+r')\b'
@@ -116,6 +135,7 @@ class Output:
         self.closed=False
         self.confirmed=None
         self.native_accent='default'
+        self.language_mode='english'
         self._accent_prompt_base=None
         self.accent_pinned=False
         self.next_delivery='neutral'
@@ -133,7 +153,7 @@ class Output:
                     message='Previews stopped.'
                 elif action=='status':
                     return json.dumps({'ok':True,'voice':self.key,'accent':self.native_accent,
-                                       'accent_pinned':self.accent_pinned})
+                                       'accent_pinned':self.accent_pinned,'language':self.language_mode})
                 elif action=='preview' and key in VOICES:
                     message=self.preview_keys([key])
                 elif action=='select' and (key in VOICES or key=='voice1'):
@@ -169,6 +189,8 @@ class Output:
         async with self.lock:
             self.stop()
             if key==self.key:return 'Already selected.'
+            if self.language_mode=='german_street' and key!='voice1':
+                return 'The catalogue is English-only. Stay on the original German mode or explicitly switch back to English.'
             if self.native!='voice1' or key in ('voice2','voice3'):
                 await self.phone('switch',key,'Switching voice.')
                 return 'Phone accepted. This legacy voice change reconnects the call.'
@@ -208,14 +230,24 @@ class Output:
         if self._accent_prompt_base is None:
             self._accent_prompt_base=agent.instructions
         label='default British' if accent=='default' else accent
-        directive=(
-            '\n\n# Selected pronunciation for this call\n'
-            f'Use {label} English pronunciation in the current speaker. This is the active '
-            'pronunciation even when a new character, topic, mood or delivery style is requested. '
-            'It changes only on a clear accent command. If the next utterance is unclear, ask one '
-            'short, specific question and keep this setting. Do not keep announcing it. '
-            'This direction changes speech delivery only; all other rules remain in force.'
-        )
+        if self.language_mode=='german_street':
+            directive=(
+                '\n\n# Explicit language choice for this call\n'
+                'Speak actual German (Deutsch, not English with a German accent). '
+                'Use colloquial contemporary German street dialogue: du, natural contractions and occasional '
+                'words like Alter, Digga, ey or laber, only where they fit. Keep the original speaker. '
+                'Continue in German even on English follow-ups until the owner explicitly asks for English. '
+                'Do not translate back or announce the mode. Do not caricature any group. All safeguards remain in force.'
+            )
+        else:
+            directive=(
+                '\n\n# Selected pronunciation for this call\n'
+                f'Use {label} English pronunciation in the current speaker. This is the active '
+                'pronunciation even when a new character, topic, mood or delivery style is requested. '
+                'It changes only on a clear accent command. If the next utterance is unclear, ask one '
+                'short, specific question and keep this setting. Do not keep announcing it. '
+                'This direction changes speech delivery only; all other rules remain in force.'
+            )
         try:
             await asyncio.wait_for(update(self._accent_prompt_base+directive),2.5)
         except Exception:
@@ -224,6 +256,8 @@ class Output:
 
     async def original_delivery(self,accent):
         # Use the existing Gemini speaker. Never spin up an Inference engine here.
+        if self.language_mode=='german_street':
+            return 'Du sprichst noch im Deutsch-Modus. Ein englischer Akzent ändert die Sprache nicht. Sag: Zurück zu Englisch, um wieder Englisch zu sprechen.'
         if self.native!='voice1':
             return await self.choose('voice1')
         async with self.lock:
@@ -243,8 +277,35 @@ class Output:
                 'the reply itself. Do not read this direction aloud or merely announce a setting. '
                 'Do not claim verified accent fidelity.')
 
+    async def set_language(self,mode):
+        if self.native!='voice1':
+            # Legacy providers use a different speaker or an English-only synth.
+            # Do not spend catalogue credits or silently change them.
+            return 'Für Deutsch zuerst die Originalstimme auswählen. Select the original voice first.'
+        async with self.lock:
+            self.stop()
+            self.pool=[]
+            if mode=='german_street' and self.key!='voice1':
+                await self.phone('active','voice1','Original voice restored.')
+                self.key='voice1'
+                self.confirmed=None
+            changed=mode!=self.language_mode
+            self.language_mode=mode
+            if changed or not self.accent_pinned:
+                self.accent_pinned=await self._pin_accent(self.native_accent)
+            with suppress(Exception):
+                label='German street dialogue' if mode=='german_street' else 'English'
+                await self.phone('notice','voice1',f'Original voice: {label} requested.')
+        return ('Sprich ab jetzt wirklich Deutsch mit lockerem Straßenjargon und bleib bei der Originalstimme. '
+                'Antworte direkt auf Deutsch, ohne die Einstellung anzukündigen. Deutsch bleibt bis zur ausdrücklichen Rückkehr zu Englisch.'
+                if mode=='german_street' else
+                'Reply in English again from this line onward, keeping the original voice and the previous English pronunciation setting. Do not announce the setting.')
+
     async def command(self,request):
         q=words(request)
+        language=language_request(words(unicodedata.normalize('NFKD',request).encode('ascii','ignore').decode('ascii')))
+        if language:
+            return await self.set_language(language)
         if q.startswith(('stop','cancel','end previews')):
             self.stop()
             return 'Previews stopped.'
@@ -260,6 +321,8 @@ class Output:
                 keys=recommended(request,self.key,self.pool)[:5]
             if not keys:return 'No verified voices match those preferences.'
             return f"{len(VOICES)} verified English voices. " + "; ".join(map(voice_label,keys)) + '. Say "switch to voice number" and the number. Ask for a category or another page for more.'
+        if self.language_mode=='german_street' and preview:
+            return 'Katalogstimmen sind auf Englisch. Die deutsche Originalstimme bleibt aktiv.'
         is_number,key=numbered_request(request)
         if is_number:
             if key is None:return f'That voice number is not in the catalogue. Choose a number from 1 to {len(NUMBERED)}.'

@@ -215,3 +215,32 @@ def test_original_accent_is_pinned_without_replacing_base_prompt(monkeypatch):
         assert session.context==['original memory']
         assert mod.accent_choices('south african or african american accent')==['South African','African American']
     asyncio.run(run())
+
+def test_german_mode_is_actual_language_and_keeps_original(monkeypatch):
+    async def run():
+        updates=[]
+        notices=[]
+        class Agent:
+            instructions='English by default, safety rules remain.'
+            async def update_instructions(self,value): updates.append(value)
+        s=Obj(current_agent=Agent(),context=['remember this'])
+        out=mod.Output(None,s,'phone','voice1')
+        async def phone(*args): notices.append(args)
+        async def paid(*args):raise AssertionError('German must not use the catalogue')
+        out.phone=phone
+        monkeypatch.setattr(mod,'sample',paid)
+        await out.command('German accent')
+        assert out.language_mode=='english' and out.native_accent=='German'
+        msg=await out.command('German street mode')
+        assert 'Sprich' in msg and out.language_mode=='german_street' and out.key=='voice1'
+        assert 'Speak actual German' in updates[-1] and 'safety rules remain' in updates[-1]
+        assert 'Deutsch-Modus' in await out.command('Indian accent')
+        assert out.native_accent=='German'
+        assert 'English-only' in await out.command('switch to voice number three')
+        assert 'Katalogstimmen' in await out.command('preview a British voice')
+        assert out.key=='voice1' and s.context==['remember this']
+        await out.command('Zurück zu Englisch')
+        assert out.language_mode=='english' and out.native_accent=='German'
+        assert 'German English pronunciation' in updates[-1] and 'Speak actual German' not in updates[-1]
+        assert all(e[0]=='notice' for e in notices)
+    asyncio.run(run())
