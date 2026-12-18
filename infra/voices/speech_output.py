@@ -1,0 +1,231 @@
+"""Keep the original realtime session. Change only the rendered speech."""
+import asyncio
+from contextlib import suppress
+import json
+from selection import VOICES, pick, words
+
+def engine_for(key):
+    from livekit.agents import inference, APIConnectOptions
+    row=VOICES[key]
+    opts=APIConnectOptions(max_retry=0,timeout=5)
+    return inference.TTS(model=row['model'],voice=row['id'],language='en',
+                         sample_rate=24000,conn_options=opts,disable_system_default_fallback=True),opts
+
+async def sample(key,text):
+    engine,opts=engine_for(key)
+    try:
+        async with asyncio.timeout(10),engine.synthesize(text,conn_options=opts) as chunks:
+            audio=[chunk.frame async for chunk in chunks]
+        if not any(abs(x)>100 for frame in audio for x in frame.data):
+            raise RuntimeError("No audible speech")
+        return audio
+    finally:
+        await engine.aclose()
+
+class Output:
+    def __init__(self,room,session,identity,profile):
+        self.room,self.session,self.identity=room,session,identity
+        self.native=profile if profile in ('voice2','voice3') else 'voice1'
+        self.key=profile if profile in VOICES else self.native
+        self.pool=[]
+        self.pending={}
+        self.lock=asyncio.Lock()
+        self.preview=None
+        self.playing=None
+        self.tasks=set()
+        self.closed=False
+        self.confirmed=None
+
+    def register(self):
+        @self.room.local_participant.register_rpc_method("bacy10.library")
+        async def request(call):
+            if not self.identity or call.caller_identity!=self.identity:
+                return json.dumps({'ok':False,'message':'Not the connected owner.'})
+            try:
+                data=json.loads(call.payload)
+                action,key=data['action'],data.get('key','')
+                if action=='stop':
+                    self.stop()
+                    message='Previews stopped.'
+                elif action=='preview' and key in VOICES:
+                    message=self.preview_keys([key])
+                elif action=='select' and (key in VOICES or key=='voice1'):
+                    message=await self.choose(key)
+                else:
+                    raise ValueError
+                return json.dumps({'ok':True,'message':message})
+            except Exception:
+                return json.dumps({'ok':False,'message':'Voice request unconfirmed. Check your selection.'})
+
+    async def phone(self,action,key,message):
+        response=await self.room.local_participant.perform_rpc(
+            destination_identity=self.identity,method='bacy10.voice',
+            payload=json.dumps(dict(action=action,voice=key,message=message)),response_timeout=4.0)
+        if not json.loads(response).get('ok'):raise RuntimeError('Voice update not confirmed')
+
+    def stop(self):
+        if self.preview and not self.preview.done():self.preview.cancel()
+        if self.playing and not self.playing.done():
+            with suppress(Exception):self.playing.interrupt()
+
+    async def close(self):
+        self.closed=True
+        self.stop()
+        tasks=list(self.tasks)
+        if self.preview:tasks.append(self.preview)
+        for task in tasks:task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+        self.pending.clear()
+        self.room.local_participant.unregister_rpc_method("bacy10.library")
+
+    async def choose(self,key):
+        async with self.lock:
+            self.stop()
+            if key==self.key:return 'Already selected.'
+            if self.native!='voice1' or key in ('voice2','voice3'):
+                await self.phone('switch',key,'Switching voice.')
+                return 'Phone accepted. This legacy voice change reconnects the call.'
+            if key in VOICES:
+                row=VOICES[key]
+                try:await sample(key,'Hello.')
+                except Exception:
+                    msg='Voice unavailable or inference allowance reached. Kept your current voice.'
+                    with suppress(Exception):await self.phone('notice',self.key,msg)
+                    return msg
+                message=f"{row['name']} · {row['provider']} selected. Speech uses LiveKit Inference credits."
+            elif key=='voice1':message='Original British voice restored.'
+            else:return 'Unknown voice.'
+            await self.phone('active',key,message)
+            self.key=key
+            self.confirmed=None
+            return message
+
+    async def command(self,request):
+        q=words(request)
+        if q.startswith(('stop','cancel','end previews')):
+            self.stop()
+            return 'Previews stopped.'
+        if q in ('list','catalogue','library','available voices'):
+            return f"{len(VOICES)} tested inference options. Use the voice icon for search, favourites, rates and previews."
+        pool=pick(request,self.key,self.pool)
+        if not pool:return 'No verified match. Ask for a different voice or accent.'
+        if q.startswith(('play','preview','sample','listen','hear','audition')):
+            choices=[key for key in pool if key in VOICES]
+            if not choices:return 'For the original voices, select the voice to hear the next reply.'
+            return self.preview_keys(choices if 'all' in q.split() else choices[:1])
+        self.pool=pool if pool[0] in VOICES else []
+        return await self.choose(pool[0])
+
+    def preview_keys(self,keys):
+        self.stop()
+        self.preview=asyncio.create_task(self._playlist(keys))
+        return f'Previewing {len(keys)} voice(s) using inference credits. Say stop previews to finish.'
+
+    async def _playlist(self,keys):
+        async def audio(frames):
+            for frame in frames:yield frame
+        try:
+            for i,key in enumerate(keys):
+                row=VOICES[key]
+                frames=await sample(key,"Hello, I'm "+row['name']+". Good to hear from you.")
+                if self.closed:return
+                await self.phone('notice',self.key,f"{i+1}/{len(keys)} · {row['name']} · {row['provider']}")
+                handle=self.session.say('',audio=audio(frames),add_to_chat_ctx=False,allow_interruptions=True)
+                self.playing=handle
+                await handle
+                if handle.interrupted:return
+                await asyncio.sleep(.3)
+        except Exception:
+            with suppress(Exception):
+                await self.phone('notice',self.key,'Preview unavailable or allowance reached. Voice unchanged.')
+
+    # LiveKit 1.9.5 invokes the realtime audio node then the transcription node
+    # for each message before it starts reading either iterator. Pair by settings.
+    def route_audio(self,source,settings):
+        if self.key not in VOICES:return source
+        queue=asyncio.Queue()
+        self.pending[id(settings)]=queue
+        return self._render(self.key,source,queue)
+
+    def transcript(self,text,settings):
+        queue=self.pending.pop(id(settings),None)
+        if queue is None:return text
+        async def copy():
+            try:
+                async for delta in text:
+                    queue.put_nowait(str(delta))
+                    yield delta
+            finally:queue.put_nowait(None)
+        return copy()
+
+    async def _confirmed(self,key):
+        if not self.closed and key==self.key:
+            with suppress(Exception):
+                await self.phone("notice",key,"Speaking with "+VOICES[key]["name"]+" · "+VOICES[key]["provider"])
+
+    async def _fallback(self,key):
+        async with self.lock:
+            if self.closed or self.key!=key:return
+            self.key=self.native
+            with suppress(Exception):
+                await self.phone('active',self.native,'Inference unavailable or out of credit. Original voice restored.')
+
+    async def _render(self,key,source,queue):
+        # The native track is the exact same answer and stays available until
+        # replacement speech is audible. Never re-run a model turn or a tool.
+        engine=None
+        native=asyncio.Queue()
+        elapsed=0
+        async def drain():
+            try:
+                async for frame in source:await native.put(frame)
+            finally:native.put_nowait(None)
+        async def feed(stream):
+            while True:
+                part=await queue.get()
+                if part is None:break
+                if part:stream.push_text(part)
+            stream.end_input()
+        pump=asyncio.create_task(drain())
+        sender=None
+        try:
+            engine,opts=engine_for(key)
+            async with engine.stream(conn_options=opts) as stream:
+                sender=asyncio.create_task(feed(stream))
+                first=True
+                while True:
+                    try:
+                        event=await asyncio.wait_for(anext(stream),7 if first else 10)
+                    except StopAsyncIteration:
+                        if first:raise RuntimeError('No output')
+                        break
+                    frame=event.frame
+                    if first and not any(abs(v)>70 for v in frame.data):continue
+                    if first and self.key==key and self.confirmed!=key:
+                        self.confirmed=key
+                        notice=asyncio.create_task(self._confirmed(key))
+                        self.tasks.add(notice)
+                        notice.add_done_callback(self.tasks.discard)
+                    first=False
+                    elapsed+=frame.samples_per_channel/frame.sample_rate
+                    yield frame
+                await sender
+        except Exception:
+            task=asyncio.create_task(self._fallback(key))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+            # On a partial stream resume at a comparable time, never repeat
+            # the whole spoken answer. The exact transcript stays on screen.
+            skip=elapsed
+            while True:
+                frame=await native.get()
+                if frame is None:break
+                if skip>0:
+                    skip-=frame.samples_per_channel/frame.sample_rate
+                    continue
+                yield frame
+        finally:
+            for t in (pump,sender):
+                if t:t.cancel()
+            await asyncio.gather(*[t for t in (pump,sender) if t],return_exceptions=True)
+            if engine:await engine.aclose()
