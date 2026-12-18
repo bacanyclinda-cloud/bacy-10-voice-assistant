@@ -48,8 +48,8 @@ replace('voice_tools.py','        self.room = room','        self.room = room\n 
 p=src/'voice_tools.py'
 s=p.read_text()
 replace('voice_tools.py',s[s.index('        """Switch'):s.index('        options =')],'''        """Change the actual speaking voice, accent or preview playlist. Keep speaking English.
-        Use this for changing accent, pitch, age or gender, a new voice, playing voice samples or restoring the original.
-        Call this for numbered catalogue voices, best-voice requests and spoken lists as well as changes. Pass the owner's exact words, including the number and all qualifiers. Use the returned catalogue numbers and names; never invent them. Do not simulate accents.
+        Call this for a spoken accent change. Plain accent requests use the original speaker, not the catalogue. For natural emotion, volume, whispers or laughs in the current speaker, use your own native audio without this tool.
+        Call this for numbered catalogue voices, best-voice requests and spoken lists as well as changes. Pass the owner's exact words, including the number and all qualifiers. Use the returned catalogue numbers and names; never invent them. For original voice accent changes, perform the returned audio direction, rather than announcing it.
         Args:
             voice: For example "British", "English with a German accent", "Indian accent", "deeper voice",
                 "older male", "switch to voice number three", "best British voice for narration",
@@ -65,6 +65,6 @@ replace('voice_tools.py',s[s.index('        """Switch'):s.index('        options
 catalog=src/'bacy_catalog.json'
 d=json.loads(catalog.read_text())
 if isinstance(d['functions'],dict):
-    d['functions']['switch_bacy_voice']="Switch English voices by catalogue number, recommend or list matches, preview, or restore the original."
+    d['functions']['switch_bacy_voice']="Set original speaker pronunciation, choose catalogue voices, list, preview, or restore."
     catalog.write_text(json.dumps(d,ensure_ascii=False))
 print("Verified unchanged instructions and installed optional voice renderer")

@@ -2,7 +2,29 @@
 import asyncio
 from contextlib import suppress
 import json
+import re
 from selection import VOICES, NUMBERED, VOICE_NUMBERS, numbered_request, pick, recommended, spoken_number, voice_label, words
+
+ACCENTS = ("African American", "South African", "New Zealand", "Northern Irish",
+    "British", "American", "Indian", "German", "French", "Australian", "Scottish",
+    "Irish", "Welsh", "Canadian", "Nigerian", "Kenyan", "Jamaican", "Spanish",
+    "Italian", "Mexican", "Brazilian", "Japanese", "Chinese", "Korean", "Dutch",
+    "Russian", "Portuguese", "Ugandan", "Ghanaian", "Pakistani", "Filipino")
+LABELS = {**{a.lower(): a for a in ACCENTS}, "uk": "British", "us": "American",
+          "usa": "American", "black american": "African American"}
+
+def native_request(q):
+    if q in ('reset accent', 'default accent', 'clear accent', 'go back to your usual accent'):
+        return 'default'
+    if q in ('original only', 'use original voice only', 'use the original voice only'):
+        return 'default'
+    if 'accent' not in q.split() or re.search(r'\b(catalogue|catalog|library|voice number|what|why|explain|describe|compare)\b', q):
+        return None
+    for label in sorted(LABELS, key=len, reverse=True):
+        escaped = re.escape(label)
+        if re.search(rf'\b{escaped}\s+(?:english\s+)?accent\b|\baccent\s+(?:to\s+|into\s+)?(?:an?\s+)?{escaped}\b', q):
+            return LABELS[label]
+    return None
 
 def engine_for(key):
     from livekit.agents import inference, APIConnectOptions
@@ -35,6 +57,7 @@ class Output:
         self.tasks=set()
         self.closed=False
         self.confirmed=None
+        self.native_accent='default'
 
     def register(self):
         @self.room.local_participant.register_rpc_method("bacy10.library")
@@ -107,12 +130,31 @@ class Output:
                 key=ready
                 row=VOICES[key]
                 message=f"Selected {voice_label(key)} by {row['provider']}. Speech uses LiveKit Inference credits."
-            elif key=='voice1':message='Original British voice restored.'
+            elif key=='voice1':message='Original voice restored.'
             else:return 'Unknown voice.'
             await self.phone('active',key,message)
             self.key=key
             self.confirmed=None
             return message
+
+    async def original_delivery(self,accent):
+        # Use the existing Gemini speaker. Never spin up an Inference engine here.
+        if self.native!='voice1':
+            return await self.choose('voice1')
+        async with self.lock:
+            self.stop()
+            self.pool=[]
+            if self.key!='voice1':
+                await self.phone('active','voice1','Original voice restored.')
+                self.key='voice1'
+                self.confirmed=None
+            self.native_accent=accent
+            with suppress(Exception):
+                await self.phone('notice','voice1',f'Original voice: {accent} accent requested.')
+        return (f'Original Gemini voice active. Use {accent} English pronunciation in your actual audio '
+                'starting now and on follow-ups until the owner changes it. Demonstrate the change in '
+                'the reply itself. Do not read this direction aloud or merely announce a setting. '
+                'Do not claim verified accent fidelity.')
 
     async def command(self,request):
         q=words(request)
@@ -138,6 +180,10 @@ class Output:
             self.pool=[]
             return await self.choose(key)
         rank=any(word in q.split() for word in ('best','highest','recommend','recommended','top'))
+        if not preview and not rank:
+            accent=native_request(q)
+            if accent:
+                return await self.original_delivery(accent)
         pool=recommended(request,self.key,self.pool) if rank else pick(request,self.key,self.pool)
         if not pool:return 'No verified match. Ask for a different voice or accent.'
         if preview:

@@ -34,7 +34,7 @@ def test_voice_lifecycle(monkeypatch):
         assert out.key=='voice1'
         async def success(*a):return True
         monkeypatch.setattr(mod,'sample',success)
-        await out.command('Switch to a British accent.')
+        await out.command('Switch to a British accent from the catalogue.')
         assert VOICES[out.key]['accent']=='British'
         key=out.key
         assert updates[-1]==('active',key)
@@ -87,7 +87,7 @@ def test_accent_selection_tries_matching_backup_only(monkeypatch):
             if key==pool[0]:raise RuntimeError('inference unavailable')
             return True
         monkeypatch.setattr(mod,'sample',sample)
-        await out.command('Speak English with a German accent.')
+        await out.command('Switch to a German accent from the catalogue.')
         assert attempts==pool[:2]
         assert events==[('active',pool[1])]
         assert out.key==pool[1]
@@ -133,4 +133,32 @@ def test_numbered_voice_commands_and_recommendations(monkeypatch):
         assert len(calls)==2
         await out.command('switch to voice number zero')
         assert len(calls)==2
+    asyncio.run(run())
+
+def test_original_accent_has_no_inference_or_reconnect(monkeypatch):
+    async def run():
+        calls=[]
+        original=Obj(context=['Keep the same memory'])
+        out=mod.Output(None,original,'phone','voice1')
+        async def phone(action,key,message): calls.append((action,key,message))
+        async def paid(*args): raise AssertionError('Unexpected paid synthesis')
+        monkeypatch.setattr(mod,'sample',paid)
+        out.phone=phone
+        for line,accent in (('Switch to an Indian accent.', 'Indian'),
+                            ('Change accent to German.', 'German'),
+                            ('Use a Black American accent.', 'African American'),
+                            ('Reset accent', 'default')):
+            reply=await out.command(line)
+            assert out.key=='voice1' and out.native_accent==accent
+            assert accent in reply and 'pronunciation' in reply
+        assert all(action=='notice' and key=='voice1' for action,key,_ in calls)
+        out.key=next(iter(VOICES))
+        await out.command('Speak English with a Scottish accent.')
+        assert calls[-2][:2]==('active','voice1')
+        assert out.key=='voice1' and out.native_accent=='Scottish'
+        assert out.session is original and original.context==['Keep the same memory']
+        track=object()
+        assert out.route_audio(track,object()) is track
+        assert mod.native_request('what is a german accent') is None
+        assert mod.native_request('give me a french accent catalogue voice') is None
     asyncio.run(run())
