@@ -1,4 +1,4 @@
-name: BACY 10 prevent duplicate phone gestures
+name: BACY 10 screen assistance and voice editing
 on:
   push:
     branches: [main]
@@ -16,10 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: vHtMWNsQYFcC}
-          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: AaRgXHDXZ5ca}
-          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: vhXSVCrePE4K}
-          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: wRpADyfheSb9}
+          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: xnDqrvhDmczL}
+          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: LaQ8PtX5FvKY}
+          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: 3gurryzRTzxR}
+          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: DAqyKWxyRYxT}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
