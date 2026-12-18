@@ -181,3 +181,37 @@ def test_delivery_dynamics_and_provider_limits():
     stream=out.route_audio(blank(),object())
     assert out.next_delivery=='neutral'
     asyncio.run(stream.aclose())
+
+def test_original_accent_is_pinned_without_replacing_base_prompt(monkeypatch):
+    async def run():
+        updates=[]
+        class TestAgent:
+            instructions='Base prompt including acting, memory and safety.'
+            async def update_instructions(self,value):
+                updates.append(value)
+                self.instructions=value
+        session=Obj(current_agent=TestAgent(),context=['original memory'])
+        out=mod.Output(None,session,'phone','voice1')
+        async def phone(*args):return None
+        async def paid(*args):raise AssertionError('Do not use paid synthesis')
+        out.phone=phone
+        monkeypatch.setattr(mod,'sample',paid)
+        await out.command('German')
+        assert out.accent_pinned and out.native_accent=='German'
+        assert updates[0].startswith('Base prompt including acting, memory and safety.')
+        assert 'German English pronunciation' in updates[0]
+        assert 'Ask which accent' in await out.command('French or German accent, I am not sure')
+        assert 'Ask which accent' in await out.command('I am not sure about French English or German English')
+        assert 'not a voice' in await out.command('Act as a French detective')
+        assert len(updates)==1 and out.native_accent=='German' and out.key=='voice1'
+        await out.command('Play a grumpy chef over a ruined cake')
+        assert len(updates)==1 and out.native_accent=='German'
+        await out.command('German accent')
+        assert len(updates)==1
+        await out.command('Reset accent')
+        assert len(updates)==2 and 'default British' in updates[-1]
+        assert updates[-1].count('Selected pronunciation for this call')==1
+        assert 'German English pronunciation' not in updates[-1]
+        assert session.context==['original memory']
+        assert mod.accent_choices('south african or african american accent')==['South African','African American']
+    asyncio.run(run())

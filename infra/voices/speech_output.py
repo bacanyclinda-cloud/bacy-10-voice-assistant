@@ -19,6 +19,8 @@ def native_request(q):
         return 'default'
     if q in ('original only', 'use original voice only', 'use the original voice only'):
         return 'default'
+    if q in LABELS:
+        return LABELS[q]
     if 'accent' not in q.split() or re.search(r'\b(catalogue|catalog|library|voice number|what|why|explain|describe|compare)\b', q):
         return None
     for label in sorted(LABELS, key=len, reverse=True):
@@ -75,6 +77,11 @@ async def shape_audio(source, style):
         yield rtc.AudioFrame(data=samples.tobytes(), sample_rate=frame.sample_rate,
                              num_channels=frame.num_channels, samples_per_channel=span)
 
+def accent_choices(q):
+    # Longest labels win, so South African and African American don't double-count.
+    pattern=r'\b(?:'+'|'.join(map(re.escape,sorted(LABELS,key=len,reverse=True)))+r')\b'
+    return list(dict.fromkeys(LABELS[m.group()] for m in re.finditer(pattern,q)))
+
 def engine_for(key,style='neutral'):
     from livekit.agents import inference, APIConnectOptions
     row=VOICES[key]
@@ -109,6 +116,8 @@ class Output:
         self.closed=False
         self.confirmed=None
         self.native_accent='default'
+        self._accent_prompt_base=None
+        self.accent_pinned=False
         self.next_delivery='neutral'
 
     def register(self):
@@ -122,6 +131,9 @@ class Output:
                 if action=='stop':
                     self.stop()
                     message='Previews stopped.'
+                elif action=='status':
+                    return json.dumps({'ok':True,'voice':self.key,'accent':self.native_accent,
+                                       'accent_pinned':self.accent_pinned})
                 elif action=='preview' and key in VOICES:
                     message=self.preview_keys([key])
                 elif action=='select' and (key in VOICES or key=='voice1'):
@@ -189,6 +201,27 @@ class Output:
             self.confirmed=None
             return message
 
+    async def _pin_accent(self,accent):
+        agent=getattr(self.session,'current_agent',None)
+        update=getattr(agent,'update_instructions',None)
+        if update is None:return False
+        if self._accent_prompt_base is None:
+            self._accent_prompt_base=agent.instructions
+        label='default British' if accent=='default' else accent
+        directive=(
+            '\n\n# Selected pronunciation for this call\n'
+            f'Use {label} English pronunciation in the current speaker. This is the active '
+            'pronunciation even when a new character, topic, mood or delivery style is requested. '
+            'It changes only on a clear accent command. If the next utterance is unclear, ask one '
+            'short, specific question and keep this setting. Do not keep announcing it. '
+            'This direction changes speech delivery only; all other rules remain in force.'
+        )
+        try:
+            await asyncio.wait_for(update(self._accent_prompt_base+directive),2.5)
+        except Exception:
+            return False
+        return True
+
     async def original_delivery(self,accent):
         # Use the existing Gemini speaker. Never spin up an Inference engine here.
         if self.native!='voice1':
@@ -200,6 +233,8 @@ class Output:
                 await self.phone('active','voice1','Original voice restored.')
                 self.key='voice1'
                 self.confirmed=None
+            if accent!=self.native_accent or not self.accent_pinned:
+                self.accent_pinned=await self._pin_accent(accent)
             self.native_accent=accent
             with suppress(Exception):
                 await self.phone('notice','voice1',f'Original voice: {accent} accent requested.')
@@ -232,10 +267,17 @@ class Output:
             self.pool=[]
             return await self.choose(key)
         rank=any(word in q.split() for word in ('best','highest','recommend','recommended','top'))
-        if not preview and not rank:
+        if not preview and not rank and not re.search(r'\b(catalogue|catalog|library)\b',q):
+            choices=accent_choices(q)
+            if len(choices)>1:
+                return 'Ask which accent the owner wants. Accent unchanged: '+self.native_accent+'.'
+            if 'accent' not in q.split() and q.startswith(('act as ','act like ','roleplay ','pretend ','play a ','play an ')):
+                return 'This is a character cue, not a voice or accent command. Keep the current voice and accent.'
             accent=native_request(q)
             if accent:
                 return await self.original_delivery(accent)
+            if 'accent' in q.split():
+                return 'Ask which accent the owner wants in one short question. Accent unchanged: '+self.native_accent+'.'
         pool=recommended(request,self.key,self.pool) if rank else pick(request,self.key,self.pool)
         if not pool:return 'No verified match. Ask for a different voice or accent.'
         if preview:

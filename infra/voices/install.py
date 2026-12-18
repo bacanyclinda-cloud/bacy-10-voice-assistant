@@ -63,7 +63,7 @@ replace('voice_tools.py','    @function_tool()\n    async def switch_bacy_voice'
 p=src/'voice_tools.py'
 s=p.read_text()
 replace('voice_tools.py',s[s.index('        """Switch'):s.index('        options =')],'''        """Change the actual speaking voice, accent or preview playlist. Keep speaking English.
-        Call this for a spoken accent change. Plain accent requests use the original speaker, not the catalogue. For natural emotion, volume, whispers or laughs in the current speaker, use your own native audio without this tool.
+        Call only for a clear accent change, not a character or tone request. If the owner names two accents without a clear choice, ask which and do not change the current accent. Plain accent requests use the original speaker, not the catalogue. For natural emotion, volume, whispers or laughs in the current speaker, use your own native audio without this tool.
         Call this for numbered catalogue voices, best-voice requests and spoken lists as well as changes. Pass the owner's exact words, including the number and all qualifiers. Use the returned catalogue numbers and names; never invent them. For original voice accent changes, perform the returned audio direction, rather than announcing it.
         Args:
             voice: For example "British", "English with a German accent", "Indian accent", "deeper voice",
