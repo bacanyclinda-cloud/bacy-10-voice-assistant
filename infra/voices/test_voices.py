@@ -1,0 +1,75 @@
+import asyncio,json
+from types import SimpleNamespace as Obj
+from pathlib import Path
+import speech_output as mod
+from selection import VOICES,pick
+
+def test_voice_catalogue():
+    assert len(VOICES)==len(json.loads(Path(mod.__file__).with_name('verified.json').read_text()))
+    assert len({v['provider'] for v in VOICES.values()})==10
+    for region in 'British|American|African American|Indian|German|French|Australian|Scottish|Irish|South African|Canadian|Nigerian'.split('|'):
+        pool=pick('Speak English with a '+region+' accent.','voice1',[])
+        assert pool and all(VOICES[k]['accent']==region for k in pool)
+    deeper=pick('Give me a deeper voice.','voice1',[])
+    assert deeper
+    older=pick('Switch to an older male voice.','voice1',[])
+    assert older and all(VOICES[k]['gender']=='Male' for k in older)
+    assert pick('Restore your original voice.',older[0],older)==['voice1']
+    assert pick('Try another voice.',older[0],older)[0]==older[1]
+    assert not pick('unlisted accent','voice1',[])
+    assert not pick('unknown/model:unknown','voice1',[])
+    assert pick('Play all available British voices.','voice1',[])==[k for k,v in VOICES.items() if v['accent']=='British']
+
+def test_voice_lifecycle(monkeypatch):
+    async def run():
+        updates=[]
+        async def phone(action,key,message):updates.append((action,key))
+        first=next(iter(VOICES))
+        session=Obj(context=['original text'])
+        out=mod.Output(None,session,'phone','voice1')
+        out.phone=phone
+        async def unavailable(*a):raise RuntimeError
+        monkeypatch.setattr(mod,'sample',unavailable)
+        assert 'unavailable' in await out.choose(first)
+        assert out.key=='voice1'
+        async def success(*a):return True
+        monkeypatch.setattr(mod,'sample',success)
+        await out.command('Switch to a British accent.')
+        assert VOICES[out.key]['accent']=='British'
+        key=out.key
+        assert updates[-1]==('active',key)
+        restored=mod.Output(None,session,'phone',key)
+        assert restored.key==key
+        await out.command('Try another voice.')
+        assert out.key!=key and VOICES[out.key]['accent']=='British'
+        await out.command('Restore original voice')
+        assert out.key=='voice1'
+        assert session.context==['original text']
+        assert out.session is session
+        assert mod.Output(None,session,'phone','removed').key=='voice1'
+    asyncio.run(run())
+
+def test_voice_fallback(monkeypatch):
+    async def run():
+        keys=list(VOICES)
+        out=mod.Output(None,None,'phone',keys[0])
+        events=[]
+        async def phone(action,key,message):events.append((action,key))
+        out.phone=phone
+        async def speech():
+            yield 'Keep exactly this.'
+        async def audio():
+            yield 'native frame'
+        def unavailable(key):raise RuntimeError('quota')
+        monkeypatch.setattr(mod,'engine_for',unavailable)
+        settings=object()
+        track=out.route_audio(audio(),settings)
+        assert [d async for d in out.transcript(speech(),settings)]==['Keep exactly this.']
+        assert [d async for d in track]==['native frame']
+        await asyncio.sleep(0)
+        assert out.key=='voice1' and events==[('active','voice1')]
+        out.key=keys[1]
+        await out._fallback(keys[0])
+        assert out.key==keys[1]
+        assert not out.pending
+    asyncio.run(run())
