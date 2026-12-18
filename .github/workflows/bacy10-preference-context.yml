@@ -1,4 +1,4 @@
-name: BACY 10 British address and dry humour
+name: BACY 10 spontaneous British banter on every call
 on:
   push:
     branches: [main]
@@ -16,10 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: o5wYuubvZma9}
-          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: M87s8beyxphj}
-          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: 5fioK5yY3eei}
-          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: P53nRSABEuqf}
+          - {slot: 2, suffix: '_2', agent: CA_Cu7445a3Ryxc, prior: 77senmgmKcHz}
+          - {slot: 3, suffix: '_3', agent: CA_AVxt3QBNv2A9, prior: 62pcfzbUiH49}
+          - {slot: 4, suffix: '_4', agent: CA_YXqEPZ7673ng, prior: R7B25mcvdM9Y}
+          - {slot: 1, suffix: '', agent: CA_wS6rCnkzXSK3, prior: xyigU5xJrViW}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
