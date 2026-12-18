@@ -25,6 +25,10 @@ async def run_move(phone,command):
 
 async def tap(phone,label,occurrence=0):
     label=label.strip()
+    num=re.fullmatch(r"(?:number +|#)?([1-9][0-9]?)",label.lower())
+    if num and label.lower().startswith(("number ","#")):
+        from screen_assist import targets
+        return (await targets(phone,"tap",int(num[1]))).get("status","Check the current view.")
     if not label or not 0<=occurrence<=99:
         return "Which visible control should I tap?"
     payload={"action":"device","operation":"screen_tap","label":label}
@@ -59,9 +63,17 @@ class GestureGuard:
 
     def reserve(self,args):
         op=args.get("operation")
-        if op not in ("voice_scroll","voice_swipe","screen_tap"):
+        if op not in ("voice_scroll","voice_swipe","screen_tap","target_tap","target_scroll","target_swipe","voice_edit","voice_type"):
             return True
         if op=="screen_tap" and not args.get("label"):
+            return True
+        if op in ("voice_type","voice_edit"):
+            # Keep dictation out of room bookkeeping. Permit focus then type.
+            kind=args.get("direction","type")
+            key=("edit",kind,hash(args.get("text",args.get("label",""))))
+            if key in self.sent and not self.repeated:
+                return False
+            self.sent.add(key)
             return True
         key=(op,args.get("direction","")," ".join(args.get("label","").casefold().split()),args.get("occurrence",0))
         if self.sent and (self.single or (key in self.sent and not self.repeated)):
