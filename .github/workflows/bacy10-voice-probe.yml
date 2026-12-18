@@ -1,4 +1,4 @@
-name: Verify BACY LiveKit voice catalogue
+name: Recheck throttled and silent LiveKit voice catalogue
 on:
   push:
     branches: [main]
@@ -33,4 +33,4 @@ jobs:
           SLOT: ${{ matrix.slot }}
           LIVEKIT_API_KEY: ${{ secrets[format('LIVEKIT_API_KEY{0}', matrix.suffix)] }}
           LIVEKIT_API_SECRET: ${{ secrets[format('LIVEKIT_API_SECRET{0}', matrix.suffix)] }}
-        run: python infra/voices/probe.py
+        run: python infra/voices/recheck.py
