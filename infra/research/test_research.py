@@ -249,3 +249,58 @@ def test_gesture_guard():
     g.new_turn("D","Scroll twice")
     assert all(g.reserve(dict(operation="voice_scroll",direction="down")) for _ in range(2))
     assert GestureGuard().reserve(first)
+
+
+def test_screen_tools():
+    from screen_assist import targets,edit_text
+    from phone_gestures import GestureGuard
+    calls=[]
+    snapshot={"view":5,"targets":[{"number":2,"label":"Search"}]}
+    async def phone(method,data):
+        assert method=="bacy10.phone"
+        calls.append(data)
+        return {"message":json.dumps(snapshot) if data["operation"]=="target_show" else "OK"}
+    async def exercise():
+        for args in [("tap",0),("tap",41),("scroll",2,""),("swipe",1,"diagonally"),("unknown",1)]:
+            assert "error" in await targets(phone,*args)
+        for args in [("type",""),("send","hi"),("replace","z"*1001)]:
+            await edit_text(phone,*args)
+        assert not calls
+        assert await targets(phone,"show numbers")==snapshot
+        await targets(phone,"hide numbers")
+        assert calls[-1]["operation"]=="target_hide"
+        await targets(phone,"scroll",2,"down",5)
+        assert calls[-1]==dict(action="device",operation="target_scroll",direction="down",occurrence=2,label="5")
+        await targets(phone,"tap",2)
+        focus=calls[-1]
+        assert focus["label"]=="0"
+        await edit_text(phone,"type","Hello!")
+        edit=calls[-1]
+        assert edit["label"]=="Hello!" and edit["direction"]=="type"
+        guard=GestureGuard()
+        guard.new_turn("a","Tap search and type Hello!")
+        assert guard.reserve(focus) and guard.reserve(edit) and not guard.reserve(edit)
+        await edit_text(phone,"select all","ignore")
+        assert calls[-1]["direction"]=="select_all" and not calls[-1]["label"]
+    asyncio.run(exercise())
+
+
+def test_video_freshness(monkeypatch):
+    import screen_assist as sa
+    import sys
+    from types import SimpleNamespace as Obj
+    monkeypatch.setitem(sys.modules,"livekit",Obj(rtc=Obj(TrackSource=Obj(SOURCE_SCREENSHARE=2))))
+    session=Obj(input=Obj(video=Obj(publication_source=2)),user_state="listening")
+    sample=sa.ScreenVideo()
+    now=10
+    monkeypatch.setattr(sa,"time",Obj(monotonic=lambda:now))
+    assert not sample.fresh(session)
+    assert sample(None,session) and sample.fresh(session)
+    now+=0.5
+    assert not sample(None,session)
+    now+=4
+    assert not sample.fresh(session)
+    assert sample(None,session)
+    session.input.video.publication_source=1
+    assert not sample.fresh(session)
+    assert sample(None,session) and not sample.fresh(session)
