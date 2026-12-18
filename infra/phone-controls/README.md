@@ -1,10 +1,13 @@
-# BACY Voice 4.3
+# BACY Voice 4.4
 
-Install BACY Voice 4.3 alongside your current app, enter your pairing code, and select **Settings → Accessibility → Installed apps → BACY Voice 4.3** on the phone. Turn off the old BACY wake listener and use only the new BACY accessibility service while testing. Start a new voice call from 4.3. The test package has a separate app ID because the CI signature changes. Existing settings and timers stay with the old app. To stop phone controls, disable this accessibility service.
+Install BACY Voice 4.4 alongside your current app, enter your pairing code, and select **Settings → Accessibility → Installed apps → BACY Voice 4.4** on the phone. Turn off the old BACY wake listener and use only the new BACY accessibility service while testing. Start a new voice call from 4.4. The test package has a separate app ID because the CI signature changes. Existing settings and timers stay with the old app. To stop phone controls, disable this accessibility service.
 
 The service can read visible controls, perform gestures, and type into focused fields. Spoken commands go through cloud voice processing. Keep login codes and passwords out of voice sessions.
 
 ## Try these commands
+- Say “Share my screen” or tap the share arrow and approve Android capture. “Can you see my screen?” checks recent frames. “Stop sharing” ends capture.
+- “Show numbers”, “Point to Search”, “Tap number 3”, “Scroll down on number 4” and “Hide numbers” use visible Android controls. Numbers expire after 25 seconds. Refresh after a screen change.
+- “Tap Search”, then “Type red shoes”, “Delete the last word”, “Select all” or “Replace with blue shoes”. Edits never submit automatically.
 
 - “Scroll down” reveals the next part of the page. “Scroll up” returns towards the top.
 - “Swipe up” moves a finger upwards. In a vertical list this usually reveals the next items, just like “scroll down”.
@@ -188,3 +191,26 @@ The table describes software paths, not physical device verification. Existing f
 | Swipe left | Voice 4.3 | Finger moves left across a carousel |
 | Swipe right | Voice 4.3 | Finger moves right across a carousel |
 | Tap a repeated label by position | Voice 4.3 | Say the first or second matching label, counted from the top |
+| Start screen sharing | Voice 4.4 | Approve Android capture |
+| Stop screen sharing | Voice 4.4 | End the screen video |
+| Check screen sharing | Voice 4.4 | Check whether recent frames arrived |
+| Scan visible controls | Voice 4.4 | List exposed controls with positions |
+| Show numbers | Voice 4.4 | Number visible controls |
+| Hide numbers | Voice 4.4 | Remove pointers and numbers |
+| Point to a control | Voice 4.4 | Highlight a visible target without tapping |
+| Tap a numbered control | Voice 4.4 | Tap a button, section or text field |
+| Scroll a numbered panel | Voice 4.4 | Specify the direction and panel number |
+| Swipe a numbered panel | Voice 4.4 | Specify finger direction and panel number |
+| Insert text at cursor | Voice 4.4 | Dictate into focused editable field |
+| Append text | Voice 4.4 | Add text at end |
+| Replace field text | Voice 4.4 | Specify replacement |
+| Clear field | Voice 4.4 | Clear focused field |
+| Backspace | Voice 4.4 | Delete selection or previous character |
+| Delete last word | Voice 4.4 | Delete word before cursor |
+| Select all text | Voice 4.4 | Select focused field contents |
+| Move cursor left | Voice 4.4 | Previous character |
+| Move cursor right | Voice 4.4 | Next character |
+| Move cursor to start | Voice 4.4 | Start of field |
+| Move cursor to end | Voice 4.4 | End of field |
+| Insert space | Voice 4.4 | Space at cursor |
+| Insert new line | Voice 4.4 | Multiline field |
