@@ -31,3 +31,38 @@ s=s.replace(marker,'''        fun listed(reply:String): Boolean {
 p.write_text(s)
 p=base/"run_fixture.sh"
 p.write_text(p.read_text().replace("COMPLETE 16","COMPLETE 29").replace("{1..50}","{1..80}"))
+p=base/"GestureCheck.kt"
+s=p.read_text()
+marker='        root.postDelayed({next()},3000)'
+assert s.count(marker)==1
+s=s.replace(marker,'''        val editor=EditText(this)
+        steps.add {
+            root.removeAllViews()
+            editor.hint="Search notes"
+            editor.showSoftInputOnFocus=false
+            editor.setSingleLine(false)
+            root.addView(editor,-1,360)
+            root.postDelayed({next()},800)
+        }
+        action("target_show") { it.contains("field") && it.contains("Search notes") }
+        action("target_tap",nth=1) { editor.isFocused }
+        action("voice_edit","type","Blue moon") { editor.text.toString()=="Blue moon" }
+        action("voice_edit","delete_word") { editor.text.toString()=="Blue " }
+        action("voice_edit","append","sky") { editor.text.toString()=="Blue sky" }
+        action("voice_edit","start") { editor.selectionStart==0 }
+        action("voice_edit","right") { editor.selectionStart==1 }
+        action("voice_edit","end") { editor.selectionStart==8 }
+        action("voice_edit","backspace") { editor.text.toString()=="Blue sk" }
+        action("voice_edit","select_all") { editor.selectionStart==0 && editor.selectionEnd==7 }
+        action("voice_edit","type","Green") { editor.text.toString()=="Green" }
+        action("voice_edit","replace","New text") { editor.text.toString()=="New text" }
+        action("voice_edit","clear") { editor.text.isEmpty() }
+        steps.add {
+            editor.inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            root.postDelayed({next()},600)
+        }
+        action("voice_edit","type","Blocked test") { editor.text.isEmpty() }
+'''+marker)
+p.write_text(s)
+p=base/"run_fixture.sh"
+p.write_text(p.read_text().replace("COMPLETE 29","COMPLETE 43").replace("{1..80}","{1..100}"))
