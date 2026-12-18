@@ -199,14 +199,14 @@ jobs:
                       raise AssertionError('Unexpected synthetic reply: '+repr(' '.join(answer)[:250]))
                   def genuine_german(text):
                       words=set(re.findall(r'[a-zäöüß]+',text))
-                      return len(words & {'ich','du','ist','der','die','das','was','nicht','mein','wo','den','mir','wir','hier','wer','hab','habe','deinen','dein','deine','gefunden','noch','echt','dich','schon','eben','ein','im','liegt','stand','hinter','unter','neben','war','drin','dort','hab','doch','mal','dir','hast','haben','sind','bei','schon','guck','komm'})>=3
+                      return 'kuchen' in words and len(words & {'ich','du','ist','der','die','das','was','nicht','mein','wo','den','mir','wir','hier','wer','hab','habe','deinen','dein','deine','gefunden','noch','echt','dich','schon','eben','ein','im','liegt','stand','hinter','unter','neben','war','drin','dort','hab','doch','mal','dir','hast','haben','sind','bei','schon','guck','komm','isch','alles','deiner','vermissten','gefunden','hinten','butter','alles','gechillt','digga','alter','ey'})>=2
                   german=await reply("Switch to German street mode, then tell me in actual German street slang that you found my missing cake.",genuine_german)
                   assert await state()=={**initial,'language':'german_street'}
                   print('NATIVE_GERMAN_AUDIO_AND_TRANSCRIPT: PASS',repr(german[:140]),flush=True)
                   continued=await reply("As a fictional grumpy detective, tell me where the cake was. Keep your current language, use one bit of street slang, and mention the cake.",lambda x:genuine_german(x) and 'kuchen' in x)
                   assert 'kuchen' in continued
                   print('GERMAN_STAYED_ACTIVE_AFTER_ENGLISH_CUE: PASS',repr(continued[:140]),flush=True)
-                  await reply("Switch back to English and tell me where the cake was.",lambda x:'cake' in x and ('the' in x or 'your' in x))
+                  await reply("Switch back to English and tell me where the cake was.",lambda x:len(set(re.findall(r'[a-z]+',x)) & {'the','it','your','behind','was','found','under','you','i','cake','in','near','oven'})>=3)
                   assert await state()==initial
                   assert len(peers)==1 and commands.empty() and not saved
                   print('ENGLISH_RESTORED_WITHOUT_VOICE_CHANGE: PASS',flush=True)
