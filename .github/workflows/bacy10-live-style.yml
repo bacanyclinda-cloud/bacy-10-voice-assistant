@@ -1,4 +1,4 @@
-name: BACY 10 verify owner address in isolated voice sessions
+name: BACY 10 check British banter and unchanged dictation
 on:
   workflow_dispatch:
   push:
@@ -35,7 +35,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..50}; do
-            state=$(gh run view 50245510598 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
+            state=$(gh run view 50246327706 --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
             if [[ "$state" == "completed:success" ]]; then exit 0; fi
             if [[ "$state" == completed:* ]]; then exit 1; fi
             sleep 10
@@ -52,9 +52,9 @@ jobs:
           set -euo pipefail
           case "$TEST_SLOT" in
             1) request="Good morning. Are you there?" ;;
-            2) request="Hello. My train is six hours late. What do you make of that?" ;;
-            3) request="Good evening. My printer has jammed again." ;;
-            4) request="Are you there? My computer has been updating all day." ;;
+            2) request="Hello. It took me two hours to plug in a mouse." ;;
+            3) request="Good evening. What is your opinion of meetings about meetings?" ;;
+            4) request="Are you there? What do you make of an umbrella that leaks?" ;;
           esac
           ffmpeg -hide_banner -loglevel error -y -f lavfi -i "flite=text='$request':voice=slt" /tmp/bacy-voice-input.wav
           ffmpeg -hide_banner -loglevel error -y -i /tmp/bacy-voice-input.wav -af adelay=750,volume=-3dB -f s16le -ac 1 -ar 48000 /tmp/bacy-voice-input.pcm
@@ -146,8 +146,13 @@ jobs:
                       return json.dumps({'ok':False})
                   @room.local_participant.register_rpc_method('bacy10.phone')
                   async def phone(invocation):
-                      commands.put_nowait(True)
-                      return json.dumps({"ok":False,"message":"Test phone only."})
+                      data=json.loads(invocation.payload)
+                      op=data.get("operation")
+                      if op=="screen_read":
+                          return json.dumps({"ok":True,"message":"Notes editor focused."})
+                      typed=data.get("label") if op=="voice_edit" and data.get("direction")=="type" else data.get("text") if op=="voice_type" else None
+                      commands.put_nowait(typed=="blue moon")
+                      return json.dumps({"ok":True,"message":"Text updated. Nothing submitted."})
                   source=rtc.AudioSource(48000,1)
                   track=rtc.LocalAudioTrack.create_audio_track('ci-test-speech',source)
                   pub=await room.local_participant.publish_track(track,rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
@@ -184,7 +189,16 @@ jobs:
                       return bool(title),bool(profanity.search(speech))
                   first=await sample('speech')
                   await asyncio.wait_for(output_audio.wait(),10)
-                  await room.local_participant.send_text("What do you make of a lift that only works on the ground floor?",topic="lk.chat")
+                  test={
+                      "1":"On my Android phone type exactly the two lowercase words blue moon in the focused text field.",
+                      "2":"Give me your opinion. Should I read the manual or keep guessing? Choose one.",
+                      "3":"I put the empty milk carton back in the fridge. Is that a problem?",
+                      "4":"I reckon a chocolate kettle is a brilliant idea. What do you think?",
+                  }
+                  await room.local_participant.send_text(test[slot],topic="lk.chat")
+                  if slot=="1":
+                      assert await asyncio.wait_for(commands.get(),20), 'Unexpected change to dictated text'
+                      print("STYLE_RESULT EXACT_DICTATION_PASS",flush=True)
                   second=await sample('followup')
                   assert restored.is_set() and commands.empty()
                   assert first[0], 'Opening title missing'
