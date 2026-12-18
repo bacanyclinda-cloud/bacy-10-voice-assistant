@@ -1,0 +1,69 @@
+"""Install the optional speech renderer without editing BACY persona or memory."""
+from pathlib import Path
+import sys,shutil,json,ast
+base=Path(sys.argv[1])
+src=base/'src'
+here=Path(__file__).parent
+for name in ('selection.py','speech_output.py','verified.json'):
+    shutil.copy(here/name,src/name)
+shutil.copy(here/'test_voices.py',base/'tests/test_voices.py')
+def replace(file,old,new):
+    path=src/file
+    text=path.read_text()
+    assert text.count(old)==1,old[:70]
+    path.write_text(text.replace(old,new))
+def prompt():
+    return [n.value for n in ast.walk(ast.parse((src/'agent.py').read_text())) if isinstance(n,ast.Constant) and isinstance(n.value,str) and '# Output rules' in n.value]
+before=prompt()
+assert len(before)==1
+replace('agent.py','class Assistant(Agent):','''class Assistant(Agent):
+    speech_output = None
+
+    def realtime_audio_output_node(self, audio, model_settings):
+        native=super().realtime_audio_output_node(audio, model_settings)
+        if self.speech_output:
+            return self.speech_output.route_audio(native,model_settings)
+        return native
+
+    def transcription_node(self, text, model_settings):
+        if self.speech_output:
+            text=self.speech_output.transcript(text,model_settings)
+        return super().transcription_node(text,model_settings)
+''')
+replace('agent.py','    async def request_owner_providers():','''    voice_owner = None
+    async def request_owner_providers():
+        nonlocal voice_owner''')
+replace('agent.py','                        return config','''                        voice_owner=participants[0].identity
+                        return config''')
+replace('agent.py','    assistant.phone_tools.screen_video=screen_video','''    if owner_providers.get('voice_library')==1 and voice_owner:
+        from speech_output import Output
+        output=Output(ctx.room,session,voice_owner,owner_providers.get('voice_profile','voice1'))
+        assistant.speech_output=output
+        assistant.voice_tools.output=output
+        output.register()
+        ctx.add_shutdown_callback(output.close)
+    assistant.phone_tools.screen_video=screen_video''')
+assert prompt()==before
+replace('voice_tools.py','        self.room = room','        self.room = room\n        self.output = None')
+p=src/'voice_tools.py'
+s=p.read_text()
+replace('voice_tools.py',s[s.index('        """Switch'):s.index('        options =')],'''        """Change the actual speaking voice, accent or preview playlist. Keep speaking English.
+        Use this for changing accent, pitch, age or gender, a new voice, playing voice samples or restoring the original.
+        Pass the owner's request, including qualifiers. Do not simulate accents or invent voice IDs.
+        Args:
+            voice: For example "British", "English with a German accent", "Indian accent", "deeper voice",
+                "older male", "try another voice", "play all British voices", "stop previews", "original",
+                a catalogue name, or a legacy choice voice1, voice2 or voice3.
+        """
+        if self.output is not None:
+            try:
+                return await self.output.command(voice)
+            except Exception as exc:
+                raise ToolError("Voice change unconfirmed. Check the voice library.") from exc
+''')
+catalog=src/'bacy_catalog.json'
+d=json.loads(catalog.read_text())
+if isinstance(d['functions'],dict):
+    d['functions']['switch_bacy_voice']="Switch English voices and accents, preview matches, or restore the original voice."
+    catalog.write_text(json.dumps(d,ensure_ascii=False))
+print("Verified unchanged instructions and installed optional voice renderer")
