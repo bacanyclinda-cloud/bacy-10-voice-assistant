@@ -73,3 +73,28 @@ def test_voice_fallback(monkeypatch):
         assert out.key==keys[1]
         assert not out.pending
     asyncio.run(run())
+
+
+def test_accent_selection_tries_matching_backup_only(monkeypatch):
+    async def run():
+        events,attempts=[],[]
+        out=mod.Output(None,None,'phone','voice1')
+        async def phone(action,key,message):events.append((action,key))
+        out.phone=phone
+        pool=pick('Speak English with a German accent.','voice1',[])
+        async def sample(key,text):
+            attempts.append(key)
+            if key==pool[0]:raise RuntimeError('inference unavailable')
+            return True
+        monkeypatch.setattr(mod,'sample',sample)
+        await out.command('Speak English with a German accent.')
+        assert attempts==pool[:2]
+        assert events==[('active',pool[1])]
+        assert out.key==pool[1]
+        assert all(VOICES[k]['accent']=='German' for k in attempts)
+        attempts.clear()
+        await out.choose(pool[0])
+        assert attempts==pool[:1]
+        assert out.key==pool[1]
+        assert events[-1]==('notice',pool[1])
+    asyncio.run(run())

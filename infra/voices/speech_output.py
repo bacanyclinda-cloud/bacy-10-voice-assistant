@@ -78,7 +78,7 @@ class Output:
         self.pending.clear()
         self.room.local_participant.unregister_rpc_method("bacy10.library")
 
-    async def choose(self,key):
+    async def choose(self,key,candidates=None):
         async with self.lock:
             self.stop()
             if key==self.key:return 'Already selected.'
@@ -86,12 +86,26 @@ class Output:
                 await self.phone('switch',key,'Switching voice.')
                 return 'Phone accepted. This legacy voice change reconnects the call.'
             if key in VOICES:
-                row=VOICES[key]
-                try:await sample(key,'Hello.')
-                except Exception:
+                # An explicit catalogue selection stays exact. Spoken requests may
+                # try other verified voices that match every requested qualifier.
+                choices=[key]
+                if candidates:
+                    choices.extend(k for k in candidates if k!=key and k in VOICES)
+                ready=None
+                for choice in choices[:3]:
+                    if choice==self.key:continue
+                    try:
+                        await asyncio.wait_for(sample(choice,'Hello.'),2.75 if candidates else 10.5)
+                    except Exception:
+                        continue
+                    ready=choice
+                    break
+                if ready is None:
                     msg='Voice unavailable or inference allowance reached. Kept your current voice.'
                     with suppress(Exception):await self.phone('notice',self.key,msg)
                     return msg
+                key=ready
+                row=VOICES[key]
                 message=f"{row['name']} · {row['provider']} selected. Speech uses LiveKit Inference credits."
             elif key=='voice1':message='Original British voice restored.'
             else:return 'Unknown voice.'
@@ -114,7 +128,7 @@ class Output:
             if not choices:return 'For the original voices, select the voice to hear the next reply.'
             return self.preview_keys(choices if 'all' in q.split() else choices[:1])
         self.pool=pool if pool[0] in VOICES else []
-        return await self.choose(pool[0])
+        return await self.choose(pool[0], candidates=pool if len(pool)>1 else None)
 
     def preview_keys(self,keys):
         self.stop()
