@@ -162,3 +162,22 @@ def test_original_accent_has_no_inference_or_reconnect(monkeypatch):
         assert mod.native_request('what is a german accent') is None
         assert mod.native_request('give me a french accent catalogue voice') is None
     asyncio.run(run())
+
+def test_delivery_dynamics_and_provider_limits():
+    from array import array
+    signal=array('h',[1000,-1000]*300)
+    calm=mod.gain_pcm(signal,1.0,mod.DELIVERY_GAIN['quiet'],10)
+    loud=mod.gain_pcm(signal,1.0,mod.DELIVERY_GAIN['emphatic'],10)
+    assert calm[0]==loud[0]==1000 and calm[-1]==-460 and loud[-1]==-1300
+    assert max(mod.gain_pcm([32767]*300,1.0,1.3,10)[10:])<32767
+    assert mod.delivery_options('cartesia/sonic-3','bright')['emotion']=='excited'
+    assert mod.delivery_options('deepgram/aura-2','quiet')=={}
+    out=mod.Output(None,None,'phone','voice1')
+    out.set_delivery('quiet')
+    assert out.next_delivery=='quiet'
+    assert 'Unknown' in out.set_delivery('bad')
+    async def blank():
+        if False:yield None
+    stream=out.route_audio(blank(),object())
+    assert out.next_delivery=='neutral'
+    asyncio.run(stream.aclose())

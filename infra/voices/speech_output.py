@@ -3,6 +3,7 @@ import asyncio
 from contextlib import suppress
 import json
 import re
+from array import array
 from selection import VOICES, NUMBERED, VOICE_NUMBERS, numbered_request, pick, recommended, spoken_number, voice_label, words
 
 ACCENTS = ("African American", "South African", "New Zealand", "Northern Irish",
@@ -26,12 +27,62 @@ def native_request(q):
             return LABELS[label]
     return None
 
-def engine_for(key):
+# Independent of any paid speech engine. Gain is relative to the existing speaker.
+DELIVERY_GAIN = {'neutral': 1.0, 'quiet': .46, 'gentle': .74, 'bright': 1.12, 'emphatic': 1.3}
+CARTESIA_DELIVERY = {
+    'quiet': {'speed': .88}, 'gentle': {'speed': .92, 'emotion': 'calm'},
+    'bright': {'speed': 1.06, 'emotion': 'excited'}, 'emphatic': {'speed': 1.04},
+}
+GOOGLE_DELIVERY = {
+    'quiet': 'Speak in a genuinely soft, close whisper, unhurried.',
+    'gentle': 'Tender and reassuring; lower, slower and warm.',
+    'bright': 'Sound visibly delighted: lift the pitch and energy, with a natural smile.',
+    'emphatic': 'Emphasize the important words with conviction and strong rhythmic contrast.',
+}
+
+def delivery_options(model, style):
+    if model in ('cartesia/sonic-3', 'cartesia/sonic-3.6'):
+        return CARTESIA_DELIVERY.get(style, {})
+    if model in ('google/gemini-3.8-flash-tts', 'google/gemini-3.8-flash-lite-tts') and style in GOOGLE_DELIVERY:
+        return {'style': GOOGLE_DELIVERY[style]}
+    if model == 'inworld/inworld-tts-2' and style in ('quiet','gentle','bright','emphatic'):
+        return {'speaking_rate': .9 if style in ('quiet','gentle') else 1.06,
+                'delivery_mode': 'CREATIVE' if style in ('bright','emphatic') else 'BALANCED'}
+    return {}
+
+def gain_pcm(samples, start, target, ramp_samples, channels=1):
+    def shape(i, value):
+        gain=start+(target-start)*min(1,i//channels/max(1,ramp_samples))
+        # Preserve peaks without hard clipping. Negative values remain symmetric.
+        scaled=value*gain
+        magnitude=abs(scaled)
+        if magnitude>29000 and gain>1:
+            magnitude=29000+3600*(magnitude-29000)/(magnitude-25400)
+        return max(-32768,min(32767,round(magnitude if scaled>=0 else -magnitude)))
+    return array('h',(shape(i,s) for i,s in enumerate(samples)))
+
+async def shape_audio(source, style):
+    from livekit import rtc
+    target=DELIVERY_GAIN[style]
+    start=1.0
+    remaining=None
+    async for frame in source:
+        if remaining is None:remaining=round(frame.sample_rate*.035)
+        samples=gain_pcm(frame.data,start,target,remaining,frame.num_channels)
+        span=frame.samples_per_channel
+        start+= (target-start)*min(1,span/max(1,remaining))
+        remaining=max(1,remaining-span)
+        yield rtc.AudioFrame(data=samples.tobytes(), sample_rate=frame.sample_rate,
+                             num_channels=frame.num_channels, samples_per_channel=span)
+
+def engine_for(key,style='neutral'):
     from livekit.agents import inference, APIConnectOptions
     row=VOICES[key]
     opts=APIConnectOptions(max_retry=0,timeout=5)
+    extras=delivery_options(row['model'],style)
     return inference.TTS(model=row['model'],voice=row['id'],language='en',
-                         sample_rate=24000,conn_options=opts,disable_system_default_fallback=True),opts
+                         sample_rate=24000,conn_options=opts,disable_system_default_fallback=True,
+                         **({'extra_kwargs': extras} if extras else {})),opts
 
 async def sample(key,text):
     engine,opts=engine_for(key)
@@ -58,6 +109,7 @@ class Output:
         self.closed=False
         self.confirmed=None
         self.native_accent='default'
+        self.next_delivery='neutral'
 
     def register(self):
         @self.room.local_participant.register_rpc_method("bacy10.library")
@@ -218,11 +270,22 @@ class Output:
 
     # LiveKit 1.9.5 invokes the realtime audio node then the transcription node
     # for each message before it starts reading either iterator. Pair by settings.
+    def set_delivery(self, style):
+        style=style.strip().lower()
+        if style not in DELIVERY_GAIN:
+            return 'Unknown delivery. Use neutral, quiet, gentle, bright or emphatic.'
+        self.next_delivery=style
+        return f'Delivery set to {style} for your next audible reply. Perform it, do not describe it.'
+
     def route_audio(self,source,settings):
-        if self.key not in VOICES:return source
-        queue=asyncio.Queue()
-        self.pending[id(settings)]=queue
-        return self._render(self.key,source,queue)
+        style=self.next_delivery
+        self.next_delivery='neutral'
+        stream=source
+        if self.key in VOICES:
+            queue=asyncio.Queue()
+            self.pending[id(settings)]=queue
+            stream=self._render(self.key,source,queue,style)
+        return shape_audio(stream,style) if style!='neutral' else stream
 
     def transcript(self,text,settings):
         queue=self.pending.pop(id(settings),None)
@@ -247,7 +310,7 @@ class Output:
             with suppress(Exception):
                 await self.phone('active',self.native,'Inference unavailable or out of credit. Original voice restored.')
 
-    async def _render(self,key,source,queue):
+    async def _render(self,key,source,queue,style='neutral'):
         # The native track is the exact same answer and stays available until
         # replacement speech is audible. Never re-run a model turn or a tool.
         engine=None
@@ -266,7 +329,7 @@ class Output:
         pump=asyncio.create_task(drain())
         sender=None
         try:
-            engine,opts=engine_for(key)
+            engine,opts=engine_for(key,style) if style!='neutral' else engine_for(key)
             async with engine.stream(conn_options=opts) as stream:
                 sender=asyncio.create_task(feed(stream))
                 first=True

@@ -45,6 +45,21 @@ replace('agent.py','    assistant.phone_tools.screen_video=screen_video','''    
     assistant.phone_tools.screen_video=screen_video''')
 assert prompt()==before
 replace('voice_tools.py','        self.room = room','        self.room = room\n        self.output = None')
+replace('voice_tools.py','return [self.switch_bacy_voice]', 'return [self.switch_bacy_voice, self.set_bacy_delivery]')
+replace('voice_tools.py','    @function_tool()\n    async def switch_bacy_voice', '''    @function_tool()
+    async def set_bacy_delivery(self, context: RunContext, style: str) -> str:
+        """Set audible dynamics for the next reply, without changing voice or spending extra credits.
+        Use quiet for a whisper or suspense, gentle for reassurance, bright for delight or laughter,
+        emphatic for a strong key point, and neutral when requested. Use once at most per reply.
+        For an explicit speak-quietly, speak-louder or show-me request call this before speaking.
+        You still perform the natural accent, whisper, laugh or sigh in the native audio itself.
+        """
+        if self.output is None:
+            return "Perform the requested delivery directly in native audio."
+        return self.output.set_delivery(style)
+
+    @function_tool()
+    async def switch_bacy_voice''')
 p=src/'voice_tools.py'
 s=p.read_text()
 replace('voice_tools.py',s[s.index('        """Switch'):s.index('        options =')],'''        """Change the actual speaking voice, accent or preview playlist. Keep speaking English.
