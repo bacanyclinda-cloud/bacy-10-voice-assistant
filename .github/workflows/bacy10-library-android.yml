@@ -45,7 +45,7 @@ jobs:
           python ../recovery/infra/phone-controls/screen/install.py source/mobile
           python ../recovery/infra/phone-controls/screen/app.py source/mobile
           python ../recovery/infra/voices/mobile.py source/mobile
-      - name: Validate recovery and existing document features
+      - name: Validate voice library, token recovery and document features
         working-directory: original/source/mobile
         run: |
           flutter pub get
