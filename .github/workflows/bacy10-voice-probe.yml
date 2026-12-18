@@ -1,0 +1,36 @@
+name: Verify BACY LiveKit voice catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bacy10-voice-probe.yml']
+permissions:
+  contents: read
+jobs:
+  samples:
+    if: github.ref == 'refs/heads/main'
+    environment: livekit-production
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {slot: 1, suffix: ''}
+          - {slot: 2, suffix: '_2'}
+          - {slot: 3, suffix: '_3'}
+          - {slot: 4, suffix: '_4'}
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: infra/voices
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -q livekit-agents==1.9.5
+      - name: Measure non-silent audio without automatic fallback
+        env:
+          SLOT: ${{ matrix.slot }}
+          LIVEKIT_API_KEY: ${{ secrets[format('LIVEKIT_API_KEY{0}', matrix.suffix)] }}
+          LIVEKIT_API_SECRET: ${{ secrets[format('LIVEKIT_API_SECRET{0}', matrix.suffix)] }}
+        run: python infra/voices/probe.py
