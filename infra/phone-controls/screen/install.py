@@ -77,3 +77,20 @@ change(p,'                if (chosen != null && !box.intersect(chosen.third))','
                 if (chosen != null && !box.intersect(chosen.third))''')
 change(p,'            if (active) { callback(','''            if (op=="target_hide") { clearNumbers(); callback("Numbers hidden."); return }
             if (active) { callback(''')
+change(native/"MainActivity.kt",'"target_scroll","target_swipe"','"target_scroll","target_swipe","voice_edit"')
+change(p,'        private var active = false',(here/"edit.kt").read_text()+"\n        private var active = false")
+change(p,'                if (op=="target_show" || op=="target_scan")','''                if (op=="voice_edit") { clearNumbers(); return done(editField(direction,label)) }
+                if (op=="target_show" || op=="target_scan")''')
+change(p,'(n.isClickable || n.isScrollable) && !n.isPassword && !n.isEditable &&','(n.isClickable || n.isScrollable || n.isEditable) && !n.isPassword &&')
+change(p,'                if (!n.isScrollable) inspect(n,0) else descriptions.addAll(labels(n))','''                if(n.isEditable) {
+                    descriptions.add(n.contentDescription?.toString().orEmpty())
+                    if(Build.VERSION.SDK_INT>=26) descriptions.add(n.hintText?.toString().orEmpty())
+                    if(descriptions.all {it.isBlank()}) descriptions.add("Text field")
+                } else if (!n.isScrollable) inspect(n,0) else descriptions.addAll(labels(n))''')
+change(p,'if(t.node.isScrollable) "panel" else "button"','if(t.node.isEditable) "field" else if(t.node.isScrollable) "panel" else "button"')
+change(p,'if (selected.node.isScrollable) return','if (selected.node.isScrollable && !selected.node.isEditable) return')
+change(p,'            if(!n.refresh() || !n.isEnabled || !n.isClickable || !n.isVisibleToUser || n.isPassword ||\n                n.isEditable || n.windowId!=allowedRoot()?.windowId || labels(n).any { sensitive.containsMatchIn(clean(it)) })','''            if(!n.refresh() || !n.isEnabled || !n.isVisibleToUser || n.isPassword ||
+                n.windowId!=allowedRoot()?.windowId || (!n.isEditable && (!n.isClickable || labels(n).any { sensitive.containsMatchIn(clean(it)) })))''')
+change(p,'            return if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))','''            if(n.isEditable && (n.isFocused || n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)))
+                return "Android focused the selected field."
+            return if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))''')
