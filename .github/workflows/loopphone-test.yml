@@ -1,0 +1,50 @@
+name: LoopPhone 4.5 signature compatibility test
+on:
+  push:
+    branches: [fix/loopphone-45-signing-test]
+    paths: [.github/workflows/loopphone-test.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Retrieve and check original APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17205909070/zip" > source.bin
+          if unzip -Z1 source.bin | grep -Fx 'BACY-Voice-Controls-4.5.apk' >/dev/null; then
+            unzip -p source.bin BACY-Voice-Controls-4.5.apk > original.apk
+          else
+            mv source.bin original.apk
+          fi
+          echo '0998bbddd7da9cd365728b8a311d994b4c7a0eaa519e57efc373415a9bad1041  original.apk' | sha256sum -c -
+      - name: Sign with a disposable compatibility test key and verify
+        run: |
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify --verbose original.apk
+          export KEY_PASS=$(openssl rand -hex 32)
+          trap 'rm -f "$RUNNER_TEMP/test.p12"' EXIT
+          keytool -genkeypair -alias test -keystore "$RUNNER_TEMP/test.p12" -storetype PKCS12 -storepass:env KEY_PASS -keypass:env KEY_PASS -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=BACY LoopPhone Compatibility Test"
+          out=BACY-4.5-LoopPhone-Test.apk
+          "$tools" sign --ks "$RUNNER_TEMP/test.p12" --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out "$out" original.apk
+          "$tools" verify --verbose --print-certs "$out"
+          "$tools" verify --min-sdk-version 36 --max-sdk-version 36 "$out"
+          unzip -tq "$out"
+          python3 - <<'PY'
+          import zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  return {n:z.read(n) for n in z.namelist() if not n.startswith("META-INF/")}
+          assert payload("original.apk")==payload("BACY-4.5-LoopPhone-Test.apk")
+          PY
+          sha256sum "$out"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: BACY-4.5-LoopPhone-Test.apk
+          archive: false
+          retention-days: 14
+          if-no-files-found: error
